@@ -259,12 +259,19 @@ export async function readLibraryOverview(config: LibraryServerConfig, database:
 		}),
 	]);
 	const records = counted.facets.collectionsAncestry ?? {};
+	// A section goes by the title configured for it. Every collection under one carries that title too (buildHierarchy), so the rest go by their own name.
+	const sectionTitles = new Map(config.collections.filter((section) => section.enabled && section.title).map((section) => [section.id, section.title]));
 	return {
 		records: Number(status?.totalItems ?? 0),
 		countries: topCountries(counted.facets.country ?? {}),
 		collections: collections
 			.filter((collection) => !collection.deleted)
-			.map((collection) => ({ key: collection.key, name: collection.title || collection.name || collection.key, parent: collection.parentCollection ?? null, records: records[collection.key] ?? 0 })),
+			.map((collection) => ({
+				key: collection.key,
+				name: sectionTitles.get(collection.key) || collection.name || collection.key,
+				parent: collection.parentCollection ?? null,
+				records: records[collection.key] ?? 0,
+			})),
 	};
 }
 

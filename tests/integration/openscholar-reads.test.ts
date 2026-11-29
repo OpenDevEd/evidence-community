@@ -67,6 +67,7 @@ it("answers OpenScholar's reads as the person it names, within what the library 
 
 		const keys = Array.from({ length: 3 }, () => generateCanonicalRecordKey()).sort();
 		const camps = generateCanonicalRecordKey();
+		const night = generateCanonicalRecordKey();
 		await sql.query(`INSERT INTO "itemIdentity" ("key", "sourceConnectionKey", "sourceRecordKey") SELECT key, 'native', key FROM unnest($1::text[]) key`, [keys]);
 		await sql.query(`INSERT INTO "item" ("key", "sourceConnectionKey", "sourceRecordKey", "itemType", "title", "date") SELECT key, 'native', key, 'JournalArticle', 'Saved ' || key, '2024' FROM unnest($1::text[]) key`, [keys]);
 		const index = client.index(config.services.search.meilisearch!.index);
@@ -81,6 +82,9 @@ it("answers OpenScholar's reads as the person it names, within what the library 
 		]));
 		await sql.query(`INSERT INTO "collectionIdentity" ("key", "sourceConnectionKey", "sourceRecordKey") VALUES ($1, 'native', $1)`, [camps]);
 		await sql.query(`INSERT INTO "collection" ("key", "sourceConnectionKey", "sourceRecordKey", "name", "numItems", "sortOrder") VALUES ($1, 'native', $1, 'Camps', 0, 1)`, [camps]);
+		// A collection under a section, which carries the section's heading as its title.
+		await sql.query(`INSERT INTO "collectionIdentity" ("key", "sourceConnectionKey", "sourceRecordKey") VALUES ($1, 'native', $1)`, [night]);
+		await sql.query(`INSERT INTO "collection" ("key", "sourceConnectionKey", "sourceRecordKey", "name", "parentCollection", "numItems", "sortOrder") VALUES ($1, 'native', $1, 'Night camps', $2, 0, 1)`, [night, camps]);
 		config.collections = [{ id: camps, title: "Camps", enabled: true, order: 1 }];
 
 		const amina = "reader-user_amina";
@@ -123,8 +127,9 @@ it("answers OpenScholar's reads as the person it names, within what the library 
 
 		// The library's own collection, the whole library from a place in it, and a list, each as the library holds them.
 		expect((await json(await resolve(post("/api/v1/openscholar/sources/resolve", { reader: null, source: { libraryCollection: camps } })))).body.keys).toEqual([keys[1]]);
+		// Each collection goes by its own name, one under a section too.
 		// The library's own collections count what resolving them reads, whatever their stored count says; its countries are its public records', most first.
-		expect((await json(await overview(get("/api/v1/openscholar/library")))).body).toEqual({ records: 3, countries: [{ code: "ke", records: 2 }, { code: "ug", records: 1 }], collections: [{ key: camps, name: "Camps", parent: null, records: 1 }] });
+		expect((await json(await overview(get("/api/v1/openscholar/library")))).body).toEqual({ records: 3, countries: [{ code: "ke", records: 2 }, { code: "ug", records: 1 }], collections: [{ key: camps, name: "Camps", parent: null, records: 1 }, { key: night, name: "Night camps", parent: camps, records: 0 }] });
 		// A window past the first records of a search.
 		expect((await json(await resolve(post("/api/v1/openscholar/sources/resolve", { reader: "user_amina", source: { readerCollection: mine }, first: 2, last: 2 })))).body).toMatchObject({ keys: [expect.any(String)], total: 2 });
 		const whole = await json(await resolve(post("/api/v1/openscholar/sources/resolve", { reader: null, source: { library: true }, first: 2, last: 3 })));
