@@ -18,7 +18,9 @@ async function ownerProfile(config: NonNullable<Awaited<ReturnType<typeof getCon
 	if (!collectionId) return null;
 	const owner = await collectionOwner(await getDatabaseForConfig(config), collectionId);
 	if (!owner) notFound();
-	return `/profile/${owner}?${new URLSearchParams(Object.entries(query).filter((entry): entry is [string, string] => typeof entry[1] === "string"))}`;
+	// Every value of the address goes on, a filter given twice (`country=KE&country=UG`) as twice.
+	const kept = new URLSearchParams(Object.entries(query).flatMap(([name, value]) => (value === undefined ? [] : [value].flat().map((one) => [name, one]))));
+	return `/profile/${owner}?${kept}`;
 }
 
 /** The signed-in reader's own profile, or, with a collection named, the profile that holds it, open on it: the reader's own, or one shared with them. */
