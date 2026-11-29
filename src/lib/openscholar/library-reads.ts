@@ -264,7 +264,13 @@ export async function readLibraryOverview(config: LibraryServerConfig, database:
 		countries: topCountries(counted.facets.country ?? {}),
 		collections: collections
 			.filter((collection) => !collection.deleted)
-			.map((collection) => ({ key: collection.key, name: collection.title || collection.name || collection.key, parent: collection.parentCollection ?? null, records: records[collection.key] ?? 0 })),
+			.map((collection) => ({
+				key: collection.key,
+				// Every collection under a section carries the section's heading as its title: only a section goes by it, the rest by their own name.
+				name: (collection.parentCollection ? collection.name : collection.title || collection.name) || collection.key,
+				parent: collection.parentCollection ?? null,
+				records: records[collection.key] ?? 0,
+			})),
 	};
 }
 
