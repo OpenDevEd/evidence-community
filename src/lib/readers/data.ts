@@ -521,6 +521,13 @@ function ownedCollection(userId: string, collectionId: string) {
 	return and(eq(readerCollection.id, collectionId), eq(readerCollection.userId, userId));
 }
 
+/** Whose a reader's collection is, by its id: where a link that names only the collection opens it. */
+export async function collectionOwner(database: Pick<Database, "select">, collectionId: string) {
+	if (!isReaderCollectionId(collectionId)) return null;
+	const [collection] = await database.select({ owner: readerCollection.userId }).from(readerCollection).where(eq(readerCollection.id, collectionId));
+	return collection?.owner ?? null;
+}
+
 async function memberRole(database: Pick<Database, "select">, collectionId: string, userId: string) {
 	const [member] = await database
 		.select({ role: readerCollectionMember.role })
