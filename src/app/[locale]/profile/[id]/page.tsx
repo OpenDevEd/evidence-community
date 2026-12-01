@@ -18,8 +18,6 @@ export async function generateMetadata(props: {
 }
 
 // Waits for the reader's profile instead of showing a loading state, so the click lands on the finished page.
-// Next.js reads this route export. Fallow does not recognize it yet.
-// fallow-ignore-next-line unused-export
 export const instant = false;
 
 export default async function ProfilePage(props: { params: Promise<{ id: string }>; searchParams: Promise<Record<string, string | string[] | undefined>> }) {
@@ -31,7 +29,9 @@ export default async function ProfilePage(props: { params: Promise<{ id: string 
 	// The column opens on the page the chosen collection is on, so one opened from a link is in view.
 	const chosenId = typeof query.collectionId === "string" ? query.collectionId : null;
 	const profile = await readReaderProfile(await getDatabaseForConfig(config), id, viewer?.id ?? null, { chosenId, pageSize: PROFILE_COLLECTIONS_PER_PAGE });
-	if (!profile) notFound();
+	// A collection named that the viewer may not see (private, or not this reader's) is not found, as a made-up one is:
+	// the profile would otherwise ask for its records and say it couldn't load them.
+	if (!profile || (chosenId && !profile.collections.chosen)) notFound();
 
 	return <ReaderProfile data={profile} />;
 }
