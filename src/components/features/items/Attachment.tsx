@@ -1,7 +1,7 @@
 "use client";
 
 import { HugeiconsIcon } from "@/components/icons/Hugeicon";
-import { Download01Icon, LinkSquare01Icon, LockKeyholeIcon, ViewIcon } from "@hugeicons/core-free-icons";
+import { Download01Icon, File01Icon, LinkSquare01Icon, LockKeyholeIcon, ViewIcon } from "@hugeicons/core-free-icons";
 import { useRef, useState, useEffect, type ReactNode, type RefObject } from "react";
 import type { Item, ListAttachment } from "@/app/api/item/types";
 import { Link } from "@nextui-org/react";
@@ -202,7 +202,14 @@ function OnlineAttachment({ data, item, url }: { data: Item; item: Item; url: st
 	const trackAttachment = useTrackAttachment(item.itemType);
 	return (
 		<SideCard>
-			<OnlinePdf url={url} title={item.title ?? undefined} onOpen={() => trackAttachment("open", "external")} className="w-16 shrink-0 rounded-md shadow-sm" />
+			{data.contentType?.toLowerCase() === "application/pdf" ? (
+				<OnlinePdf url={url} title={item.title ?? undefined} onOpen={() => trackAttachment("open", "external")} className="w-16 shrink-0 rounded-md shadow-sm" />
+			) : (
+				// Any other file, or a link to one, such as a report's supplement: no title page stands in for it.
+				<span aria-hidden className="flex aspect-[3/4] w-16 shrink-0 items-center justify-center rounded-md bg-default-100 text-default-500">
+					<HugeiconsIcon icon={data.filename ? File01Icon : LinkSquare01Icon} className="size-6" />
+				</span>
+			)}
 			<div className="flex min-w-0 flex-col gap-2">
 				<AttachmentDetails data={data} item={item} />
 			</div>

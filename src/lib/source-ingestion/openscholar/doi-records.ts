@@ -7,9 +7,9 @@ import { inUnchangedSource, withdrawSourceRecords } from "../openalex/reconcilia
 import { openAlexItemKeys } from "../openalex/references";
 import { writeSourceIngestionBatch } from "../transactional-writer";
 import type { OpenscholarReport } from "@/lib/openscholar-service";
-import { PDF_RECORD } from "./report-record";
+import { PDF_RECORD, SUPPLEMENT_RECORD } from "./report-record";
 import type { OpenAlexSourceOptions } from "../openalex/sync";
-import { asRead, keepReports, removeLeftReportFiles, reportPdfItems } from "./report-records";
+import { asRead, heldRecords, keepReports, removeLeftReportFiles, reportPdfItems, reportSupplementItems } from "./report-records";
 
 /** A collection paper's record made from its DOI, under this key, until OpenAlex has its work. */
 const DOI_RECORD = "doi:";
@@ -21,11 +21,8 @@ export type RecordByDoi = (doi: string) => Promise<Record<string, unknown> | nul
 
 /** The source's records made from a DOI, by their DOI. */
 export async function doiRecordsOf(context: SourceAdapterContext) {
-	const rows = await context.database
-		.select({ itemKey: itemSourceLink.itemKey, recordKey: itemSourceLink.sourceRecordKey })
-		.from(itemSourceLink)
-		// A report's PDF is its report's, not a paper of its own.
-		.where(and(eq(itemSourceLink.sourceConnectionKey, context.sourceConnection.key), like(itemSourceLink.sourceRecordKey, `${DOI_RECORD}%`), notLike(itemSourceLink.sourceRecordKey, `${PDF_RECORD}%`), eq(itemSourceLink.remoteDeleted, false)));
+	// A report's PDF and supplements are its report's, not papers of their own.
+	const rows = await heldRecords(context, DOI_RECORD, PDF_RECORD, SUPPLEMENT_RECORD);
 	return new Map(rows.map((row) => [row.recordKey.slice(DOI_RECORD.length), row.itemKey]));
 }
 
@@ -121,9 +118,9 @@ export async function syncDoiRecords(
 	for (const [doi, report] of reports) if (report.state === "withdrawn") records.delete(doi);
 	const repeats = await linkResolved(context, records, works);
 	const left = [...records].filter(([doi]) => !inCollection.has(doi) && !works.has(doi));
-	// A report's PDF leaves with it: nothing else withdraws a record under a DOI's key.
-	const pdfs = await reportPdfItems(context, left.map(([doi]) => doi));
-	await withdrawSourceRecords(context.database, asRead(context), [...repeats, ...left.map(([, itemKey]) => itemKey), ...pdfs], "This edited record is no longer in the connected Openscholar collection.");
+	// A report's PDF and supplements leave with it: nothing else withdraws a record under a DOI's key.
+	const files = [...(await reportPdfItems(context, left.map(([doi]) => doi))), ...(await reportSupplementItems(context, left.map(([doi]) => doi)))];
+	await withdrawSourceRecords(context.database, asRead(context), [...repeats, ...left.map(([, itemKey]) => itemKey), ...files], "This edited record is no longer in the connected Openscholar collection.");
 	// A report that left takes its stored PDF with it, unless something else still keeps its record. Every sync, so one
 	// that stopped after the withdrawal is finished by the next.
 	await removeLeftReportFiles(context);

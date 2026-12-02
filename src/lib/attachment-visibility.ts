@@ -28,6 +28,14 @@ export function isVisiblePdfAttachment(
 	);
 }
 
+/** The tag a supplement of an Openscholar Report carries (source-ingestion/openscholar/report-record.ts): readers never see it. */
+export const REPORT_SUPPLEMENT_TAG = "_r:supplement";
+
+/** A supplement Openscholar offers with a report, linked from where it is kept: shown as the report's PDF is. */
+function isReportSupplement(attachment: AttachmentVisibilityFields & { tags?: readonly string[] | null }) {
+	return attachment.linkMode === "linked_url" && /^https?:\/\//u.test(attachment.url ?? "") && Boolean(attachment.tags?.some((tag) => tag.trim().toLowerCase() === REPORT_SUPPLEMENT_TAG));
+}
+
 export function isPublishedNote(
 	attachment: ItemPageAttachmentFields,
 	publishTags: readonly string[],
@@ -65,7 +73,8 @@ export function itemPageAttachments(
 				isVisiblePdfAttachment(attachment) ||
 				isPublishedNote(attachment, publishTags) ||
 				isPublishedLink(attachment, publishTags) ||
-				isIdentifierAttachment(attachment),
+				isIdentifierAttachment(attachment) ||
+				isReportSupplement(attachment),
 		)
 		.map((attachment) => ({
 			key: attachment.key,
@@ -137,10 +146,15 @@ export function filterPublicAttachments<T extends { deleted?: number | null; ite
 			shownFile(attachment, filesHidden) &&
 			!hasAnyTag(attachment.tags, rules.hidden) &&
 			(attachment.itemType !== "Note" || hasAnyTag(attachment.tags, publish)) &&
-			(attachment.linkMode !== "linked_url" || isVisiblePdfAttachment(attachment) || isIdentifierAttachment(attachment) || hasAnyTag(attachment.tags, publish)),
+			shownLink(attachment, publish),
 		)
 		// Only published notes show their text; a note kept on a file is never shown.
 		.map(attachment => attachment.itemType === "Note" || attachment.note == null ? attachment : { ...attachment, note: null });
+}
+
+/** Whether a link reaches readers: a published PDF, an identifier, a report's supplement, or one its source publishes. */
+function shownLink(attachment: AttachmentVisibilityFields & { tags?: readonly string[] | null }, publish: readonly string[]) {
+	return attachment.linkMode !== "linked_url" || isVisiblePdfAttachment(attachment) || isIdentifierAttachment(attachment) || isReportSupplement(attachment) || hasAnyTag(attachment.tags, publish);
 }
 
 /**
