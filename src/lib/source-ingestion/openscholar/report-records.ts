@@ -1,5 +1,5 @@
 import { itemSourceLink } from "@opendeved/evidence-library-core";
-import { and, eq, inArray, like, notExists, sql } from "drizzle-orm";
+import { and, eq, inArray, like, notExists, notLike, sql } from "drizzle-orm";
 
 import { itemFilePublication, sourceFileCleanup } from "@/db/schema/source";
 import { item } from "@/db/schema/tables/item";
@@ -20,7 +20,7 @@ import { locateInstitutions } from "../openalex/institution-locations";
 import { inUnchangedSource, withdrawSourceRecords } from "../openalex/reconciliation";
 import { writeChunks, type OpenAlexSourceOptions } from "../openalex/sync";
 import { writeSourceIngestionBatch } from "../transactional-writer";
-import { PDF_RECORD, reportPdfRecordKey, reportSourceItems } from "./report-record";
+import { PDF_RECORD, reportPdfRecordKey, reportSourceItems, reportSupplementRecordKey, reportSupplementsPrefix } from "./report-record";
 
 /** The source's configuration and cursor as this sync read them: a change it writes holds only while they stand. */
 export const asRead = (context: SourceAdapterContext) => ({
@@ -54,7 +54,8 @@ export async function keepReports(context: SourceAdapterContext, held: readonly 
 		for (let at = 0; at < live.length; at += REPORTS_PER_BATCH) {
 			const batch = live.slice(at, at + REPORTS_PER_BATCH);
 			const items = batch.flatMap(({ recordKey, report }) => (report.state === "live" ? reportSourceItems(report, recordKey) : [])).map((record) => itemUpsertSchema.parse(record));
-			await mapWithConcurrency(items.flatMap((record, index) => (record.file ? [index] : [])), PDFS_AT_ONCE, async (index) => {
+			// A report's PDF is hosted here; its supplements stay linked from Openscholar.
+			await mapWithConcurrency(items.flatMap((record, index) => (record.file && record.sourceRecordKey.startsWith(PDF_RECORD) ? [index] : [])), PDFS_AT_ONCE, async (index) => {
 				await context.heartbeat();
 				items[index] = await pdfs(items[index]!, context.sourceConnection.key);
 			});
@@ -68,6 +69,7 @@ export async function keepReports(context: SourceAdapterContext, held: readonly 
 		const withdrawn = held.filter(({ report, itemKey }) => report.state === "withdrawn" && itemKey);
 		if (withdrawn.length) await withdrawReports(context, withdrawn);
 		await withholdReportPdfs(context, live);
+		await dropLeftSupplements(context, live);
 		await removeLeftReportFiles(context);
 		if (placed) await placeInstitutions(context, options);
 	} finally {
@@ -179,8 +181,37 @@ async function writeReports(context: SourceAdapterContext, items: readonly unkno
 
 async function withdrawReports(context: SourceAdapterContext, withdrawn: readonly HeldReport[]) {
 	const pdfs = await reportPdfItems(context, withdrawn.map(({ report }) => report.doi));
-	await takeDown(context, [...withdrawn.map(({ itemKey }) => itemKey!), ...pdfs], pdfs, "This edited record's report was withdrawn on Openscholar.");
+	const supplements = (await heldSupplements(context, withdrawn.map(({ report }) => report.doi))).map((row) => row.itemKey);
+	await takeDown(context, [...withdrawn.map(({ itemKey }) => itemKey!), ...pdfs, ...supplements], pdfs, "This edited record's report was withdrawn on Openscholar.");
 }
+
+/**
+ * The source's live records whose keys start with `start`, each with its key, leaving out those that start with any of
+ * `not`.
+ */
+export function heldRecords(context: SourceAdapterContext, start: string, ...not: string[]) {
+	return context.database
+		.select({ itemKey: itemSourceLink.itemKey, recordKey: itemSourceLink.sourceRecordKey })
+		.from(itemSourceLink)
+		.where(and(eq(itemSourceLink.sourceConnectionKey, context.sourceConnection.key), like(itemSourceLink.sourceRecordKey, `${start}%`), ...not.map((prefix) => notLike(itemSourceLink.sourceRecordKey, `${prefix}%`)), eq(itemSourceLink.remoteDeleted, false)));
+}
+
+/** The supplement records this source holds of these DOIs' reports, each with its key. One query a report: a sync has few. */
+async function heldSupplements(context: SourceAdapterContext, dois: readonly string[]) {
+	return (await Promise.all(dois.map((doi) => heldRecords(context, reportSupplementsPrefix(doi))))).flat();
+}
+
+/**
+ * Takes down the supplements of live reports Openscholar no longer offers this community: one its author removed, or
+ * a file once the report's files are held back. Withdrawn as a scan withdraws a work, so it comes back if offered again.
+ */
+async function dropLeftSupplements(context: SourceAdapterContext, live: readonly HeldReport[]) {
+	const offered = new Set(live.flatMap(({ report }) => (report.state === "live" ? (report.supplements ?? []).map((supplement) => reportSupplementRecordKey(report.doi, supplement.id)) : [])));
+	const left = (await heldSupplements(context, live.map(({ report }) => report.doi))).filter((row) => !offered.has(row.recordKey)).map((row) => row.itemKey);
+	if (left.length) await takeDown(context, left, [], LEFT_NOTE);
+}
+
+const LEFT_NOTE = "This edited supplement's report no longer offers it on Openscholar.";
 
 /**
  * Takes down the PDFs of live reports Openscholar no longer gives this community: one kept private or under an

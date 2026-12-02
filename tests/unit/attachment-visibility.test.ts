@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { filesHiddenFor, filterPublicAttachments, heldPdf, isVisiblePdfAttachment } from "@/lib/attachment-visibility";
+import { filesHiddenFor, filterPublicAttachments, heldPdf, isVisiblePdfAttachment, itemPageAttachments, REPORT_SUPPLEMENT_TAG } from "@/lib/attachment-visibility";
 
 const pdfLink = {
 	linkMode: "linked_url",
@@ -34,6 +34,16 @@ it("keeps a record's own files from readers while it keeps them private, and its
 	expect(filesHiddenFor(embargoed, "2027-06-01")).toBe(false);
 	// A record from elsewhere, with no licence of its own, keeps its files as before.
 	expect(filesHiddenFor({}, "2026-11-19")).toBe(false);
+});
+
+it("shows a report's supplements, links of any kind of file, by their tag, and no other untagged link (#949)", () => {
+	const supplement = { key: "SUPP0001", parentItem: "REPORT01", deleted: 0, itemType: "Attachment", linkMode: "linked_url", contentType: "text/csv", url: "https://openscholar.test/papers/R100002/supplements/s1", tags: [REPORT_SUPPLEMENT_TAG] };
+	const untagged = { ...supplement, key: "LINK0002", tags: [] };
+	const rules = { hidden: [], publishBySource: {} };
+	expect(filterPublicAttachments({ attachmentsData: [supplement, untagged], sourceConnectionKey: "openscholar-c1" }, rules)?.map(({ key }) => key)).toEqual(["SUPP0001"]);
+	expect(itemPageAttachments([supplement, untagged] as never, [])?.map(({ key }) => key)).toEqual(["SUPP0001"]);
+	// The tag says what it is, but only a link to a web address shows.
+	expect(filterPublicAttachments({ attachmentsData: [{ ...supplement, url: "file:///survey.csv" }], sourceConnectionKey: "openscholar-c1" }, rules)).toEqual([]);
 });
 
 // The QA of 20 November found an embargoed record's page silent about its PDF: nothing said there was one, or when it opens.

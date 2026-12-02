@@ -1,6 +1,7 @@
 import { importPayloadFromZoteroItem } from "@/lib/admin/item-import-service";
 import { reportZoteroItem } from "@/lib/openscholar-report";
 import type { LiveOpenscholarReport } from "@/lib/openscholar-service";
+import { REPORT_SUPPLEMENT_TAG } from "@/lib/attachment-visibility";
 
 import type { JsonValue } from "../batch-schema";
 
@@ -14,6 +15,15 @@ export const reportPayload = (report: LiveOpenscholarReport) => importPayloadFro
  */
 export const PDF_RECORD = "doi:pdf:";
 export const reportPdfRecordKey = (doi: string) => `${PDF_RECORD}${doi}`;
+/**
+ * The source record each of a report's supplements is, under its report's: a file that stays on Openscholar, or a link
+ * elsewhere, opened where it is and never downloaded here, since a supplement can be far larger than a PDF. Its key
+ * starts as a DOI record's does, for the same reason as a PDF's.
+ */
+export const SUPPLEMENT_RECORD = "doi:supplement:";
+export const reportSupplementRecordKey = (doi: string, id: string) => `${SUPPLEMENT_RECORD}${doi}:${id}`;
+/** The start every supplement record of one report's key has. */
+export const reportSupplementsPrefix = (doi: string) => `${SUPPLEMENT_RECORD}${doi}:`;
 
 /**
  * A report's record and its PDF as a source writes them: the record under `recordKey`, the PDF linked from
@@ -30,10 +40,22 @@ export function reportSourceItems(report: LiveOpenscholarReport, recordKey: stri
 		metadata: payload,
 		sourceDates: Number.isNaN(modifiedAt.getTime()) ? null : { addedAt: null, modifiedAt },
 	};
-	if (!report.pdfUrl) return [record];
+	// Each supplement, linked from where it is kept.
+	const supplements = (report.supplements ?? []).map((supplement) => ({
+		operation: "upsert" as const,
+		sourceRecordKey: reportSupplementRecordKey(report.doi, supplement.id),
+		remoteVersion: report.version,
+		raw: { openscholarReport: report.key, doi: report.doi, supplement: supplement.id, url: supplement.url },
+		// Tagged so the record's page shows it as the report's (attachment-visibility.ts `isReportSupplement`).
+		metadata: { itemType: "Attachment", title: supplement.title, url: supplement.url, tags: [REPORT_SUPPLEMENT_TAG] },
+		parentSourceRecordKey: recordKey,
+		file: { url: supplement.url, contentType: supplement.file?.type ?? null, filename: supplement.file?.name ?? null, linkMode: "linked_url" },
+	}));
+	if (!report.pdfUrl) return [record, ...supplements];
 	const filename = `${report.key}.pdf`;
 	return [
 		record,
+		...supplements,
 		{
 			operation: "upsert" as const,
 			sourceRecordKey: reportPdfRecordKey(report.doi),

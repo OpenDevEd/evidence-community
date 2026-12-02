@@ -141,6 +141,17 @@ const liveReportSchema = z.object({
 	series: z.string(),
 	pageUrl: z.string().url().max(2048),
 	pdfUrl: z.string().url().max(2048).nullable(),
+	/**
+	 * Its supplements (#949): each a file kept on Openscholar, at an address that lasts, or a link to one elsewhere. A
+	 * file comes only while this community gets the report's files. An Openscholar older than these sends none.
+	 */
+	supplements: z.array(z.object({
+		id: z.string().min(1).max(128),
+		title: z.string().max(500),
+		description: z.string().max(2_000),
+		url: z.string().url().max(2048),
+		file: z.object({ name: z.string().max(200), type: z.string().max(255), bytes: z.number().int().nonnegative() }).optional(),
+	})).max(50).optional(),
 });
 const withdrawnReportSchema = z.object({ state: z.literal("withdrawn"), key: z.string().min(1).max(64), doi: z.string().min(1).max(512), version: z.string().min(1).max(64) });
 const reportsSchema = z.object({ reports: z.array(z.union([liveReportSchema, withdrawnReportSchema]).nullable()) });
