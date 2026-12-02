@@ -367,16 +367,21 @@ it("makes a collection paper OpenAlex doesn't have from its DOI, makes it its wo
 it("links an Openscholar Report's supplements from Openscholar, never downloaded, and takes down one it stops offering (#949)", async () => {
 	await withIsolatedPublicationDatabase(async (db) => {
 		await seed(db);
-		const doi = "10.53832/openscholar-r.r100002";
+		// A DOI with "_" in it, beside one it would match as a pattern: one report's supplements are never the other's.
+		const doi = "10.53832/team_a.0002";
+		const other = "10.53832/teamxa.0002";
 		const supplement = (id: string, file?: { name: string; type: string; bytes: number }) => ({ id, title: `Supplement ${id}`, description: "", url: file ? `https://openscholar.test/papers/R100002/supplements/${id}` : `https://osf.io/${id}`, ...(file && { file }) });
 		const live = (supplements: object[], version: string) => ({
 			state: "live", key: "R100002", doi, version, title: "Rainwater tanks", subtitle: "", type: "report", language: "en", date: "2026-11-10", licence: "CC BY 4.0",
 			abstract: "Attendance in 40 schools.", authors: [{ name: "Achieng Otieno", orcid: null }], keywords: [], series: "Openscholar Reports",
 			pageUrl: "https://openscholar.test/papers/R100002", pdfUrl: "https://openscholar.test/papers/R100002/report.pdf", supplements,
 		});
-		const reports = new Map<string, object>([[doi, live([supplement("s1", { name: "survey.csv", type: "text/csv", bytes: 500 }), supplement("s2")], "2026-12-02T08:00:00.000Z")]]);
+		const reports = new Map<string, object>([
+			[doi, live([supplement("s1", { name: "survey.csv", type: "text/csv", bytes: 500 }), supplement("s2")], "2026-12-02T08:00:00.000Z")],
+			[other, { ...live([supplement("s1")], "2026-12-02T08:00:00.000Z"), key: "R100003", doi: other, pageUrl: "https://openscholar.test/papers/R100003", pdfUrl: null }],
+		]);
 		const version = "v1";
-		const items = [{ itemId: "item-r", openalexId: null, doi }];
+		const items = [{ itemId: "item-r", openalexId: null, doi }, { itemId: "item-o", openalexId: null, doi: other }];
 		const request = (async (input: string | URL, init?: RequestInit) => {
 			const url = new URL(String(input));
 			if (url.pathname === COLLECTION_ITEMS_PATH) {
@@ -395,7 +400,7 @@ it("links an Openscholar Report's supplements from Openscholar, never downloaded
 
 		await sync();
 		const made = await activeKeys(db, "openscholar-c1");
-		expect([...made.keys()].sort()).toEqual([`doi:${doi}`, `doi:pdf:${doi}`, `doi:supplement:${doi}:s1`, `doi:supplement:${doi}:s2`]);
+		expect([...made.keys()].sort()).toEqual([`doi:${doi}`, `doi:${other}`, `doi:pdf:${doi}`, `doi:supplement:${doi}:s1`, `doi:supplement:${doi}:s2`, `doi:supplement:${other}:s1`]);
 		// Each linked from where it is kept, tagged as the report's, and only the report's PDF downloaded.
 		expect(await child(made.get(`doi:supplement:${doi}:s1`)!)).toMatchObject({ url: "https://openscholar.test/papers/R100002/supplements/s1", linkMode: "linked_url", contentType: "text/csv", filename: "survey.csv", deleted: 0 });
 		expect(await child(made.get(`doi:supplement:${doi}:s2`)!)).toMatchObject({ url: "https://osf.io/s2", linkMode: "linked_url", deleted: 0 });
@@ -407,10 +412,11 @@ it("links an Openscholar Report's supplements from Openscholar, never downloaded
 		expect((await child(made.get(`doi:supplement:${doi}:s2`)!))?.deleted).toBe(1);
 		expect((await child(made.get(`doi:supplement:${doi}:s1`)!))?.deleted).toBe(0);
 
-		// Withdrawn, its supplements go with it.
+		// Withdrawn, its supplements go with it, and the other report's stay.
 		reports.set(doi, { state: "withdrawn", key: "R100002", doi, version: "2026-12-04T08:00:00.000Z" });
 		await sync();
 		expect((await child(made.get(`doi:supplement:${doi}:s1`)!))?.deleted).toBe(1);
+		expect((await child(made.get(`doi:supplement:${other}:s1`)!))?.deleted).toBe(0);
 	});
 });
 

@@ -20,7 +20,7 @@ import { locateInstitutions } from "../openalex/institution-locations";
 import { inUnchangedSource, withdrawSourceRecords } from "../openalex/reconciliation";
 import { writeChunks, type OpenAlexSourceOptions } from "../openalex/sync";
 import { writeSourceIngestionBatch } from "../transactional-writer";
-import { PDF_RECORD, reportPdfRecordKey, reportSourceItems, reportSupplementRecordKey, reportSupplementsPrefix } from "./report-record";
+import { PDF_RECORD, SUPPLEMENT_RECORD, reportPdfRecordKey, reportSourceItems, reportSupplementRecordKey, reportSupplementsPrefix } from "./report-record";
 
 /** The source's configuration and cursor as this sync read them: a change it writes holds only while they stand. */
 export const asRead = (context: SourceAdapterContext) => ({
@@ -128,12 +128,16 @@ async function takeDownWithdrawnOrphans(context: SourceAdapterContext, service: 
 	const withdrawn = orphans.rows.filter((row) => reports.get(row.doi)?.state === "withdrawn").map((row) => row.itemKey);
 	// Live, but with a PDF Openscholar no longer gives this community: the record stays, its PDF goes.
 	const withheld = orphans.rows.filter((row) => { const report = reports.get(row.doi); return report?.state === "live" && !report.pdfUrl; }).map((row) => row.itemKey);
-	if (!withdrawn.length && !withheld.length) return;
-	// Only the reports' own PDFs: an attachment the team uploaded is the team's, and goes with its record's unpublish.
-	const children = await reportPdfChildren(context.database, [...withdrawn, ...withheld]);
-	await inUnchangedSource(context.database, asRead(context), (transaction) => removeHostedPdfs(transaction, context.sourceConnection.key, children.map((child) => child.key)));
+	// Supplements Openscholar no longer offers with a live one, and every one of a withdrawn one.
+	const offered = new Map(orphans.rows.map((row) => { const report = reports.get(row.doi); return [row.itemKey, new Set(report?.state === "live" ? (report.supplements ?? []).map((supplement) => reportSupplementRecordKey(row.doi, supplement.id)) : [])] as const; }));
+	const supplements = await reportChildren(context.database, orphans.rows.map((row) => row.itemKey), SUPPLEMENT_RECORD);
+	const leftSupplements = supplements.filter((child) => child.deleted === 0 && !withdrawn.includes(child.parent!) && !offered.get(child.parent!)?.has(child.recordKey)).map((child) => child.key);
+	if (!withdrawn.length && !withheld.length && !leftSupplements.length) return;
+	// Only the reports' own PDFs and supplements: an attachment the team uploaded is the team's, and goes with its record's unpublish.
+	const children = [...(await reportPdfChildren(context.database, [...withdrawn, ...withheld])), ...supplements.filter((child) => withdrawn.includes(child.parent!))];
+	await inUnchangedSource(context.database, asRead(context), (transaction) => removeHostedPdfs(transaction, context.sourceConnection.key, children.filter((child) => child.recordKey.startsWith(PDF_RECORD)).map((child) => child.key)));
 	const takenDown: string[] = [];
-	for (const itemKey of [...withdrawn, ...children.filter((child) => child.deleted === 0 && withheld.includes(child.parent!)).map((child) => child.key)]) {
+	for (const itemKey of [...withdrawn, ...children.filter((child) => child.deleted === 0 && withheld.includes(child.parent!) && child.recordKey.startsWith(PDF_RECORD)).map((child) => child.key), ...leftSupplements]) {
 		await unpublishReport(context.database, itemKey).then(
 			() => takenDown.push(itemKey),
 			(error: unknown) => console.error("[reports] couldn't take down a withdrawn report no source follows", { itemKey, error: String(error) }),
@@ -193,12 +197,22 @@ export function heldRecords(context: SourceAdapterContext, start: string, ...not
 	return context.database
 		.select({ itemKey: itemSourceLink.itemKey, recordKey: itemSourceLink.sourceRecordKey })
 		.from(itemSourceLink)
-		.where(and(eq(itemSourceLink.sourceConnectionKey, context.sourceConnection.key), like(itemSourceLink.sourceRecordKey, `${start}%`), ...not.map((prefix) => notLike(itemSourceLink.sourceRecordKey, `${prefix}%`)), eq(itemSourceLink.remoteDeleted, false)));
+		.where(and(eq(itemSourceLink.sourceConnectionKey, context.sourceConnection.key), startsWith(itemSourceLink.sourceRecordKey, start), ...not.map((prefix) => notLike(itemSourceLink.sourceRecordKey, `${literal(prefix)}%`)), eq(itemSourceLink.remoteDeleted, false)));
 }
+
+/** A key that starts with `start`, taken as written: a DOI's `_` or `%` matches only itself. */
+const startsWith = (column: typeof itemSourceLink.sourceRecordKey, start: string) => like(column, `${literal(start)}%`);
+/** Text for a LIKE pattern that matches only itself (PostgreSQL's escape is the backslash). */
+const literal = (text: string) => text.replace(/[\\%_]/gu, (char) => `\\${char}`);
 
 /** The supplement records this source holds of these DOIs' reports, each with its key. One query a report: a sync has few. */
 async function heldSupplements(context: SourceAdapterContext, dois: readonly string[]) {
 	return (await Promise.all(dois.map((doi) => heldRecords(context, reportSupplementsPrefix(doi))))).flat();
+}
+
+/** The items that are these DOIs' reports' supplements in this source: they leave with their report. */
+export async function reportSupplementItems(context: SourceAdapterContext, dois: readonly string[]) {
+	return (await heldSupplements(context, dois)).map((row) => row.itemKey);
 }
 
 /**
@@ -207,8 +221,17 @@ async function heldSupplements(context: SourceAdapterContext, dois: readonly str
  */
 async function dropLeftSupplements(context: SourceAdapterContext, live: readonly HeldReport[]) {
 	const offered = new Set(live.flatMap(({ report }) => (report.state === "live" ? (report.supplements ?? []).map((supplement) => reportSupplementRecordKey(report.doi, supplement.id)) : [])));
-	const left = (await heldSupplements(context, live.map(({ report }) => report.doi))).filter((row) => !offered.has(row.recordKey)).map((row) => row.itemKey);
-	if (left.length) await takeDown(context, left, [], LEFT_NOTE);
+	// Under the report's record, whichever source brought them: a supplement another source added is the report's too.
+	const parents = [...new Set([...live.flatMap(({ itemKey }) => (itemKey ? [itemKey] : [])), ...(await heldParents(context, live.filter(({ itemKey }) => !itemKey).map(({ recordKey }) => recordKey)))])];
+	const left = (await reportChildren(context.database, parents, SUPPLEMENT_RECORD)).filter((child) => !offered.has(child.recordKey)).map((child) => child.key);
+	if (left.length) await takeDown(context, [...new Set(left)], [], LEFT_NOTE);
+}
+
+/** The records this source holds under these keys, by their item: a report taken up in this sync has its record only now. */
+async function heldParents(context: SourceAdapterContext, recordKeys: readonly string[]) {
+	if (!recordKeys.length) return [];
+	const rows = await context.database.select({ itemKey: itemSourceLink.itemKey }).from(itemSourceLink).where(and(eq(itemSourceLink.sourceConnectionKey, context.sourceConnection.key), inArray(itemSourceLink.sourceRecordKey, [...recordKeys])));
+	return rows.map((row) => row.itemKey);
 }
 
 const LEFT_NOTE = "This edited supplement's report no longer offers it on Openscholar.";
@@ -238,12 +261,15 @@ async function withholdReportPdfs(context: SourceAdapterContext, live: readonly 
 const WITHHELD_NOTE = "This edited PDF's report no longer lets this community have its file on Openscholar.";
 
 /** A report record's own PDFs, the ones Openscholar gave under any source: an attachment the team uploaded is the team's. */
-function reportPdfChildren(database: SourceAdapterContext["database"], parents: readonly string[]) {
+const reportPdfChildren = (database: SourceAdapterContext["database"], parents: readonly string[]) => reportChildren(database, parents, PDF_RECORD);
+
+/** A report record's children Openscholar gave under any source whose record keys start with `kind`: its PDF, or its supplements. */
+function reportChildren(database: SourceAdapterContext["database"], parents: readonly string[], kind: string) {
 	if (!parents.length) return Promise.resolve([]);
 	return database
-		.selectDistinct({ key: item.key, parent: item.parentItem, deleted: item.deleted })
+		.selectDistinct({ key: item.key, parent: item.parentItem, deleted: item.deleted, recordKey: itemSourceLink.sourceRecordKey })
 		.from(item)
-		.innerJoin(itemSourceLink, and(eq(itemSourceLink.itemKey, item.key), like(itemSourceLink.sourceRecordKey, `${PDF_RECORD}%`)))
+		.innerJoin(itemSourceLink, and(eq(itemSourceLink.itemKey, item.key), startsWith(itemSourceLink.sourceRecordKey, kind)))
 		.where(inArray(item.parentItem, [...parents]));
 }
 
