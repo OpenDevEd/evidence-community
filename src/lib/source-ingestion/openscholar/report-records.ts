@@ -131,7 +131,9 @@ async function takeDownWithdrawnOrphans(context: SourceAdapterContext, service: 
 	// Supplements Openscholar no longer offers with a live one, and every one of a withdrawn one.
 	const offered = new Map(orphans.rows.map((row) => { const report = reports.get(row.doi); return [row.itemKey, new Set(report?.state === "live" ? (report.supplements ?? []).map((supplement) => reportSupplementRecordKey(row.doi, supplement.id)) : [])] as const; }));
 	const supplements = await reportChildren(context.database, orphans.rows.map((row) => row.itemKey), SUPPLEMENT_RECORD);
-	const leftSupplements = supplements.filter((child) => child.deleted === 0 && !withdrawn.includes(child.parent!) && !offered.get(child.parent!)?.has(child.recordKey)).map((child) => child.key);
+	// Only a report Openscholar answered as live is reconciled: one it said nothing of keeps what it has.
+	const liveOrphans = new Set(orphans.rows.filter((row) => reports.get(row.doi)?.state === "live").map((row) => row.itemKey));
+	const leftSupplements = supplements.filter((child) => child.deleted === 0 && liveOrphans.has(child.parent!) && !offered.get(child.parent!)?.has(child.recordKey)).map((child) => child.key);
 	if (!withdrawn.length && !withheld.length && !leftSupplements.length) return;
 	// Only the reports' own PDFs and supplements: an attachment the team uploaded is the team's, and goes with its record's unpublish.
 	const children = [...(await reportPdfChildren(context.database, [...withdrawn, ...withheld])), ...supplements.filter((child) => withdrawn.includes(child.parent!))];

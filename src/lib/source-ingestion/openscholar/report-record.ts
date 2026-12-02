@@ -49,7 +49,8 @@ export function reportSourceItems(report: LiveOpenscholarReport, recordKey: stri
 		// Tagged so the record's page shows it as the report's (attachment-visibility.ts `isReportSupplement`).
 		metadata: { itemType: "Attachment", title: supplement.title, url: supplement.url, tags: [REPORT_SUPPLEMENT_TAG] },
 		parentSourceRecordKey: recordKey,
-		file: { url: supplement.url, contentType: supplement.file?.type ?? null, filename: supplement.file?.name ?? null, linkMode: "linked_url" },
+		// A type or name Openscholar doesn't know is none, never an empty one.
+		file: { url: supplement.url, contentType: supplement.file?.type.trim() || null, filename: supplement.file?.name.trim() || null, linkMode: "linked_url" },
 	}));
 	if (!report.pdfUrl) return [record, ...supplements];
 	const filename = `${report.key}.pdf`;
