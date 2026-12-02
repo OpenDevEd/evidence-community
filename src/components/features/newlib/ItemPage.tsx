@@ -75,6 +75,7 @@ import ItemTitle from "@/components/features/newlib/ItemTitle";
 import { COUNTRIES, getSafeReferrer } from "@/constants/misc";
 import { useInstitutionCountryCodes } from "@/lib/use-institution-countries";
 import {
+	isListedAttachment,
 	isPublishedLink,
 	isPublishedNote,
 	isVisiblePdfAttachment,
@@ -1197,9 +1198,7 @@ function ItemCountry({ item }: { item: Item | undefined }) {
 
 function ItemAttachments({ item }: { item: Item | undefined }) {
 	const t = useTranslations("ui");
-	const validAttachments = item?.attachmentsData?.filter(
-		isVisiblePdfAttachment,
-	);
+	const validAttachments = item?.attachmentsData?.filter(isListedAttachment);
 
 	// A PDF kept from readers for now is named where the file would be, with the day it opens, beside any they can open.
 	const held = item?.heldPdf;

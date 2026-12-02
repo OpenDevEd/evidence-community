@@ -36,6 +36,11 @@ function isReportSupplement(attachment: AttachmentVisibilityFields & { tags?: re
 	return attachment.linkMode === "linked_url" && /^https?:\/\//u.test(attachment.url ?? "") && Boolean(attachment.tags?.some((tag) => tag.trim().toLowerCase() === REPORT_SUPPLEMENT_TAG));
 }
 
+/** What a record's page lists under Attachments: the PDFs readers get, and a report's supplements. */
+export function isListedAttachment(attachment: AttachmentVisibilityFields & { tags?: readonly string[] | null }) {
+	return isVisiblePdfAttachment(attachment) || isReportSupplement(attachment);
+}
+
 export function isPublishedNote(
 	attachment: ItemPageAttachmentFields,
 	publishTags: readonly string[],
