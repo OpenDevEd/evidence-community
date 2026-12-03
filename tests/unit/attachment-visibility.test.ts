@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { filesHiddenFor, filterPublicAttachments, heldPdf, isVisiblePdfAttachment, itemPageAttachments, REPORT_SUPPLEMENT_TAG } from "@/lib/attachment-visibility";
+import { filesHiddenFor, filterPublicAttachments, heldPdf, isListedAttachment, isVisiblePdfAttachment, itemPageAttachments, REPORT_SUPPLEMENT_TAG } from "@/lib/attachment-visibility";
 
 const pdfLink = {
 	linkMode: "linked_url",
@@ -44,6 +44,14 @@ it("shows a report's supplements, links of any kind of file, by their tag, and n
 	expect(itemPageAttachments([supplement, untagged] as never, [])?.map(({ key }) => key)).toEqual(["SUPP0001"]);
 	// The tag says what it is, but only a link to a web address shows.
 	expect(filterPublicAttachments({ attachmentsData: [{ ...supplement, url: "file:///survey.csv" }], sourceConnectionKey: "openscholar-c1" }, rules)).toEqual([]);
+});
+
+// The QA of 3 December found a report's search cover opening its PDF supplement, listed before the report's own PDF.
+it("never takes a report's PDF supplement for its record's PDF, and still lists it", () => {
+	const supplement = { ...pdfLink, url: "https://openscholar.test/papers/R100002/supplements/s1", tags: [REPORT_SUPPLEMENT_TAG] };
+	expect(isVisiblePdfAttachment(supplement)).toBe(false);
+	expect(isListedAttachment(supplement)).toBe(true);
+	expect(isVisiblePdfAttachment({ ...pdfLink, tags: [] })).toBe(true);
 });
 
 // The QA of 20 November found an embargoed record's page silent about its PDF: nothing said there was one, or when it opens.

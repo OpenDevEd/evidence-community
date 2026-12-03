@@ -8,6 +8,7 @@ type AttachmentVisibilityFields = {
 	contentType?: string | null;
 	linkMode?: string | null;
 	url?: string | null;
+	tags?: readonly string[] | null;
 };
 
 type ItemPageAttachmentFields = AttachmentVisibilityFields & {
@@ -16,11 +17,14 @@ type ItemPageAttachmentFields = AttachmentVisibilityFields & {
 	tags?: string[] | null;
 };
 
-/** A stored PDF has a cover. A PDF link has a URL only once its source publishes it. */
+/**
+ * The record's own PDF: a stored one has a cover, a link has a URL only once its source publishes it. A report's
+ * supplement is never its record's PDF, even a PDF: covers, the AI's reading and the PDF filter keep to the report's.
+ */
 export function isVisiblePdfAttachment(
 	attachment: AttachmentVisibilityFields,
 ) {
-	return Boolean(
+	return !isReportSupplement(attachment) && Boolean(
 		attachment.PDFCoverPageImage ||
 			(attachment.linkMode === "linked_url" &&
 				attachment.contentType?.toLowerCase() === "application/pdf" &&
@@ -31,13 +35,13 @@ export function isVisiblePdfAttachment(
 /** The tag a supplement of an Openscholar Report carries (source-ingestion/openscholar/report-record.ts): readers never see it. */
 export const REPORT_SUPPLEMENT_TAG = "_r:supplement";
 
-/** A supplement Openscholar offers with a report, linked from where it is kept: shown as the report's PDF is. */
-function isReportSupplement(attachment: AttachmentVisibilityFields & { tags?: readonly string[] | null }) {
+/** A supplement Openscholar offers with a report, linked from where it is kept: listed with the report's PDF, under its own title. */
+export function isReportSupplement(attachment: AttachmentVisibilityFields) {
 	return attachment.linkMode === "linked_url" && /^https?:\/\//u.test(attachment.url ?? "") && Boolean(attachment.tags?.some((tag) => tag.trim().toLowerCase() === REPORT_SUPPLEMENT_TAG));
 }
 
 /** What a record's page lists under Attachments: the PDFs readers get, and a report's supplements. */
-export function isListedAttachment(attachment: AttachmentVisibilityFields & { tags?: readonly string[] | null }) {
+export function isListedAttachment(attachment: AttachmentVisibilityFields) {
 	return isVisiblePdfAttachment(attachment) || isReportSupplement(attachment);
 }
 
@@ -158,7 +162,7 @@ export function filterPublicAttachments<T extends { deleted?: number | null; ite
 }
 
 /** Whether a link reaches readers: a published PDF, an identifier, a report's supplement, or one its source publishes. */
-function shownLink(attachment: AttachmentVisibilityFields & { tags?: readonly string[] | null }, publish: readonly string[]) {
+function shownLink(attachment: AttachmentVisibilityFields, publish: readonly string[]) {
 	return attachment.linkMode !== "linked_url" || isVisiblePdfAttachment(attachment) || isIdentifierAttachment(attachment) || isReportSupplement(attachment) || hasAnyTag(attachment.tags, publish);
 }
 

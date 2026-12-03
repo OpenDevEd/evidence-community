@@ -12,6 +12,7 @@ import { useFormatter, useLocale, useTranslations } from "next-intl";
 import { Card } from "@/components/nextui/Card";
 import { trackAttachmentInteraction } from "@/lib/analytics";
 import { useReaderSession } from "@/components/layout/navbar/ReaderSession";
+import { isReportSupplement } from "@/lib/attachment-visibility";
 
 function downloadLink(url: string, filename: string) {
 	fetch(url)
@@ -146,7 +147,8 @@ function AttachmentDetails({ data, item }: { data: Item; item: Item }) {
 						)
 					}
 				>
-					{data.filename || data.title || t("document")}
+					{/* A report's supplement goes by the title its author gave it; any other file by its name. */}
+					{(isReportSupplement(data) ? data.title || data.filename : data.filename || data.title) || t("document")}
 				</Link>
 			</h4>
 			<div className="flex gap-2 flex-wrap md:flex-nowrap">
@@ -203,7 +205,7 @@ function OnlineAttachment({ data, item, url }: { data: Item; item: Item; url: st
 	return (
 		<SideCard>
 			{data.contentType?.toLowerCase() === "application/pdf" ? (
-				<OnlinePdf url={url} title={item.title ?? undefined} onOpen={() => trackAttachment("open", "external")} className="w-16 shrink-0 rounded-md shadow-sm" />
+				<OnlinePdf url={url} title={(isReportSupplement(data) ? data.title : item.title) ?? undefined} onOpen={() => trackAttachment("open", "external")} className="w-16 shrink-0 rounded-md shadow-sm" />
 			) : (
 				// Any other file, or a link to one, such as a report's supplement: no title page stands in for it.
 				<span aria-hidden className="flex aspect-[3/4] w-16 shrink-0 items-center justify-center rounded-md bg-default-100 text-default-500">
