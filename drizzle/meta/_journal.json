@@ -806,6 +806,13 @@
       "when": 1794200000000,
       "tag": "0114_creator-organisation",
       "breakpoints": true
+    },
+    {
+      "idx": 115,
+      "version": "7",
+      "when": 1794300000000,
+      "tag": "0115_narrow-projection-trigger-rows",
+      "breakpoints": true
     }
   ]
 }
