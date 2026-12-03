@@ -234,9 +234,13 @@ async function authorCountriesByItem(
  * count as none, though a link to a PDF elsewhere still does; the record is indexed again when an embargo ends
  * (`settleRecordFiles`).
  */
-function readablePdf(parent: ItemRow, children: readonly ItemRow[], shownByTag: (child: ItemRow) => boolean) {
+function readablePdf(parent: ItemRow, children: readonly ItemRow[], tagsOf: (child: ItemRow) => string[] | undefined, hiddenTags: readonly string[]) {
 	const hidden = filesHiddenFor(parent);
-	return children.some((child) => child.deleted !== 1 && shownByTag(child) && shownFile(child, hidden) && isVisiblePdfAttachment(child));
+	return children.some((child) => {
+		// With its tags: a report's supplement isn't its record's PDF.
+		const tags = tagsOf(child);
+		return child.deleted !== 1 && !hasAnyTag(tags, hiddenTags) && shownFile(child, hidden) && isVisiblePdfAttachment({ ...child, tags });
+	});
 }
 
 /** A record made here is open access by its licence and who may get its files; any other is looked up. */
@@ -556,7 +560,7 @@ async function buildSearchProjectionPlanForKeys(
 				// A stored PDF or a linked one: the AI can read either, even
 				// when no text was extracted. The library's hidden tags always
 				// apply, because the search filter cannot see attachment tags.
-				[PDF_PRESENCE_ATTRIBUTE]: readablePdf(parent, parentChildren, (child) => !hasAnyTag(tagsByItem.get(child.key), hiddenTags)),
+				[PDF_PRESENCE_ATTRIBUTE]: readablePdf(parent, parentChildren, (child) => tagsByItem.get(child.key), hiddenTags),
 				...bibliographicDateSearchFields(parent.date),
 				attachmentsData: attachments,
 				citationMetrics,
