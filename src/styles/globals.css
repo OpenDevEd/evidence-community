@@ -251,6 +251,26 @@ h6 {
 		}
 	}
 
+	/* A file elsewhere's Open Document, under its page in a card under 12rem (SideCard, a phone at large text), is as wide
+	   as the card at most: its label wraps between its words beside its icon, which stays on the first line, rather than
+	   running out of the card (285px in 232 at 360px and 200%). At normal text a phone's card is wider than 12rem. */
+	@container side (width < 12rem) {
+		button.side-card-action {
+			min-width: 0;
+			max-width: 100%;
+			/* As tall as before on one line: 0.5rem above and below a 1rem line is the 2rem the button sets. */
+			height: auto;
+			padding-block: 0.5rem;
+			white-space: normal;
+			text-align: start;
+		}
+
+		button.side-card-action svg {
+			align-self: flex-start;
+			margin-block: calc((1lh - 1.25rem) / 2);
+		}
+	}
+
 	/* A record's, a review's or a digest's actions side by side (Send to queue and Publish, Publish version and Decline)
 	   need about 17rem of admin, so under 17.5rem each takes a line of its own, the full width, rather than cutting its
 	   label. At normal text a phone's admin is wider: 20rem at 320px, the narrowest. Where even the full width is too

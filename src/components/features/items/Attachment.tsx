@@ -180,6 +180,8 @@ function AttachmentDetails({ data, item }: { data: Item; item: Item }) {
 					<Button
 						size="sm"
 						color="accent"
+						// Wraps under its page on a phone at large text (globals.css).
+						className="side-card-action"
 						startContent={<HugeiconsIcon icon={LinkSquare01Icon} className="size-5" />}
 						onPress={() => {
 							trackAttachment("open", "external");
