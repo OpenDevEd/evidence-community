@@ -5,7 +5,7 @@ vi.mock("server-only", () => ({}));
 vi.mock("undici", async (importOriginal) => ({ ...(await importOriginal<typeof import("undici")>()), fetch: vi.fn() }));
 
 import { and, eq, isNull } from "drizzle-orm";
-import { itemSourceLink, sourceConnection, sourceRecordIssue } from "@opendeved/evidence-library-core";
+import { itemSourceLink, outbox, sourceConnection, sourceRecordIssue } from "@opendeved/evidence-library-core";
 import { item } from "@/db/schema/tables/item";
 import { itemFieldOverride } from "@/db/schema/topics";
 import { syncOpenAlexSource } from "@/lib/source-ingestion/openalex/sync";
@@ -407,10 +407,15 @@ it("links an Openscholar Report's supplements from Openscholar, never downloaded
 		expect(vi.mocked(transport).mock.calls.map(([url]) => String(url))).toEqual(["https://openscholar.test/papers/R100002/report.pdf"]);
 
 		// Its author removed one on Openscholar: it goes here on the next sweep, the other stays.
+		// The report's page is cached under its record's outbox rows (`readItemVersion`), so the record gets a new one
+		// and its page stops listing the supplement. The QA of 3 December found it listed for 20 minutes after.
+		const recordEvents = async () => (await db.select({ id: outbox.id }).from(outbox).where(and(eq(outbox.entityType, "item"), eq(outbox.entityKey, made.get(`doi:${doi}`)!)))).map(({ id }) => id).sort();
+		const before = await recordEvents();
 		reports.set(doi, live([supplement("s1", { name: "survey.csv", type: "text/csv", bytes: 500 })], "2026-12-03T08:00:00.000Z"));
 		await sync();
 		expect((await child(made.get(`doi:supplement:${doi}:s2`)!))?.deleted).toBe(1);
 		expect((await child(made.get(`doi:supplement:${doi}:s1`)!))?.deleted).toBe(0);
+		expect(await recordEvents()).not.toEqual(before);
 
 		// Withdrawn, its supplements go with it, and the other report's stay.
 		reports.set(doi, { state: "withdrawn", key: "R100002", doi, version: "2026-12-04T08:00:00.000Z" });
