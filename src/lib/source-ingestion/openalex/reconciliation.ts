@@ -65,7 +65,7 @@ async function withdrawItems(tx: Transaction, args: WithdrawalArgs, keys: string
         OR EXISTS (SELECT 1 FROM "itemSourceLink" dirty WHERE dirty."itemKey" = i.key AND dirty."dirtyFields" <> '[]'::jsonb))
     ON CONFLICT ("sourceConnectionKey", "sourceRecordKey") DO UPDATE SET "code" = EXCLUDED."code", "message" = EXCLUDED."message", "updatedAt" = now(), "dismissedAt" = NULL
   `);
-  await tx.execute(sql`WITH withdrawn AS (
+  const withdrawn = await tx.execute<{ parentItem: string }>(sql`WITH withdrawn AS (
     UPDATE "item" i SET deleted = 1, "deletedAt" = now(), revision = revision + 1, "updatedAt" = now()
     WHERE i.key = ANY(${keyArray}) AND i.deleted = 0
       AND NOT EXISTS (SELECT 1 FROM "itemSourceLink" other JOIN "sourceConnection" c ON c.key = other."sourceConnectionKey"
@@ -76,12 +76,15 @@ async function withdrawItems(tx: Transaction, args: WithdrawalArgs, keys: string
       AND NOT EXISTS (SELECT 1 FROM "item" child WHERE child."parentItem" = i.key AND child."sourceConnectionKey" = 'native' AND child.deleted = 0)
       AND NOT EXISTS (SELECT 1 FROM "itemReview" r WHERE r."itemKey" = COALESCE(i."parentItem", i.key) AND r.state = 'pending')
       AND NOT EXISTS (SELECT 1 FROM "itemSourceLink" dirty WHERE dirty."itemKey" = i.key AND dirty."dirtyFields" <> '[]'::jsonb)
-    RETURNING key, revision
-  ) INSERT INTO outbox ("entityType", "entityKey", operation, revision, "sourceSyncRunId") SELECT 'item', key, 'delete', revision, ${args.sourceSyncRunId ?? null}::bigint FROM withdrawn`);
+    RETURNING key, revision, "parentItem"
+  ), queued AS (
+    INSERT INTO outbox ("entityType", "entityKey", operation, revision, "sourceSyncRunId") SELECT 'item', key, 'delete', revision, ${args.sourceSyncRunId ?? null}::bigint FROM withdrawn
+  ) SELECT DISTINCT "parentItem" FROM withdrawn WHERE "parentItem" IS NOT NULL`);
   // A record that something else keeps is searched again: what this source gave it, such as its open-access label, no
-  // longer counts.
+  // longer counts. So is the record of an attachment withdrawn here, whose page is cached under its own outbox rows
+  // (`readItemVersion`) and would go on listing the attachment.
   const kept = await tx.select({ itemKey: item.key, revision: item.revision }).from(item)
-    .where(and(inArray(item.key, keys), eq(item.deleted, 0)));
+    .where(and(inArray(item.key, [...keys, ...withdrawn.rows.map(row => row.parentItem)]), eq(item.deleted, 0)));
   await enqueueItemSearchReprojections(tx, kept, new Date(), args.sourceSyncRunId ?? null);
 }
 
