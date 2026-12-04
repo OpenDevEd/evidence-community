@@ -14,7 +14,12 @@ type ReporterOptions = {
 	convexSiteUrl: string;
 	libraryId: string;
 	machineCredential: string;
-	read: () => Promise<SourceStatus[]>;
+	/**
+	 * Reads every source's status. `busy` says a source is importing or its search update runs, so the next report
+	 * comes in seconds and the reader may answer from counts it keeps. A report made when work has just ended, at the
+	 * idle interval, or as the worker stops is not busy: it is counted afresh, so the finished state is never an old count.
+	 */
+	read: (busy: boolean) => Promise<SourceStatus[]>;
 	/** The community's public records, each counted once however many sources hold it. */
 	countRecords: () => Promise<number>;
 	fetch?: typeof fetch;
@@ -43,10 +48,10 @@ export function createSourceStatusReporter(options: ReporterOptions) {
 	let lastProblem: string | null = null;
 
 	/** Resolves true once OpenScholar has this status, false when the post failed. */
-	return async function report(): Promise<boolean> {
+	return async function report(busy = false): Promise<boolean> {
 		// Timed before the read, so a slow read cannot pass for a newer one.
 		const observedAt = now().toISOString();
-		const sources = (await options.read()).map(trimFailure);
+		const sources = (await options.read(busy)).map(trimFailure);
 		const records = await options.countRecords();
 		const snapshot = JSON.stringify({ records, sources });
 		if (snapshot === sent) {
@@ -91,7 +96,7 @@ export function createSourceStatusReporter(options: ReporterOptions) {
  * or its search update runs, and at least once a minute otherwise.
  */
 export async function runSourceStatusReporter(options: {
-	report: () => Promise<boolean>;
+	report: (busy: boolean) => Promise<boolean>;
 	/** A cheap check for work under way, run every few seconds. */
 	isActive: () => Promise<boolean>;
 	onError: (error: unknown) => void;
@@ -112,7 +117,7 @@ export async function runSourceStatusReporter(options: {
 			const due = owed || now() - lastReport >= IDLE_REPORT_MS;
 			const checkedAt = now();
 			// A failed post stays due, so the next check tries again.
-			if (due && (await options.report())) {
+			if (due && (await options.report(active))) {
 				lastReport = checkedAt;
 				owed = active;
 			}

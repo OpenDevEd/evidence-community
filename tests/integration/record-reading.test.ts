@@ -6,7 +6,7 @@ import { item } from "@/db/schema/tables/item";
 import { itemGrade, itemReading, itemReadingQueue, readingSpend } from "@/db/schema/readings";
 import { publicParentVisibility } from "@/lib/public-item-visibility";
 import { readScreeningStatuses, requestGrading, saveSourceScreening } from "@/lib/readings/screening";
-import { readSourceStatuses } from "@/lib/source-ingestion/source-status";
+import { keepSourceCounts, readSourceStatuses } from "@/lib/source-ingestion/source-status";
 import { runReadingCycle, trySubject } from "@/lib/readings/worker";
 import { readPublicItem } from "@/lib/search-index/projection";
 import { readStudyReading } from "@/lib/readings/reading";
@@ -222,6 +222,10 @@ it("grades a new subject in waiting, and swaps the new grades in only once the o
 		await publish(client, "SWAPBBB2", "Irrigation in Malawi", "Canal irrigation spread.");
 		await store(db, before);
 		await runReadingCycle(db, before, undefined, jev(scoring(2.8)).request);
+		// What the worker reports, from counts it keeps between its reports.
+		const kept = keepSourceCounts();
+		const reported = async () => (await readSourceStatuses(db, { counts: kept, hiddenTags: [] })).find((status) => status.key === source.key)?.screening;
+		expect(await reported()).toMatchObject({ subject: "Climate adaptation in farming", ungraded: 0, grading: null });
 
 		const after = configWith("Urban housing policy");
 		// Until the workers store the new subject, a request to grade against it is refused, and one for a subject the
@@ -239,6 +243,9 @@ it("grades a new subject in waiting, and swaps the new grades in only once the o
 			reading: null,
 		});
 		expect(await requestGrading(db, after, source.key)).toEqual({ queued: 2 });
+		// The report moments later is counted for the new subject and its request, not worked out from the kept count
+		// of the old one, which had nothing left to grade.
+		expect(await reported()).toMatchObject({ subject: "Urban housing policy", ungraded: 2, grading: { done: 0, of: 2 } });
 		// Asked again before anything was read: the same request, and progress counts from where it began.
 		expect(await requestGrading(db, after, source.key)).toEqual({ queued: 2 });
 		expect((await readScreeningStatuses(db)).get(source.key)?.reading).toEqual({ title: expect.stringMatching(/^Irrigation in/u), left: 2 });

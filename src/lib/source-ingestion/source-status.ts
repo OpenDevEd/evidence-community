@@ -26,7 +26,7 @@ import {
 
 import type { Database } from "@/db/database-schema";
 import { itemReading } from "@/db/schema/readings";
-import { countScreeningGrades, readScreeningStatuses, type ScreeningCounts, type ScreeningStatus } from "@/lib/readings/screening";
+import { countScreeningGrades, readScreeningProgress, screeningStatuses, type ScreeningCounts, type ScreeningStatus } from "@/lib/readings/screening";
 import { itemFilePublication } from "@/db/schema/source";
 import { item } from "@/db/schema/tables/item";
 import { itemToTag } from "@/db/schema/tables/itemToTag";
@@ -321,50 +321,73 @@ const COUNTS_REST = 2;
 const COUNTS_QUICK_MS = 250;
 
 /**
+ * What a reader's counts are for. `sources` is what gets counted: counts of other sources can't answer. `standing` is
+ * where those sources stand: when it moves, as when a run starts, finishes or fails, the counts are due at once.
+ */
+type CountsFor = { sources: string; standing: string };
+
+/**
  * Keeps a process's counts between status reads, so reading a status often costs only its small queries. The counts
  * are counted again once they are two seconds old, or twice as old as they took to count, and at once when a source
- * starts, finishes or fails: `of` says where the sources stand. One count runs at a time.
+ * starts, finishes or fails. One count runs at a time, and the latest reader to need another gets it next.
  *
- * With `onChange`, a reader is not held up by counts that are merely old. Where counting is quick, as on a small
- * community, it waits that moment and gets the new counts. Where it is slow it gets the last counts at once, the new
- * ones are counted behind it, and `onChange` is called when they differ, so whoever shows them reads again. Without
- * `onChange` a reader waits for counts that are due.
+ * With `onChange`, a reader is not held up by counts that are due. Where counting is quick, as on a small community,
+ * it waits that moment and gets the new counts. Where it is slow it gets the last counts at once, the new ones are
+ * counted behind it, and `onChange` is called when they differ, so whoever shows them reads again. Without `onChange`
+ * a reader waits for counts that are due. Either reader waits when there are no counts for its sources yet.
  */
 export function keepSourceCounts(options: { onChange?: () => void } = {}) {
-	let kept: { counts: SourceCounts; of: string; at: number; took: number } | null = null;
-	let counting: Promise<void> | null = null;
-	const count = (of: string, read: () => Promise<SourceCounts>) => {
+	type Read = () => Promise<SourceCounts>;
+	let kept: (CountsFor & { counts: SourceCounts; at: number; took: number }) | null = null;
+	let counting: (CountsFor & { run: Promise<void> }) | null = null;
+	/** The latest reader that found a count for other sources, or another standing, under way: counted for next. */
+	let wanted: { counted: CountsFor; read: Read } | null = null;
+	const count = (counted: CountsFor, read: Read) => {
 		const started = Date.now();
 		const run = read()
 			.then((counts) => {
 				const changed = kept !== null && JSON.stringify(kept.counts) !== JSON.stringify(counts);
-				kept = { counts, of, at: Date.now(), took: Date.now() - started };
+				kept = { ...counted, counts, at: Date.now(), took: Date.now() - started };
 				if (changed) options.onChange?.();
 			})
 			.finally(() => {
 				counting = null;
+				const next = wanted;
+				wanted = null;
+				if (next && (next.counted.sources !== kept?.sources || next.counted.standing !== kept.standing)) count(next.counted, next.read);
 			});
-		// A count nobody waits for fails without a word: the last counts stay, and the next read counts again.
-		run.catch(() => undefined);
-		counting = run;
-		return run;
+		// A count nobody waits for must not end the process when it fails: the last counts stay, and the next read counts again.
+		run.catch((error: unknown) => {
+			if (options.onChange) console.error("The sources' counts could not be counted again; the last ones stay", error);
+		});
+		counting = { ...counted, run };
+		return counting;
 	};
-	/** The counts kept for where the sources stand now, if any. */
-	const keptFor = (of: string) => (kept?.of === of ? kept : null);
-	const due = (held: NonNullable<typeof kept>) => Date.now() - held.at >= Math.max(COUNTS_MIN_AGE_MS, held.took * COUNTS_REST);
+	const due = (held: NonNullable<typeof kept>, standing: string) =>
+		held.standing !== standing || Date.now() - held.at >= Math.max(COUNTS_MIN_AGE_MS, held.took * COUNTS_REST);
 	/** Whether a count under way ends within a moment. Counts that took longer last time will again, and aren't waited for at all. */
 	const endsInAMoment = async (run: Promise<void>, lastTook: number) => {
 		if (lastTook > COUNTS_QUICK_MS) return false;
 		const moment = new Promise<false>((resolve) => setTimeout(() => resolve(false), COUNTS_QUICK_MS));
 		return Promise.race([run.then(() => true, () => false), moment]);
 	};
-	return async (of: string, read: () => Promise<SourceCounts>): Promise<SourceCounts> => {
+	/** The counts kept for these sources, wherever they stood when counted. */
+	const keptFor = (sources: string) => (kept?.sources === sources ? kept : null);
+	/** The count under way, or one started for this reader, and whether it is the count this reader asked for. */
+	const underWay = (counted: CountsFor, read: Read) => {
+		const under = counting ?? count(counted, read);
+		const ours = under.sources === counted.sources && under.standing === counted.standing;
+		if (!ours) wanted = { counted, read };
+		// Another reader's count is waited out whatever comes of it: its failure is not this reader's, whose own comes next.
+		return { run: under.run, ended: ours ? under.run : under.run.catch(() => undefined) };
+	};
+	return async (counted: CountsFor, read: Read): Promise<SourceCounts> => {
 		for (;;) {
-			const current = keptFor(of);
-			if (current && !due(current)) return current.counts;
-			const run = counting ?? count(of, read);
-			if (!current || !options.onChange) await run;
-			else if (!(await endsInAMoment(run, current.took))) return current.counts;
+			const usable = keptFor(counted.sources);
+			if (usable && !due(usable, counted.standing)) return usable.counts;
+			const under = underWay(counted, read);
+			if (!usable || !options.onChange) await under.ended;
+			else if (!(await endsInAMoment(under.run, usable.took))) return usable.counts;
 		}
 	};
 }
@@ -389,7 +412,7 @@ export async function readSourceStatuses(
 	const now = options.now ?? new Date();
 	const hiddenTags = options.hiddenTags.map((name) => name.toLowerCase());
 	const screens = options.screening !== false;
-	const [sources, states, failedRows, issueRows, missedPdfRows, failedStageByKey] =
+	const [sources, states, failedRows, issueRows, missedPdfRows, failedStageByKey, screening] =
 		await Promise.all([
 			database
 				.select({
@@ -449,6 +472,7 @@ export async function readSourceStatuses(
 				.where(and(isNull(sourceRecordIssue.dismissedAt), inArray(sourceRecordIssue.code, PDF_ISSUE_CODES)))
 				.groupBy(sourceRecordIssue.sourceConnectionKey),
 			readFailedStages(database),
+			screens ? readScreeningProgress(database) : [],
 		]);
 	const stateByKey = new Map(states.map((row) => [row.key, row]));
 	const failedByKey = new Map(failedRows.map((row) => [row.key, row.count]));
@@ -496,13 +520,17 @@ export async function readSourceStatuses(
 		searchable: await countSearchable(database, counted, hiddenTags),
 		screening: screens ? await countScreeningGrades(database) : null,
 	});
-	const of = JSON.stringify([
-		hiddenTags,
-		screens,
-		standing.map((status) => [status.key, status.state, status.state === "running" ? status.phase : status.state === "failed" ? status.failure.at : null]),
-	]);
-	const counts = await (options.counts ? options.counts(of, count) : count());
-	const screeningByKey = counts.screening ? await readScreeningStatuses(database, counts.screening) : null;
+	const countsFor = {
+		sources: JSON.stringify([hiddenTags, screens, counted]),
+		// A run that ended since the last count, a failure, a new subject or a request to grade: each moves this.
+		standing: JSON.stringify([
+			standing.map((status) => [status.key, status.state, status.state === "running" ? status.phase : null]),
+			known.map((source) => [source.lastSuccessAt, source.lastError?.at]),
+			screening.map((source) => [source.key, source.subjectHash, source.gradingOf]),
+		]),
+	};
+	const counts = await (options.counts ? options.counts(countsFor, count) : count());
+	const screeningByKey = counts.screening ? screeningStatuses(screening, counts.screening) : null;
 	return statusesWith(counts).map((status) => ({
 		...status,
 		searchable: isImporting(status) ? null : (counts.searchable[status.key] ?? 0),

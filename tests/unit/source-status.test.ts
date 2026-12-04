@@ -9,6 +9,7 @@ import {
 	type SourceStatusInput,
 } from "@/lib/source-ingestion/source-status";
 import { ZoteroApiError } from "@/lib/source-ingestion/zotero/client";
+import { screeningStatuses, type ScreeningCounts, type ScreeningProgress } from "@/lib/readings/screening";
 import { ZoteroSnapshotChangedError, ZoteroSnapshotTooLargeError } from "@/lib/source-ingestion/zotero/connection";
 
 const now = new Date("2026-09-27T12:10:00.000Z");
@@ -326,6 +327,9 @@ describe("classifySourceError", () => {
 
 describe("keepSourceCounts", () => {
 	const counts = (searchable: number) => ({ search: {}, pdfsAdded: {}, searchable: { "oa-main": searchable }, screening: null });
+	/** Counts for the same sources, standing as named. */
+	const standing = (name: string) => ({ sources: "oa-main", standing: name });
+	const idle = standing("idle");
 	/** A count that takes `took` on the clock, and says how often it ran. */
 	const counter = (took: number) => {
 		let runs = 0;
@@ -337,92 +341,187 @@ describe("keepSourceCounts", () => {
 		return { read, runs: () => runs };
 	};
 	const later = (milliseconds: number) => vi.setSystemTime(Date.now() + milliseconds);
+	/** A count that ends when the test says. */
+	const held = () => {
+		let finish = (_: ReturnType<typeof counts>) => {};
+		let fail = (_: Error) => {};
+		const read = vi.fn(() => new Promise<ReturnType<typeof counts>>((resolve, reject) => ((finish = resolve), (fail = reject))));
+		return { read, finish: (value: ReturnType<typeof counts>) => finish(value), fail: (error: Error) => fail(error) };
+	};
+	const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 	beforeEach(() => {
 		vi.useFakeTimers({ now: new Date("2026-12-04T12:00:00.000Z"), toFake: ["Date"] });
+		vi.spyOn(console, "error").mockImplementation(() => undefined);
 	});
 	afterEach(() => {
 		vi.useRealTimers();
+		vi.restoreAllMocks();
 	});
 
 	it("keeps a count for twice as long as it took, so frequent reads don't count again", async () => {
 		const keep = keepSourceCounts();
 		const { read, runs } = counter(3_000);
-		expect((await keep("idle", read)).searchable).toEqual({ "oa-main": 1 });
+		expect((await keep(idle, read)).searchable).toEqual({ "oa-main": 1 });
 		later(5_000);
-		expect((await keep("idle", read)).searchable).toEqual({ "oa-main": 1 });
+		expect((await keep(idle, read)).searchable).toEqual({ "oa-main": 1 });
 		expect(runs()).toBe(1);
 		later(1_000);
-		expect((await keep("idle", read)).searchable).toEqual({ "oa-main": 2 });
+		expect((await keep(idle, read)).searchable).toEqual({ "oa-main": 2 });
 		expect(runs()).toBe(2);
 	});
 
-	it("counts again at once, and makes the reader wait, when a source starts, finishes or fails", async () => {
+	it("counts again at once for a reader that waits when a source starts, finishes or fails", async () => {
+		const keep = keepSourceCounts();
+		const { read } = counter(3_000);
+		await keep(standing("in its PDF stage"), read);
+		expect((await keep(standing("finished"), read)).searchable).toEqual({ "oa-main": 2 });
+	});
+
+	it("gives a page the last counts when a source finishes, counts again behind it and tells the pages", async () => {
 		const told = vi.fn();
 		const keep = keepSourceCounts({ onChange: told });
+		const { read, runs } = counter(3_000);
+		await keep(standing("in its PDF stage"), read);
+		expect((await keep(standing("finished"), read)).searchable).toEqual({ "oa-main": 1 });
+		await vi.waitFor(() => expect(told).toHaveBeenCalledTimes(1));
+		expect(runs()).toBe(2);
+		expect((await keep(standing("finished"), read)).searchable).toEqual({ "oa-main": 2 });
+	});
+
+	it("makes a page wait too when the counts it has are of other sources", async () => {
+		const keep = keepSourceCounts({ onChange: vi.fn() });
 		const { read } = counter(3_000);
-		await keep("importing", read);
-		expect((await keep("finished", read)).searchable).toEqual({ "oa-main": 2 });
+		await keep({ sources: "added-papers", standing: "importing" }, read);
+		expect((await keep({ sources: "added-papers,oa-main", standing: "finished" }, read)).searchable).toEqual({ "oa-main": 2 });
 	});
 
 	it("gives a page the last counts when counting again is slow, and tells the pages when the new ones differ", async () => {
 		const told = vi.fn();
 		const keep = keepSourceCounts({ onChange: told });
-		await keep("idle", async () => counts(1));
+		await keep(idle, async () => counts(1));
 		later(2_000);
-		let finish = (_: ReturnType<typeof counts>) => {};
-		const slow = () => new Promise<ReturnType<typeof counts>>((resolve) => (finish = resolve));
-		expect((await keep("idle", slow)).searchable).toEqual({ "oa-main": 1 });
+		const slow = held();
+		expect((await keep(idle, slow.read)).searchable).toEqual({ "oa-main": 1 });
 		expect(told).not.toHaveBeenCalled();
-		finish(counts(7));
+		slow.finish(counts(7));
 		await vi.waitFor(() => expect(told).toHaveBeenCalledTimes(1));
-		expect((await keep("idle", slow)).searchable).toEqual({ "oa-main": 7 });
+		expect((await keep(idle, slow.read)).searchable).toEqual({ "oa-main": 7 });
 	});
 
 	it("doesn't hold a page at all for counts that took seconds last time", async () => {
 		const told = vi.fn();
 		const keep = keepSourceCounts({ onChange: told });
 		const { read } = counter(3_000);
-		await keep("idle", read);
+		await keep(idle, read);
 		later(6_000);
 		// The count behind this read is done before the read returns, and the read still answers with the last counts.
-		expect((await keep("idle", read)).searchable).toEqual({ "oa-main": 1 });
+		expect((await keep(idle, read)).searchable).toEqual({ "oa-main": 1 });
 		await vi.waitFor(() => expect(told).toHaveBeenCalledTimes(1));
 	});
 
 	it("gives a page the new counts themselves when counting again is quick", async () => {
 		const keep = keepSourceCounts({ onChange: vi.fn() });
-		await keep("idle", async () => counts(1));
+		await keep(idle, async () => counts(1));
 		later(2_000);
-		expect((await keep("idle", async () => counts(2))).searchable).toEqual({ "oa-main": 2 });
+		expect((await keep(idle, async () => counts(2))).searchable).toEqual({ "oa-main": 2 });
 	});
 
 	it("tells nobody when a new count finds the same numbers", async () => {
 		const told = vi.fn();
 		const keep = keepSourceCounts({ onChange: told });
 		const same = vi.fn(async () => counts(1));
-		await keep("idle", same);
+		await keep(idle, same);
 		later(2_000);
-		await keep("idle", same);
+		await keep(idle, same);
 		await vi.waitFor(() => expect(same).toHaveBeenCalledTimes(2));
-		await Promise.resolve();
+		await settled();
 		expect(told).not.toHaveBeenCalled();
 	});
 
 	it("runs one count for readers that arrive together", async () => {
 		const keep = keepSourceCounts();
 		const { read, runs } = counter(0);
-		await Promise.all([keep("idle", read), keep("idle", read), keep("idle", read)]);
+		await Promise.all([keep(idle, read), keep(idle, read), keep(idle, read)]);
 		expect(runs()).toBe(1);
+	});
+
+	it("counts next for the latest reader that found the sources standing elsewhere while a count ran", async () => {
+		const told = vi.fn();
+		const keep = keepSourceCounts({ onChange: told });
+		const { read } = counter(3_000);
+		await keep(standing("in its PDF stage"), read);
+		later(6_000);
+		const slow = held();
+		// A count for the PDF stage is under way when the run finishes: the page gets the last counts, and isn't forgotten.
+		await keep(standing("in its PDF stage"), slow.read);
+		const after = vi.fn(async () => counts(9));
+		expect((await keep(standing("finished"), after)).searchable).toEqual({ "oa-main": 1 });
+		expect(after).not.toHaveBeenCalled();
+		slow.finish(counts(5));
+		await vi.waitFor(() => expect(after).toHaveBeenCalledTimes(1));
+		await settled();
+		expect((await keep(standing("finished"), after)).searchable).toEqual({ "oa-main": 9 });
 	});
 
 	it("keeps the last counts when counting again fails, and counts again on the next read", async () => {
 		const keep = keepSourceCounts({ onChange: vi.fn() });
-		await keep("idle", async () => counts(1));
+		await keep(idle, async () => counts(1));
 		later(2_000);
-		expect((await keep("idle", async () => Promise.reject(new Error("timeout exceeded when trying to connect")))).searchable).toEqual({ "oa-main": 1 });
-		// The failed count ends.
-		await new Promise((resolve) => setTimeout(resolve, 0));
-		expect((await keep("idle", async () => counts(3))).searchable).toEqual({ "oa-main": 3 });
+		expect((await keep(idle, async () => Promise.reject(new Error("timeout exceeded when trying to connect")))).searchable).toEqual({ "oa-main": 1 });
+		await settled();
+		expect((await keep(idle, async () => counts(3))).searchable).toEqual({ "oa-main": 3 });
+	});
+
+	it("fails only the reader whose count failed: one waiting behind it for other sources is counted for next", async () => {
+		const keep = keepSourceCounts();
+		const first = held();
+		const failed = keep({ sources: "added-papers", standing: "idle" }, first.read);
+		const waiting = keep(idle, async () => counts(4));
+		first.fail(new Error("canceling statement due to statement timeout"));
+		await expect(failed).rejects.toThrow("statement timeout");
+		expect((await waiting).searchable).toEqual({ "oa-main": 4 });
+	});
+});
+
+describe("screeningStatuses", () => {
+	const progress = (overrides: Partial<ScreeningProgress> = {}): ScreeningProgress => ({
+		key: "oa-main",
+		subjectHash: "new-subject",
+		gradingOf: 100,
+		left: 100,
+		latest: "Irrigation in the Sahel",
+		aboutExample: "Irrigation in the Sahel",
+		touchesExample: null,
+		passingExample: null,
+		notAboutExample: null,
+		...overrides,
+	});
+	const counted = (overrides: Partial<ScreeningCounts> = {}): ScreeningCounts => ({
+		subject: "Water",
+		subjectHash: "old-subject",
+		gradingOf: null,
+		records: 100,
+		grades: { about: 100, touches: 0, passing: 0, notAbout: 0 },
+		ungraded: 0,
+		...overrides,
+	});
+
+	it("never works out grading progress from a new subject's request and the last subject's count", () => {
+		// The owner has just asked for 100 records to be graded against a new subject, and the counts are still the old one's.
+		const status = screeningStatuses([progress()], { "oa-main": counted() }).get("oa-main");
+		expect(status?.grading).toBeNull();
+		expect(status?.subject).toBe("Water");
+		// The reading under way is read now, and shows.
+		expect(status?.reading).toEqual({ title: "Irrigation in the Sahel", left: 100 });
+	});
+
+	it("reports progress from the count made for the request", () => {
+		const status = screeningStatuses([progress()], { "oa-main": counted({ subject: "Soil", subjectHash: "new-subject", gradingOf: 100, ungraded: 60 }) }).get("oa-main");
+		expect(status?.grading).toEqual({ done: 40, of: 100 });
+	});
+
+	it("leaves out a source that began screening after the counts were made", () => {
+		expect(screeningStatuses([progress({ key: "oa-new" })], { "oa-main": counted() }).has("oa-new")).toBe(false);
 	});
 });

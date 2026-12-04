@@ -586,10 +586,19 @@ export function toAdminCollection(
 }
 
 // The counts that read every record are kept between reads, for every admin page this server has open, and the pages
-// are told when newer ones are in. On globalThis, not in the module: Next bundles the page and the route handler
-// apart, each with its own copy of this module.
-const globalCounts = globalThis as typeof globalThis & { __evidenceLibraryAdminSourceCounts?: SourceCountsKeeper };
-const sourceCounts = (globalCounts.__evidenceLibraryAdminSourceCounts ??= keepSourceCounts({ onChange: () => tellAdminPages(["sources"]) }));
+// are told when newer ones are in. They are kept for the database they were counted in, so a configuration that moves
+// the library to another database starts its own. On globalThis, not in the module: Next bundles the page and the
+// route handler apart, each with its own copy of this module.
+const globalCounts = globalThis as typeof globalThis & { __evidenceLibraryAdminSourceCounts?: WeakMap<Database, SourceCountsKeeper> };
+const sourceCountsByDatabase = (globalCounts.__evidenceLibraryAdminSourceCounts ??= new WeakMap());
+function sourceCountsOf(db: Database) {
+	let counts = sourceCountsByDatabase.get(db);
+	if (!counts) {
+		counts = keepSourceCounts({ onChange: () => tellAdminPages(["sources"]) });
+		sourceCountsByDatabase.set(db, counts);
+	}
+	return counts;
+}
 
 export async function getAdminLibrarySnapshot(
 	db: Database,
@@ -610,7 +619,7 @@ export async function getAdminLibrarySnapshot(
 			.groupBy(collection.sourceConnectionKey),
 		// The admin shows no screening report: that one is the worker's, for Openscholar.
 		readSourceStatuses(db, {
-			counts: sourceCounts,
+			counts: sourceCountsOf(db),
 			hiddenTags: config.content.tags.hidden,
 			screening: false,
 		}),

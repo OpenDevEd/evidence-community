@@ -162,6 +162,35 @@ describe("a read two parts of the page share", () => {
 		expect(read).toHaveBeenCalledTimes(3);
 	});
 
+	it("answers a caller with the read that covers its request, however many ask after it", async () => {
+		const finishes: (() => void)[] = [];
+		const read = vi.fn(() => new Promise<void>((resolve) => { finishes.push(resolve); }));
+		const shared = oneAtATime(read);
+		const first = shared();
+		await Promise.resolve();
+		// Asked again while the first read is on its way, as a timer does during a slow read.
+		void shared();
+		finishes[0]!();
+		// The first caller has its answer, though the read asked for behind it has only just left.
+		await first;
+		expect(read).toHaveBeenCalledTimes(2);
+	});
+
+	it("still makes the read asked for behind one that failed", async () => {
+		const reads: { finish: () => void; fail: (error: Error) => void }[] = [];
+		const read = vi.fn(() => new Promise<void>((finish, fail) => { reads.push({ finish, fail }); }));
+		const shared = oneAtATime(read);
+		const first = shared();
+		await Promise.resolve();
+		const second = shared();
+		reads[0]!.fail(new Error("offline"));
+		await expect(first).rejects.toThrow("offline");
+		await Promise.resolve();
+		reads[1]!.finish();
+		await second;
+		expect(read).toHaveBeenCalledTimes(2);
+	});
+
 	it("reads once for two requests made in the same moment", async () => {
 		const finishes: (() => void)[] = [];
 		const read = vi.fn(() => new Promise<void>((resolve) => { finishes.push(resolve); }));

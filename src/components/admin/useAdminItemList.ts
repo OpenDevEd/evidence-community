@@ -216,8 +216,10 @@ export function useAdminItemList(
 	useEffect(() => {
 		setHasMore(false);
 		setNextCursor(null);
-		const timeout = setTimeout(() => void loadItems(), listedOnce.current ? 220 : 0);
-		listedOnce.current = true;
+		const timeout = setTimeout(() => {
+			listedOnce.current = true;
+			void loadItems();
+		}, listedOnce.current ? 220 : 0);
 		return () => clearTimeout(timeout);
 	}, [loadItems]);
 

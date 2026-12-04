@@ -181,8 +181,11 @@ export type ScreeningStatus = {
 const TITLE_CHARS = 300;
 const GRADE_COLUMNS = { about: "about", touches: "touches", passing: "passing", notAbout: "not-about" } as const;
 
-/** What counting a screening source finds: its records, by grade, and those not graded against its subject. */
-export type ScreeningCounts = Pick<ScreeningStatus, "records" | "grades" | "ungraded">;
+/**
+ * What counting a screening source finds, with the subject and the owner's request as they were when it was counted:
+ * the report's numbers are one moment's, so progress is never worked out from one subject's request and another's count.
+ */
+export type ScreeningCounts = Pick<ScreeningStatus, "subject" | "records" | "grades" | "ungraded"> & { subjectHash: string; gradingOf: number | null };
 
 /**
  * Each screening source's records by grade. This reads every record the source holds, so a caller that reports often
@@ -191,9 +194,9 @@ export type ScreeningCounts = Pick<ScreeningStatus, "records" | "grades" | "ungr
  * where there were hundreds of thousands, and looked each one up alone.
  */
 export async function countScreeningGrades(database: Pick<Database, "execute">) {
-	type Row = ByGrade<number> & { key: string; records: number; ungraded: number };
+	type Row = ByGrade<number> & { key: string; subject: string; subjectHash: string; gradingOf: number | null; records: number; ungraded: number };
 	const { rows } = await database.execute<Row>(sql`
-		SELECT s."sourceConnectionKey" AS key,
+		SELECT s."sourceConnectionKey" AS key, s."subject", s."subjectHash", s."gradingOf",
 			count(g."itemKey") FILTER (WHERE g."grade" = 'about')::int AS about,
 			count(g."itemKey") FILTER (WHERE g."grade" = 'touches')::int AS touches,
 			count(g."itemKey") FILTER (WHERE g."grade" = 'passing')::int AS passing,
@@ -205,23 +208,25 @@ export async function countScreeningGrades(database: Pick<Database, "execute">) 
 		LEFT JOIN "itemSourceLink" l ON l."sourceConnectionKey" = s."sourceConnectionKey" AND NOT l."remoteDeleted"
 			AND EXISTS (SELECT 1 FROM "item" i WHERE i.key = l."itemKey" AND (i.deleted IS NULL OR i.deleted <> 1) AND (i."parentItem" IS NULL OR i."parentItem" = ''))
 		LEFT JOIN "itemGrade" g ON g."itemKey" = l."itemKey" AND g."sourceConnectionKey" = l."sourceConnectionKey"
-		GROUP BY s."sourceConnectionKey", s."subjectHash"`);
+		GROUP BY s."sourceConnectionKey", s."subject", s."subjectHash", s."gradingOf"`);
 	return Object.fromEntries(rows.map((row): [string, ScreeningCounts] => [row.key, {
+		subject: row.subject,
+		subjectHash: row.subjectHash,
+		gradingOf: row.gradingOf,
 		records: row.records,
 		grades: { about: row.about, touches: row.touches, passing: row.passing, notAbout: row.notAbout },
 		ungraded: row.ungraded,
 	}]));
 }
 
-/**
- * The screening report of each source that screens, by source key. The subject, a recently graded title for each grade
- * and the reading under way are read here from indexes, on every call; the counts are `counted`, or counted now.
- */
-export async function readScreeningStatuses(database: Pick<Database, "execute">, counted?: Record<string, ScreeningCounts>) {
-	type Row = { key: string; subject: string; gradingOf: number | null; left: number; latest: string | null }
-		& { [Example in `${keyof ByGrade<number>}Example`]: string | null };
-	const [counts, { rows }] = await Promise.all([counted ?? countScreeningGrades(database), database.execute<Row>(sql`
-		SELECT s."sourceConnectionKey" AS key, s."subject", s."gradingOf", newest.*,
+/** What is read of a screening source on every report: where its subject and request stand, a recently graded title for each grade, and the reading under way. */
+export type ScreeningProgress = { key: string; subjectHash: string; gradingOf: number | null; left: number; latest: string | null }
+	& { [Example in `${keyof ByGrade<number>}Example`]: string | null };
+
+/** Each screening source's progress, read from indexes: cheap enough for every report. */
+export async function readScreeningProgress(database: Pick<Database, "execute">) {
+	const { rows } = await database.execute<ScreeningProgress>(sql`
+		SELECT s."sourceConnectionKey" AS key, s."subjectHash", s."gradingOf", newest.*,
 			-- Records of the source waiting to be read for it, retries included: the reading under way. One an owner's request
 			-- queued for another source is not read for this one.
 			(SELECT count(*) FROM "itemReadingQueue" q JOIN "itemSourceLink" w ON w."itemKey" = q."itemKey" AND NOT w."remoteDeleted"
@@ -237,18 +242,34 @@ export async function readScreeningStatuses(database: Pick<Database, "execute">,
 			CROSS JOIN LATERAL (SELECT g."grade", g."gradedAt", left(i.title, ${TITLE_CHARS}) AS title FROM "itemGrade" g JOIN "item" i ON i.key = g."itemKey"
 				WHERE g."sourceConnectionKey" = s."sourceConnectionKey" AND g."grade" = wanted."grade" AND coalesce(i.deleted, 0) <> 1
 				ORDER BY g."gradedAt" DESC LIMIT 1) graded
-		) newest ON true`)]);
-	return new Map(rows.map((row): [string, ScreeningStatus] => {
-		const { records, grades, ungraded } = counts[row.key] ?? { records: 0, grades: { about: 0, touches: 0, passing: 0, notAbout: 0 }, ungraded: 0 };
-		return [row.key, {
-			subject: row.subject,
-			records,
-			grades,
+		) newest ON true`);
+	return rows;
+}
+
+/**
+ * The screening report of each source, by source key: its counts with the progress read just now. A source the counts
+ * don't have yet, one that began screening since they were counted, is left out until they do.
+ */
+export function screeningStatuses(progress: ScreeningProgress[], counts: Record<string, ScreeningCounts>) {
+	return new Map(progress.flatMap((row): [string, ScreeningStatus][] => {
+		const counted = counts[row.key];
+		if (!counted) return [];
+		return [[row.key, {
+			subject: counted.subject,
+			records: counted.records,
+			grades: counted.grades,
 			examples: { about: row.aboutExample, touches: row.touchesExample, passing: row.passingExample, notAbout: row.notAboutExample },
-			ungraded,
-			grading: row.gradingOf === null ? null : { done: Math.max(0, row.gradingOf - ungraded), of: row.gradingOf },
+			ungraded: counted.ungraded,
+			// The request and what is left of it, as one count found them.
+			grading: counted.gradingOf === null ? null : { done: Math.max(0, counted.gradingOf - counted.ungraded), of: counted.gradingOf },
 			// A record may have no title; the reading is under way all the same.
 			reading: row.left > 0 ? { title: row.latest ?? "", left: row.left } : null,
-		}];
+		}]];
 	}));
+}
+
+/** The screening report of each source that screens, by source key, counted now. */
+export async function readScreeningStatuses(database: Pick<Database, "execute">) {
+	const [progress, counts] = await Promise.all([readScreeningProgress(database), countScreeningGrades(database)]);
+	return screeningStatuses(progress, counts);
 }

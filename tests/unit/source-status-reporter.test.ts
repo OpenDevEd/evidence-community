@@ -143,7 +143,7 @@ describe("source status reporter", () => {
 		const controller = new AbortController();
 		const activity = [true, false, false];
 		const isActive = vi.fn(async () => activity.shift() ?? false);
-		const report = vi.fn(async () => true);
+		const report = vi.fn(async (_busy: boolean) => true);
 		const wait = vi.fn(async () => {
 			if (wait.mock.calls.length === 3) controller.abort();
 		});
@@ -159,6 +159,8 @@ describe("source status reporter", () => {
 
 		// Active, then the check right after it stopped; the idle one after that waits.
 		expect(report).toHaveBeenCalledTimes(2);
+		// Only the report made while work is under way may answer from kept counts: the one after it stops counts afresh.
+		expect(report.mock.calls).toEqual([[true], [false]]);
 	});
 
 	it("retries a failed report from an import that ended before the next check", async () => {
