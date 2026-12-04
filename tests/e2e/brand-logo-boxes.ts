@@ -38,7 +38,7 @@ export const logoBoxes = {
 	funder: { cap: 160, height: 48, place: "funder" },
 	header: { cap: 192, height: 40, place: "header" },
 	phoneHeader: { cap: 192, height: 36, place: "header" },
-	row: { cap: 32, fixedWidth: 32, height: 32, place: "institution-row" },
+	row: { cap: 36, fixedWidth: 36, height: 36, place: "institution-row" },
 	small: {
 		cap: 16,
 		fixedWidth: 16,

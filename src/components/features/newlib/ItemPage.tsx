@@ -114,7 +114,8 @@ interface ItemRowProps {
 /** Every row's icon in the sidebar sits in one tile: a plain icon on the accent, a logo or photo on white. */
 const TILE = "flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-xl";
 const ICON_TILE = `${TILE} bg-accent/10 text-accent`;
-const LOGO_TILE = `${TILE} border border-black/10 bg-white shadow-sm dark:border-white/10 dark:bg-white`;
+// A ring, not a border: it takes no room, so a logo fills the tile's height as the other rows' icons do.
+const LOGO_TILE = `${TILE} bg-white shadow-sm ring-1 ring-black/10 dark:bg-white dark:ring-white/10`;
 
 function ItemRow({ icon, title, subtitle }: ItemRowProps) {
 	const showSkeleton = !title;
