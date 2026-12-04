@@ -6,7 +6,12 @@ import { HugeiconsIcon } from "@/components/icons/Hugeicon";
 import { Button } from "@/components/nextui/Button";
 import type { AdminCreator } from "@/lib/admin/types";
 import type { AdminFieldErrors } from "@/lib/admin/errors";
-import { creatorFromProfile, type AuthorProfile } from "@/lib/authors/profiles";
+import {
+	creatorFromProfile,
+	linkedId,
+	splitName,
+	type AuthorProfile,
+} from "@/lib/authors/profiles";
 import { useAuthorProfiles } from "@/lib/authors/use-author-profiles";
 import type { AdminSchemaDefinition } from "./admin-schema";
 import { CreatorCard, type CreatorMode } from "./CreatorCard";
@@ -37,15 +42,16 @@ export const CreatorsEditor = memo(function CreatorsEditor({
 	const [modes, setModes] = useState<Record<number, CreatorMode>>({});
 	const [picker, setPicker] = useState<number | null>(null);
 	const profileFor = (creator: AdminCreator) => {
-		if (!creator.authorProfileId) return undefined;
-		const fetched = catalog.profiles.get(creator.authorProfileId);
-		const picked = pickedProfiles[creator.authorProfileId];
+		const id = linkedId(creator);
+		if (!id) return undefined;
+		const fetched = catalog.profiles.get(id);
+		const picked = pickedProfiles[id];
 		return picked && (!fetched || picked.revision > fetched.revision)
 			? picked
 			: fetched;
 	};
 	const modeFor = (creator: AdminCreator, index: number): CreatorMode =>
-		creator.authorProfileId
+		linkedId(creator)
 			? "profile"
 			: (modes[index] ??
 				(creator.name || creator.firstName || creator.lastName
@@ -73,19 +79,10 @@ export const CreatorsEditor = memo(function CreatorsEditor({
 						readOnly={readOnly}
 						errors={errors}
 						profileLoading={
-							!!creator.authorProfileId &&
-							!profile &&
-							catalog.isLoading
+							!!linkedId(creator) && !profile && catalog.isLoading
 						}
 						onRetryProfile={() => void catalog.mutate()}
-						onChange={(next) =>
-							replace(
-								index,
-								profile
-									? creatorFromProfile(next, profile)
-									: next,
-							)
-						}
+						onChange={(next) => replace(index, next)}
 						onModeChange={(mode) => {
 							if (mode === modeFor(creator, index)) return;
 							setModes({ ...modes, [index]: mode });
@@ -94,6 +91,7 @@ export const CreatorsEditor = memo(function CreatorsEditor({
 								? creatorFromProfile(creator, profile)
 								: { ...creator };
 							delete next.authorProfileId;
+							delete next.indexId;
 							replace(index, next);
 						}}
 						onPick={() => setPicker(index)}
@@ -166,6 +164,18 @@ export const CreatorsEditor = memo(function CreatorsEditor({
 								},
 							],
 						});
+						// The new card can be below the fold: bring it into view, as moving a creator does.
+						const added = creators.length;
+						requestAnimationFrame(() => {
+							const card = document.getElementById(
+								`admin-creator-${added}`,
+							);
+							card?.scrollIntoView({
+								block: "nearest",
+								behavior: "smooth",
+							});
+							card?.focus({ preventScroll: true });
+						});
 					}}
 				>
 					Add creator
@@ -177,6 +187,18 @@ export const CreatorsEditor = memo(function CreatorsEditor({
 					open
 					initialProfile={profileFor(creators[picker]!)}
 					onClose={() => setPicker(null)}
+					onManual={(name) => {
+						const {
+							authorProfileId: _profile,
+							indexId: _index,
+							name: _name,
+							organization: _organization,
+							...creator
+						} = creators[picker]!;
+						setModes({ ...modes, [picker]: "manual" });
+						replace(picker, { ...creator, ...splitName(name) });
+						setPicker(null);
+					}}
 					onSelect={(profile) => {
 						setPickedProfiles({
 							...pickedProfiles,

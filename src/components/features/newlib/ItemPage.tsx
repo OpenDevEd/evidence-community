@@ -11,6 +11,7 @@ import {
 	Mortarboard01Icon,
 	ArrowUpRight01Icon,
 	LicenseIcon,
+	UserIcon,
 } from "@hugeicons/core-free-icons";
 import { completeRecordLicence, licenceLabel, licenceTermsUrl, type RecordLicence } from "@/lib/licences";
 import { normalizeAccessDate } from "@/lib/admin/field-contract";
@@ -94,7 +95,7 @@ import { canCiteItem } from "@/lib/citation-formats";
 import { ItemPropertyRowWrapper } from "@/components/features/newlib/ItemPropertyRow";
 import BrandIcon from "@/components/icons/BrandIcon";
 import { useAuthorProfiles } from "@/lib/authors/use-author-profiles";
-import type { AuthorProfile } from "@/lib/authors/profiles";
+import { linkedId, type AuthorProfile } from "@/lib/authors/profiles";
 import { AuthorProfileHover } from "@/components/authors/AuthorProfileHover";
 import { creatorDisplayName } from "@/lib/creator-display-name";
 import { isOpenAlexWorkProvider } from "@/lib/source-providers";
@@ -109,6 +110,11 @@ interface ItemRowProps {
 	title?: string;
 	subtitle?: React.ReactNode;
 }
+
+/** Every row's icon in the sidebar sits in one tile: a plain icon on the accent, a logo or photo on white. */
+const TILE = "flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-xl";
+const ICON_TILE = `${TILE} bg-accent/10 text-accent`;
+const LOGO_TILE = `${TILE} border border-black/10 bg-white shadow-sm dark:border-white/10 dark:bg-white`;
 
 function ItemRow({ icon, title, subtitle }: ItemRowProps) {
 	const showSkeleton = !title;
@@ -294,10 +300,9 @@ function ItemAuthor({
 	const t = useTranslations("creatorType");
 	const tUI = useTranslations("ui");
 	const creatorTypeLabel = author ? t(author?.creatorType) : undefined;
-	// Search indexes the saved creator; the profile supplies its current display.
+	// The record's own name, as search and citations have it; the profile supplies the picture and the card.
 	const fullName = author ? creatorDisplayName(author) : undefined;
-	const displayName =
-		profile?.name ?? (author ? formatAuthor(author) : undefined);
+	const displayName = author ? formatAuthor(author) : undefined;
 
 	const isAuthorFilterEnabled = useLibraryFeature("authorFilter");
 	// The country belongs to the institution name, set once for the library.
@@ -337,16 +342,22 @@ function ItemAuthor({
 		>
 			<ItemRow
 				icon={
-					<AuthorAvatar
-						src={profile?.photo ?? undefined}
-						name={displayName ?? "-"}
-						size="sm"
-						className={
-							profile
-								? "size-9 shrink-0"
-								: "text-lg text-accent bg-accent/10 brightness-150 shrink-0"
-						}
-					/>
+					profile?.photo ? (
+						<AuthorAvatar
+							src={profile.photo}
+							name={displayName ?? "-"}
+							radius="lg"
+							className="size-9 shrink-0"
+						/>
+					) : (
+						<span className={ICON_TILE}>
+							<HugeiconsIcon
+								icon={profile?.organisation || author?.organization ? Building03Icon : UserIcon}
+								size={18}
+								aria-hidden
+							/>
+						</span>
+					)
 				}
 				title={displayName}
 				subtitle={subtitle}
@@ -452,8 +463,8 @@ function ItemAuthors({ item }: { item: Item | undefined }) {
 							author={author}
 							countryOf={countryOf}
 							profile={
-								author.authorProfileId
-									? profiles.get(author.authorProfileId)
+								linkedId(author)
+									? profiles.get(linkedId(author)!)
 									: undefined
 							}
 						/>
@@ -494,7 +505,8 @@ function ItemInstitution({ institution }: { institution?: string }) {
 				icon={
 					<InstitutionLogo
 						alt=""
-						fallback={<HugeiconsIcon icon={Mortarboard01Icon} />}
+						className={configuredInstitution?.logoUrl ? LOGO_TILE : ICON_TILE}
+						fallback={<HugeiconsIcon icon={Mortarboard01Icon} size={18} />}
 						logoUrl={configuredInstitution?.logoUrl}
 						size="row"
 					/>
@@ -547,7 +559,8 @@ function ItemFundingPartners() {
 						icon={
 							<InstitutionLogo
 								alt=""
-								fallback={<HugeiconsIcon icon={Building03Icon} />}
+								className={funder.logoUrl ? LOGO_TILE : ICON_TILE}
+								fallback={<HugeiconsIcon icon={Building03Icon} size={18} />}
 								logoUrl={funder.logoUrl}
 								size="row"
 							/>
@@ -838,7 +851,7 @@ function buildOpenScholarPaperLink(item: Item, openScholar: (path: string) => st
 
 function IdentifierLogo({ link }: { link: IdentifierDisplayLink }) {
 	return (
-		<div className="flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-black/10 bg-white shadow-sm dark:border-white/10 dark:bg-white">
+		<div className={LOGO_TILE}>
 			{link.provider === "docid" ? (
 				<Image unoptimized src="/brands/docid.png" alt="DOCiD" width={28} height={8} className="h-auto w-7" />
 			) : link.provider === "website" ? (
@@ -886,7 +899,7 @@ function ItemIdentifierRow({ link }: { link: IdentifierDisplayLink }) {
 
 	return (
 		<div className="@container/identifier-row px-4">
-			<div className="identifier-line flex items-center gap-3">
+			<div className="identifier-line flex items-start gap-3">
 				<IdentifierLogo link={link} />
 				<div className="identifier-body flex min-w-0 flex-1 flex-col gap-0.5">
 					<div className="identifier-text truncate text-sm font-medium leading-tight text-black/80 dark:text-white/80">
@@ -966,8 +979,8 @@ function ItemLicenceRow({ licence }: { licence: RecordLicence }) {
 	const name = licenceLabel(licence);
 	return (
 		<div className="@container/identifier-row px-4">
-			<div className="identifier-line flex items-center gap-3">
-				<div className="flex size-9 shrink-0 self-start items-center justify-center rounded-xl border border-black/10 bg-white text-black/60 shadow-sm dark:border-white/10 dark:bg-white">
+			<div className="identifier-line flex items-start gap-3">
+				<div className={ICON_TILE}>
 					<HugeiconsIcon icon={LicenseIcon} size={18} aria-hidden />
 				</div>
 				<div className="identifier-body flex min-w-0 flex-1 flex-col gap-0.5">

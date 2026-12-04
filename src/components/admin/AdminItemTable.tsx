@@ -4,8 +4,6 @@ import { useLibraryConfig } from "@/context/LibraryConfigProvider";
 import { SortHeader } from "./AdminSortHeader";
 import { ordinaryItemTags } from "@/lib/item-display";
 import { TruncatedText } from "@/components/nextui/TruncatedText";
-import { useAuthorProfiles } from "@/lib/authors/use-author-profiles";
-import type { AuthorProfile } from "@/lib/authors/profiles";
 import { creatorDisplayName } from "@/lib/creator-display-name";
 import { editableCollectionSourceKeys } from "@/lib/admin/item-collection-policy";
 
@@ -105,10 +103,9 @@ function formatDate(value: string | null) {
 	return Number.isFinite(date.getTime()) ? dateFormatter.format(date) : "—";
 }
 
-function creatorLine(item: AdminItemListRow, profiles: ReadonlyMap<string, AuthorProfile>) {
-	return item.creators.slice(0, 3).map(creator =>
-		(creator.authorProfileId ? profiles.get(creator.authorProfileId)?.name : undefined) ?? creatorDisplayName(creator)
-	).join(", ") || "—";
+/** The record's creators as it names them; a newer name on Openscholar shows in the record's editor. */
+function creatorLine(item: AdminItemListRow) {
+	return item.creators.slice(0, 3).map(creatorDisplayName).join(", ") || "—";
 }
 
 function PlainCell({
@@ -598,7 +595,6 @@ export function AdminItemTable({
 	sortDirection: "asc" | "desc";
 }) {
 	"use no memo";
-	const {profiles} = useAuthorProfiles(items.flatMap(item => item.creators));
 
 	const [activeResizeColumn, setActiveResizeColumn] =
 		useState<AdminItemColumnId | null>(null);
@@ -683,9 +679,9 @@ export function AdminItemTable({
 				cell: ({ row }) => (
 					<PlainCell
 						icon={UserCircleIcon}
-						title={creatorLine(row.original, profiles)}
+						title={creatorLine(row.original)}
 					>
-						{creatorLine(row.original, profiles)}
+						{creatorLine(row.original)}
 					</PlainCell>
 				),
 				id: "creators",
@@ -807,7 +803,6 @@ export function AdminItemTable({
 			selectable.length,
 			someVisibleSelected,
 			sourceLabels,
-			profiles,
 			libraryConfig,
 		],
 	);

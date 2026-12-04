@@ -10,6 +10,7 @@ import { z } from "zod";
 import { topicIdSchema } from "@/lib/topics/contract";
 import { sourceResolutionsSchema } from "./source-field-contract";
 import { countryFocusSchema } from "@/lib/country-focus";
+import { INDEX_ID } from "@/lib/authors/profiles";
 
 import { creatorType } from "@/db/schema/enums/creatorType";
 import { itemType } from "@/db/schema/enums/itemType";
@@ -45,11 +46,25 @@ const creatorTypes = new Set<string>(creatorType.enumValues);
 export const MAX_CREATOR_INSTITUTIONS = 50;
 export const MAX_CREATOR_INSTITUTION_NAME_LENGTH = 500;
 
+/** A creator links one profile or one index person or organisation; with both, readers would see only the profile. */
+function rejectTwoLinks(
+	creator: { authorProfileId?: string; indexId?: string },
+	context: z.RefinementCtx,
+) {
+	if (creator.authorProfileId && creator.indexId)
+		context.addIssue({
+			code: "custom",
+			message: "Link this creator to a profile or to Openscholar's record of them, not both.",
+			path: ["indexId"],
+		});
+}
+
 function creatorSchema(allowIncomplete: boolean) {
 	return z
 		.object({
 			creatorType: z.string().min(1),
 			authorProfileId: z.string().trim().min(1).max(128).optional(),
+			indexId: z.string().regex(INDEX_ID).optional(),
 			// The country lives in institutionCountry. Anything else an
 			// imported affiliation carries is dropped.
 			institutions: z
@@ -65,6 +80,7 @@ function creatorSchema(allowIncomplete: boolean) {
 		})
 		.strict()
 		.superRefine((creator, context) => {
+			rejectTwoLinks(creator, context);
 			if (!creatorTypes.has(creator.creatorType)) {
 				context.addIssue({
 					code: "custom",

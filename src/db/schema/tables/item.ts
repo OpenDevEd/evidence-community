@@ -25,6 +25,8 @@ import { creatorType } from "../enums/creatorType";
 
 type Creator = {
 	authorProfileId?: string;
+	/** A person (`A…`, `OSA…`) or organisation (`I…`) with papers on Openscholar, linked instead of a profile. */
+	indexId?: string;
 	creatorType: (typeof creatorType.enumValues)[number];
 	firstName?: string;
 	lastName?: string;

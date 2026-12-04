@@ -23,7 +23,7 @@ describe("a record read from a PDF", () => {
 	it("keeps each author's affiliations, and links a profile only when a search found it, under the profile's name", () => {
 		const item = zoteroItemFrom(read, { cites: [], profiles: new Map([["profile_1", { id: "profile_1", name: "Wang Wenxuan", searches: ["Wenxuan Wang"] }]]) });
 		expect(item.creators).toEqual([
-			{ authorProfileId: "profile_1", creatorType: "author", firstName: "", institutions: [{ display_name: "Universiti Sains Malaysia" }], lastName: "Wang Wenxuan" },
+			{ authorProfileId: "profile_1", creatorType: "author", firstName: "Wenxuan", institutions: [{ display_name: "Universiti Sains Malaysia" }], lastName: "Wang" },
 			{ creatorType: "author", firstName: "Yan", lastName: "Peng" },
 		]);
 	});

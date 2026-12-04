@@ -50,6 +50,21 @@ describe("native item draft validation", () => {
 		expect(result.item.creators).toEqual(creators);
 	});
 
+	it("keeps a link to an index person or organisation, and refuses a creator linked to two", () => {
+		const creators = [
+			{ creatorType: "author", firstName: "Esther", lastName: "Duflo", indexId: "A5015565298" },
+			{ creatorType: "author", name: "World Bank", organization: true as const, indexId: "I1334329717" },
+		];
+		expect(validateNativeItemDraft({ itemType: "report", title: "Attention", creators }).item.creators).toEqual(creators);
+		expect(() =>
+			validateNativeItemDraft({
+				itemType: "report",
+				title: "Attention",
+				creators: [{ ...creators[0], authorProfileId: "rs70m0zm30n946czwg6ek8z8j98e3j1p" }],
+			}),
+		).toThrow();
+	});
+
 	it("stores item-specific Zotero fields under one canonical name", () => {
 		expect(
 			validateNativeItemDraft({

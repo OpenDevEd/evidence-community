@@ -80,10 +80,14 @@ export type ItemGetResponse = {
 
 export type Author = {
 	authorProfileId?: string;
+	/** A person (`A…`, `OSA…`) or organisation (`I…`) with papers on Openscholar, linked instead of a profile. */
+	indexId?: string;
 	firstName?: string;
 	lastName?: string;
 	institution?: string;
 	name?: string;
 	creatorType: string;
 	institutions?: Institution[];
+	/** Picked as an organisation in the admin. */
+	organization?: true;
 };

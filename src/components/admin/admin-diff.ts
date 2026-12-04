@@ -86,6 +86,7 @@ function normalizeCreators(value: unknown) {
 		.map((creator) => ({
 			creatorType: textValue(creator.creatorType).trim(),
 			authorProfileId: textValue(creator.authorProfileId).trim(),
+			indexId: textValue(creator.indexId).trim(),
 			institutions: (Array.isArray(creator.institutions)
 				? creator.institutions
 				: []
