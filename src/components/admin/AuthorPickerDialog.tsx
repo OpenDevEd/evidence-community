@@ -798,18 +798,11 @@ function IndexGroups({
 }) {
 	if (index.error)
 		return (
-			<ResultGroup label="People and organisations">
-				<div className="flex items-center justify-between gap-3 px-3 py-2 text-xs text-black/55 dark:text-white/55">
-					Could not search Openscholar.
-					<Button
-						size="xs"
-						variant="transparent"
-						onPress={() => void index.mutate()}
-					>
-						Try again
-					</Button>
-				</div>
-			</ResultGroup>
+			<FailedGroup
+				label="People and organisations"
+				text="Could not search Openscholar."
+				onRetry={() => void index.mutate()}
+			/>
 		);
 	return (
 		<>
@@ -828,6 +821,28 @@ function IndexGroups({
 			)}
 		</>
 	);
+}
+
+/** The results to list, and whether a failed profile search is all there is to show. */
+function resultLists(
+	catalog: ProfilePage,
+	index: IndexPage,
+	searching: boolean,
+	profilesDone: boolean,
+) {
+	const profiles = profilesDone ? [] : (catalog.data?.profiles ?? []);
+	const { people, organisations } = indexResults(index, profiles, searching);
+	const fromIndex = people.length + organisations.length;
+	// Profiles that failed to load don't hide the people and organisations the index found.
+	const profilesFailed = Boolean(catalog.error) && !profilesDone;
+	return {
+		profiles,
+		people,
+		organisations,
+		profilesFailed,
+		onlyFailure: profilesFailed && !fromIndex,
+		empty: !profiles.length && !fromIndex,
+	};
 }
 
 /** What the index found for a name, less anyone a listed profile already links: they show as that profile. */
@@ -869,8 +884,14 @@ function AuthorResults({
 	selected?: AuthorProfile;
 	onSelect: (profile: AuthorProfile) => void;
 }) {
-	const profiles = profilesDone ? [] : (catalog.data?.profiles ?? []);
-	const { people, organisations } = indexResults(index, profiles, searching);
+	const {
+		profiles,
+		people,
+		organisations,
+		profilesFailed,
+		onlyFailure,
+		empty,
+	} = resultLists(catalog, index, searching, profilesDone);
 	const rows = (list: AuthorProfile[]) => (
 		<ResultRows
 			list={list}
@@ -880,8 +901,8 @@ function AuthorResults({
 		/>
 	);
 	const status = resultStatus({
-		catalogFailed: Boolean(catalog.error) && !profilesDone,
-		empty: !profiles.length && !people.length && !organisations.length,
+		catalogFailed: onlyFailure,
+		empty,
 		retryCatalog: () => void catalog.mutate(),
 		noResults: (
 			<NoResults
@@ -897,6 +918,8 @@ function AuthorResults({
 	if (!searching) return rows(profiles);
 	return (
 		<GroupedResults
+			profilesFailed={profilesFailed}
+			retryProfiles={() => void catalog.mutate()}
 			busy={busy}
 			profiles={profiles}
 			index={index}
@@ -953,7 +976,31 @@ function ResultRows({
 	));
 }
 
+/** A group whose search failed, in the group's place, with a way to try it again. */
+function FailedGroup({
+	label,
+	text,
+	onRetry,
+}: {
+	label: string;
+	text: string;
+	onRetry: () => void;
+}) {
+	return (
+		<ResultGroup label={label}>
+			<div className="flex items-center justify-between gap-3 px-3 py-2 text-xs text-black/55 dark:text-white/55">
+				{text}
+				<Button size="xs" variant="transparent" onPress={onRetry}>
+					Try again
+				</Button>
+			</div>
+		</ResultGroup>
+	);
+}
+
 function GroupedResults({
+	profilesFailed,
+	retryProfiles,
 	busy,
 	profiles,
 	index,
@@ -961,6 +1008,8 @@ function GroupedResults({
 	organisations,
 	rows,
 }: {
+	profilesFailed: boolean;
+	retryProfiles: () => void;
 	busy: boolean;
 	profiles: AuthorProfile[];
 	index: IndexPage;
@@ -972,8 +1021,16 @@ function GroupedResults({
 		<div
 			className={`transition-opacity duration-150 ${busy ? "pointer-events-none opacity-50" : ""}`}
 		>
-			{profiles.length > 0 && (
-				<ResultGroup label="Profiles">{rows(profiles)}</ResultGroup>
+			{profilesFailed ? (
+				<FailedGroup
+					label="Profiles"
+					text="Could not load profiles."
+					onRetry={retryProfiles}
+				/>
+			) : (
+				profiles.length > 0 && (
+					<ResultGroup label="Profiles">{rows(profiles)}</ResultGroup>
+				)
 			)}
 			<IndexGroups
 				index={index}

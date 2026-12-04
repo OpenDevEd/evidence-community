@@ -300,10 +300,9 @@ function ItemAuthor({
 	const t = useTranslations("creatorType");
 	const tUI = useTranslations("ui");
 	const creatorTypeLabel = author ? t(author?.creatorType) : undefined;
-	// Search indexes the saved creator; the profile supplies its current display.
+	// The record's own name, as search and citations have it; the profile supplies the picture and the card.
 	const fullName = author ? creatorDisplayName(author) : undefined;
-	const displayName =
-		profile?.name ?? (author ? formatAuthor(author) : undefined);
+	const displayName = author ? formatAuthor(author) : undefined;
 
 	const isAuthorFilterEnabled = useLibraryFeature("authorFilter");
 	// The country belongs to the institution name, set once for the library.

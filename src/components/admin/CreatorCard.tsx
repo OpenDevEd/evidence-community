@@ -35,6 +35,7 @@ import {
 } from "@/config/library-config/institutions";
 import type { AdminCreator } from "@/lib/admin/types";
 import {
+	creatorFromProfile,
 	linkedId,
 	splitName,
 	type AuthorProfile,
@@ -550,7 +551,9 @@ function LinkedCreatorProfile({
 					saved={saved}
 					current={profile.name}
 					readOnly={readOnly}
-					onUpdate={() => onChange(creator)}
+					onUpdate={() =>
+						onChange(creatorFromProfile(creator, profile))
+					}
 				/>
 			)}
 			<LinkedActions

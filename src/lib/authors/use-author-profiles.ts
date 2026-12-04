@@ -3,7 +3,7 @@
 import useSWR from "swr";
 import { createContext, useContext, useMemo } from "react";
 import type { Author } from "@/app/api/item/types";
-import { creatorFromProfile, linkedId, parseResolvedProfiles, type AuthorProfile } from "./profiles";
+import { linkedId, parseResolvedProfiles, type AuthorProfile } from "./profiles";
 
 export const AuthorProfilesContext = createContext<Map<string, AuthorProfile> | undefined>(undefined);
 
@@ -24,7 +24,8 @@ export function useAuthorProfiles<T extends Author>(creators: readonly T[] | nul
   return {...result, profiles, creators: creators?.map(creator => {
     const id = linkedId(creator);
     const profile = id ? profiles.get(id) : undefined;
-    // Affiliations saved on the record are from the time of writing. The profile's is the fallback.
-    return profile ? {...creatorFromProfile(creator, profile), institutions: creator.institutions?.length ? creator.institutions : profile.affiliation ? [{display_name: profile.affiliation}] : []} : creator;
+    // The name is the record's: a newer one on Openscholar reaches readers only through an edit that is reviewed and
+    // published. Affiliations saved on the record are from the time of writing; the profile's is the fallback.
+    return profile && !creator.institutions?.length && profile.affiliation ? {...creator, institutions: [{display_name: profile.affiliation}]} : creator;
   })};
 }

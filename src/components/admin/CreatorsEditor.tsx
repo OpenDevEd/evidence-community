@@ -82,14 +82,7 @@ export const CreatorsEditor = memo(function CreatorsEditor({
 							!!linkedId(creator) && !profile && catalog.isLoading
 						}
 						onRetryProfile={() => void catalog.mutate()}
-						onChange={(next) =>
-							replace(
-								index,
-								profile
-									? creatorFromProfile(next, profile)
-									: next,
-							)
-						}
+						onChange={(next) => replace(index, next)}
 						onModeChange={(mode) => {
 							if (mode === modeFor(creator, index)) return;
 							setModes({ ...modes, [index]: mode });
@@ -198,6 +191,8 @@ export const CreatorsEditor = memo(function CreatorsEditor({
 						const {
 							authorProfileId: _profile,
 							indexId: _index,
+							name: _name,
+							organization: _organization,
 							...creator
 						} = creators[picker]!;
 						setModes({ ...modes, [picker]: "manual" });
