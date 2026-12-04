@@ -83,9 +83,9 @@ test("links only what the read's own searches found, and leaves country focus au
 		const result = await readImportPdf({ clerkUserId: EDITOR, config, database: db }, { bytes, checks: [], filename: "report.pdf", instructions: "", pdf });
 
 		expect(searches).toEqual([expect.objectContaining({ clerkUserId: EDITOR, operation: "search", search: "Ada Lovelace" })]);
-		// A profile counts only when a search returned it, and links as an editor links one: under the profile's name.
+		// A profile counts only when a search returned it, and links as an editor links one: under the profile's name, split for citations by family name.
 		expect(result.zoteroItem.creators).toEqual([
-			{ authorProfileId: "profile_found", creatorType: "author", firstName: "", institutions: [{ display_name: "University of London" }], lastName: "Ada Lovelace" },
+			{ authorProfileId: "profile_found", creatorType: "author", firstName: "Ada", institutions: [{ display_name: "University of London" }], lastName: "Lovelace" },
 			{ creatorType: "author", firstName: "Charles", lastName: "Babbage" },
 		]);
 		// A collection counts only when the tool showed it, with where it sits.
