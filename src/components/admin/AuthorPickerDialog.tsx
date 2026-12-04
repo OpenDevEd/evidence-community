@@ -4,16 +4,14 @@ import { TruncatedText } from "@/components/nextui/TruncatedText";
 
 import { useEffect, useId, useState } from "react";
 import useSWR from "swr";
-import {
-	ModalContent,
-	ModalHeader,
-	ModalFooter,
-} from "@nextui-org/react";
+import { ModalContent, ModalHeader, ModalFooter } from "@nextui-org/react";
 import { Spinner } from "@/components/nextui/Spinner";
 import {
 	Add01Icon,
 	ArrowLeft01Icon,
 	ArrowRight01Icon,
+	ArrowUpRight01Icon,
+	Building03Icon,
 	Cancel01Icon,
 	Search01Icon,
 	Tick01Icon,
@@ -27,8 +25,13 @@ import { Input } from "@/components/nextui/Input";
 import DialogModal from "@/components/nextui/DialogModal";
 import { useDebounce } from "@/hooks/useDebounce";
 import { loadAuthorPage, createAuthorProfile } from "./author-profile-catalog";
+import { loadIndexAuthors } from "./author-index-mock";
+import { CountryFlag } from "@/components/statistics/CountryFlag";
 import type { AuthorProfile } from "@/lib/authors/profiles";
 import { AuthorAffiliation } from "./CreatorCard";
+
+/** The cursor past a search's last page of profiles, while the index has more. */
+const DONE = "done";
 
 /** A bounded page of results. The source owns searching and paging. */
 export function AuthorPickerDialog({
@@ -46,6 +49,7 @@ export function AuthorPickerDialog({
 	const {
 		nameId,
 		search,
+		query,
 		changeSearch,
 		cursors,
 		setCursors,
@@ -59,6 +63,8 @@ export function AuthorPickerDialog({
 		saving,
 		error,
 		catalog,
+		index,
+		cursor,
 		busy,
 		close,
 	} = state;
@@ -80,7 +86,7 @@ export function AuthorPickerDialog({
 					aria-label={
 						creating
 							? "Create an author profile"
-							: "Choose an author"
+							: "Choose a creator"
 					}
 					className="flex shrink-0 items-start gap-3 font-normal px-5 pb-4 pt-5 sm:px-6"
 				>
@@ -94,12 +100,12 @@ export function AuthorPickerDialog({
 						>
 							{creating
 								? "Create an author profile"
-								: "Choose an author"}
+								: "Choose a creator"}
 						</h2>
 						<p className="mt-1 text-xs leading-relaxed text-black/50 dark:text-white/50">
 							{creating
 								? "Add their name now. Configure their profile in Openscholar."
-								: "Link an Openscholar profile to keep this creator up to date."}
+								: "Link a profile, or any person or organisation with papers on Openscholar."}
 						</p>
 					</div>
 					<Button
@@ -197,6 +203,9 @@ export function AuthorPickerDialog({
 								>
 									<AuthorResults
 										catalog={catalog}
+										index={index}
+										searching={query.trim() !== ""}
+										profilesDone={cursor === DONE}
 										busy={busy}
 										selected={selected}
 										onSelect={setSelected}
@@ -235,14 +244,20 @@ export function AuthorPickerDialog({
 											variant="transparent"
 											className="h-8 min-w-0 gap-1 rounded-lg px-2"
 											isDisabled={
-												!catalog.data?.continueCursor ||
-												busy
+												!(
+													(cursor !== DONE &&
+														catalog.data
+															?.continueCursor) ||
+													index.data?.more
+												) || busy
 											}
 											onPress={() => {
 												const next =
-													catalog.data
-														?.continueCursor;
-												if (next) {
+													(cursor !== DONE &&
+														catalog.data
+															?.continueCursor) ||
+													DONE;
+												{
 													setCursors([
 														...cursors.slice(
 															0,
@@ -275,13 +290,152 @@ export function AuthorPickerDialog({
 	);
 }
 
+const count = new Intl.NumberFormat("en");
+
+/** An index author's numbers as their Openscholar page shows them: the value, with its name under it. */
+function IndexStats({ stats }: { stats: NonNullable<AuthorProfile["index"]> }) {
+	const items = [
+		["Papers", stats.papers],
+		["Citations", stats.citations],
+		["h-index", stats.hIndex],
+	] as const;
+	const shown = stats.hIndex === null ? items.slice(0, 2) : items;
+	return (
+		<dl
+			className={`mt-4 grid gap-1 ${shown.length === 3 ? "grid-cols-3" : "grid-cols-2"} rounded-xl bg-black/[0.03] p-1 dark:bg-white/[0.04]`}
+		>
+			{shown.map(([label, value]) => (
+				<div
+					key={label}
+					className="flex flex-col-reverse rounded-lg bg-white px-2.5 py-2 dark:bg-white/[0.04]"
+				>
+					<dt className="text-[11px] text-black/45 dark:text-white/45">
+						{label}
+					</dt>
+					<dd className="text-sm font-semibold tabular-nums text-black/80 dark:text-white/85">
+						{value === null ? "None" : count.format(value)}
+					</dd>
+				</div>
+			))}
+		</dl>
+	);
+}
+
+function IndexAuthorPreview({ author }: { author: AuthorProfile }) {
+	const stats = author.index!;
+	const most = Math.max(1, ...stats.topics.map((topic) => topic.papers));
+	return (
+		<>
+			{author.organisation ? (
+				<span className="grid size-16 place-items-center rounded-2xl bg-black/[0.045] text-black/40 dark:bg-white/[0.06] dark:text-white/45">
+					<HugeiconsIcon
+						icon={Building03Icon}
+						size={28}
+						aria-hidden
+					/>
+				</span>
+			) : (
+				<AuthorAvatar
+					name={author.name}
+					className="w-16 h-16 rounded-2xl bg-black/[0.045] text-black/35 dark:bg-white/[0.06] dark:text-white/40"
+				/>
+			)}
+			<h3 className="mt-4 break-words text-lg font-semibold leading-snug">
+				{author.name}
+			</h3>
+			{(author.organisation?.place || author.affiliation) && (
+				<p className="mt-2 flex items-start gap-2 text-xs leading-relaxed text-black/60 dark:text-white/60">
+					<CountryFlag
+						countryCode={stats.country}
+						className="mt-[3px] h-3 w-[18px]"
+					/>
+					<span className="min-w-0">
+						{author.organisation?.place || author.affiliation}
+					</span>
+				</p>
+			)}
+			{author.organisation?.type && (
+				<span className="mt-3 inline-flex rounded-full bg-black/[0.045] px-2.5 py-1 text-[11px] font-medium capitalize text-black/60 dark:bg-white/[0.06] dark:text-white/65">
+					{author.organisation.type}
+				</span>
+			)}
+			<IndexStats stats={stats} />
+			{stats.topics.length > 0 && (
+				<ul aria-label="Main topics" className="mt-4 space-y-2">
+					{stats.topics.map((topic) => (
+						<li key={topic.name} className="text-xs">
+							<span className="flex items-baseline justify-between gap-3">
+								<span className="min-w-0 truncate text-black/70 dark:text-white/70">
+									{topic.name}
+								</span>
+								<span className="shrink-0 tabular-nums text-black/40 dark:text-white/40">
+									{count.format(topic.papers)}
+								</span>
+							</span>
+							<span className="mt-1 block h-1 overflow-hidden rounded-full bg-black/[0.05] dark:bg-white/[0.06]">
+								<span
+									className="block h-full rounded-full bg-accent/60"
+									style={{
+										width: `${(topic.papers / most) * 100}%`,
+									}}
+								/>
+							</span>
+						</li>
+					))}
+				</ul>
+			)}
+			{author.orcid && (
+				<p className="mt-4 flex items-center gap-1.5 break-all text-xs tabular-nums text-black/45 dark:text-white/45">
+					<Orcid className="size-3.5 shrink-0" />
+					<span className="font-medium text-black/65 dark:text-white/65">
+						{author.orcid}
+					</span>
+				</p>
+			)}
+			<p className="mt-5 text-xs leading-relaxed text-black/50 dark:text-white/50">
+				{author.organisation
+					? "Added as an organisation creator."
+					: "No profile yet. This creator will link to their page on Openscholar, which lists their papers."}
+			</p>
+			{author.url && (
+				<a
+					href={author.url}
+					target="_blank"
+					rel="noopener noreferrer"
+					className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-accent hover:underline"
+				>
+					{author.organisation
+						? "Open its ROR record"
+						: "Open their page"}
+					<HugeiconsIcon icon={ArrowUpRight01Icon} size={13} />
+				</a>
+			)}
+		</>
+	);
+}
+
+/** The green ORCID mark, so the identifier reads as ORCID's. */
+function Orcid({ className }: { className?: string }) {
+	return (
+		<svg viewBox="0 0 256 256" aria-label="ORCID" className={className}>
+			<circle cx="128" cy="128" r="128" fill="#A6CE39" />
+			<path
+				fill="#fff"
+				d="M86.3 186.2H70.9V79.1h15.4v107.1zm22.6 0h41.6c39.6 0 57-28.3 57-53.6 0-27.5-21.5-53.6-56.8-53.6h-41.8v107.2zm15.4-93.3h24.5c34.9 0 42.9 26.5 42.9 39.7 0 21.5-13.7 39.7-43.7 39.7h-23.7V92.9zM88.7 56.8c0 5.5-4.5 10.1-10.1 10.1s-10.1-4.6-10.1-10.1c0-5.6 4.5-10.1 10.1-10.1s10.1 4.6 10.1 10.1z"
+			/>
+		</svg>
+	);
+}
+
 function SelectedAuthorPreview({ selected }: { selected?: AuthorProfile }) {
 	return (
 		<aside
 			aria-label="Selected author preview"
 			className="hidden min-h-0 overflow-y-auto border-l border-black/[0.065] bg-black/[0.018] p-5 dark:border-white/[0.065] dark:bg-white/[0.015] sm:block"
 		>
-			{selected ? (
+			{selected?.index ? (
+				<IndexAuthorPreview author={selected} />
+			) : selected ? (
 				<>
 					<AuthorAvatar
 						src={selected.photo ?? undefined}
@@ -322,7 +476,7 @@ function SelectedAuthorPreview({ selected }: { selected?: AuthorProfile }) {
 						className="text-black/20 dark:text-white/25"
 					/>
 					<p className="max-w-40 text-xs leading-relaxed text-black/45 dark:text-white/45">
-						Select an author to see their profile.
+						Select a creator to see who they are.
 					</p>
 				</div>
 			)}
@@ -341,6 +495,7 @@ function AuthorResult({
 	busy: boolean;
 	onSelect: (profile: AuthorProfile) => void;
 }) {
+	const stats = profile.index;
 	return (
 		<button
 			type="button"
@@ -350,17 +505,64 @@ function AuthorResult({
 			onClick={() => onSelect(profile)}
 			className={`flex min-h-[66px] w-full items-center gap-3 rounded-xl p-3 text-left transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus ${selected ? "bg-accent/[0.085]" : "hover:bg-black/[0.03] dark:hover:bg-white/[0.035]"}`}
 		>
-			<AuthorAvatar
-				src={profile.photo ?? undefined}
-				name={profile.name}
-				className="w-10 h-10 shrink-0 rounded-xl bg-black/[0.045] text-black/35 dark:bg-white/[0.06] dark:text-white/40"
-			/>
+			{profile.organisation ? (
+				<span className="grid size-10 shrink-0 self-start place-items-center rounded-xl bg-black/[0.045] text-black/40 dark:bg-white/[0.06] dark:text-white/45">
+					<HugeiconsIcon
+						icon={Building03Icon}
+						size={19}
+						aria-hidden
+					/>
+				</span>
+			) : (
+				<AuthorAvatar
+					src={profile.photo ?? undefined}
+					name={profile.name}
+					className="w-10 h-10 shrink-0 self-start rounded-xl bg-black/[0.045] text-black/35 dark:bg-white/[0.06] dark:text-white/40"
+				/>
+			)}
 			<span className="min-w-0 flex-1">
-				<TruncatedText text={profile.name} className="text-sm font-semibold text-black/80 dark:text-white/85" />
-				{(profile.affiliation || profile.headline) && (
-					<TruncatedText text={profile.affiliation || profile.headline || ""} className="mt-1 text-xs text-black/45 dark:text-white/45" />
+				<TruncatedText
+					text={profile.name}
+					className="text-sm font-semibold text-black/80 dark:text-white/85"
+				/>
+				{stats ? (
+					<span className="mt-1 flex min-w-0 items-center gap-1.5">
+						{(profile.affiliation || profile.organisation) && (
+							<CountryFlag
+								countryCode={stats.country}
+								className="h-2.5 w-[15px]"
+							/>
+						)}
+						<TruncatedText
+							text={
+								profile.organisation
+									? profile.organisation.place ||
+										"No place listed"
+									: profile.affiliation ||
+										"No institution listed"
+							}
+							className="min-w-0 flex-1 text-xs text-black/45 dark:text-white/45"
+						/>
+					</span>
+				) : (
+					(profile.affiliation || profile.headline) && (
+						<TruncatedText
+							text={profile.affiliation || profile.headline || ""}
+							className="mt-1 text-xs text-black/45 dark:text-white/45"
+						/>
+					)
 				)}
 			</span>
+			{stats && (
+				<span className="shrink-0 text-right">
+					<span className="block text-sm font-semibold tabular-nums text-black/70 dark:text-white/75">
+						{count.format(stats.papers)}
+					</span>
+					<span className="block text-[11px] text-black/40 dark:text-white/40">
+						papers
+					</span>
+				</span>
+			)}
 			<span
 				className={`grid size-5 shrink-0 place-items-center rounded-full ${selected ? "bg-accent text-white" : "border border-black/15 dark:border-white/15"}`}
 			>
@@ -372,8 +574,35 @@ function AuthorResult({
 	);
 }
 
+function ResultGroup({
+	label,
+	total,
+	children,
+}: {
+	label: string;
+	total?: number;
+	children: React.ReactNode;
+}) {
+	return (
+		<section aria-label={label} className="[&+&]:mt-3">
+			<h3 className="flex items-baseline gap-2 px-3 pb-1 pt-2 text-xs font-medium text-black/50 dark:text-white/50">
+				{label}
+				{total !== undefined && (
+					<span className="tabular-nums text-black/35 dark:text-white/35">
+						{count.format(total)}
+					</span>
+				)}
+			</h3>
+			{children}
+		</section>
+	);
+}
+
 function AuthorResults({
 	catalog,
+	index,
+	searching,
+	profilesDone,
 	busy,
 	selected,
 	onSelect,
@@ -381,40 +610,24 @@ function AuthorResults({
 	catalog: ReturnType<
 		typeof useSWR<Awaited<ReturnType<typeof loadAuthorPage>>>
 	>;
+	index: ReturnType<
+		typeof useSWR<Awaited<ReturnType<typeof loadIndexAuthors>>>
+	>;
+	searching: boolean;
+	profilesDone: boolean;
 	busy: boolean;
 	selected?: AuthorProfile;
 	onSelect: (profile: AuthorProfile) => void;
 }) {
-	const profiles = catalog.data?.profiles ?? [];
-	return catalog.error ? (
-		<div className="flex h-full flex-col items-center justify-center gap-3 px-5 text-center">
-			<p className="text-sm text-black/60 dark:text-white/60">
-				Could not load authors.
-			</p>
-			<Button size="sm" onPress={() => void catalog.mutate()}>
-				Try again
-			</Button>
-		</div>
-	) : !profiles.length ? (
-		<div className="flex h-full flex-col items-center justify-center gap-3 px-5 text-center">
-			{busy ? (
-				<Spinner size="sm" aria-label="Loading author profiles" />
-			) : (
-				<>
-					<HugeiconsIcon
-						icon={Search01Icon}
-						size={28}
-						className="text-black/30 dark:text-white/30"
-					/>
-					<p className="text-sm font-medium">No authors found</p>
-					<p className="max-w-60 text-xs leading-relaxed text-black/50 dark:text-white/50">
-						Try another name, or create a profile below.
-					</p>
-				</>
-			)}
-		</div>
-	) : (
-		profiles.map((profile) => (
+	const profiles = profilesDone ? [] : (catalog.data?.profiles ?? []);
+	// An author a profile already links shows as that profile, not twice.
+	const linked = new Set(profiles.map((profile) => profile.openalex));
+	const authors = searching
+		? (index.data?.authors ?? []).filter((author) => !linked.has(author.id))
+		: [];
+	const organisations = searching ? (index.data?.organisations ?? []) : [];
+	const rows = (list: AuthorProfile[]) =>
+		list.map((profile) => (
 			<AuthorResult
 				key={profile.id}
 				profile={profile}
@@ -422,7 +635,75 @@ function AuthorResults({
 				busy={busy}
 				onSelect={onSelect}
 			/>
-		))
+		));
+	if (catalog.error && !profilesDone)
+		return (
+			<div className="flex h-full flex-col items-center justify-center gap-3 px-5 text-center">
+				<p className="text-sm text-black/60 dark:text-white/60">
+					Could not load authors.
+				</p>
+				<Button size="sm" onPress={() => void catalog.mutate()}>
+					Try again
+				</Button>
+			</div>
+		);
+	if (!profiles.length && !authors.length && !organisations.length)
+		return (
+			<div className="flex h-full flex-col items-center justify-center gap-3 px-5 text-center">
+				{busy ? (
+					<Spinner size="sm" aria-label="Loading author profiles" />
+				) : (
+					<>
+						<HugeiconsIcon
+							icon={Search01Icon}
+							size={28}
+							className="text-black/30 dark:text-white/30"
+						/>
+						<p className="text-sm font-medium">No authors found</p>
+						<p className="max-w-60 text-xs leading-relaxed text-black/50 dark:text-white/50">
+							Try another name, or create a profile below.
+						</p>
+					</>
+				)}
+			</div>
+		);
+	if (!searching) return <>{rows(profiles)}</>;
+	return (
+		<div
+			className={`transition-opacity duration-150 ${busy ? "pointer-events-none opacity-50" : ""}`}
+		>
+			{profiles.length > 0 && (
+				<ResultGroup label="Profiles">{rows(profiles)}</ResultGroup>
+			)}
+			{organisations.length > 0 && (
+				<ResultGroup
+					label="Organisations"
+					total={index.data?.organisationCount}
+				>
+					{rows(organisations)}
+				</ResultGroup>
+			)}
+			{index.error ? (
+				<ResultGroup label="People and organisations">
+					<div className="flex items-center justify-between gap-3 px-3 py-2 text-xs text-black/55 dark:text-white/55">
+						Could not search Openscholar.
+						<Button
+							size="xs"
+							variant="transparent"
+							onPress={() => void index.mutate()}
+						>
+							Try again
+						</Button>
+					</div>
+				</ResultGroup>
+			) : (
+				authors.length > 0 && (
+					<ResultGroup label="People" total={index.data?.count}>
+						{rows(authors)}
+					</ResultGroup>
+				)
+			)}
+		</div>
 	);
 }
 
@@ -459,8 +740,22 @@ function useAuthorPicker({
 	} = useAuthorCreation();
 	const cursor = cursors[page] ?? null;
 	const catalog = useSWR(
-		open && !creating ? ["author-catalog", query, cursor] : null,
+		open && !creating && cursor !== DONE
+			? ["author-catalog", query, cursor]
+			: null,
 		() => loadAuthorPage({ search: query, cursor }),
+		{
+			keepPreviousData: true,
+			revalidateOnFocus: false,
+			errorRetryCount: 1,
+		},
+	);
+	// Everyone with papers on Openscholar, for a name typed: profiles come first, these after.
+	const index = useSWR(
+		open && !creating && query.trim()
+			? ["author-index", query, page]
+			: null,
+		() => loadIndexAuthors({ search: query, page }),
 		{
 			keepPreviousData: true,
 			revalidateOnFocus: false,
@@ -472,16 +767,18 @@ function useAuthorPicker({
 		setSearch(value);
 		applySearch(value);
 	};
-	const busy = search !== query || catalog.isValidating;
+	const busy = search !== query || catalog.isValidating || index.isValidating;
 	const close = () => {
 		if (!saving) onClose();
 	};
 	return {
 		nameId,
 		search,
+		query,
 		changeSearch,
 		cursors,
 		setCursors,
+		cursor,
 		page,
 		setPage,
 		selected,
@@ -495,6 +792,7 @@ function useAuthorPicker({
 		error,
 		setError,
 		catalog,
+		index,
 		busy,
 		close,
 	};
@@ -583,7 +881,11 @@ function AuthorPickerFooter({
 						}
 					}}
 				>
-					{creating ? "Create and use profile" : "Use author"}
+					{creating
+						? "Create and use profile"
+						: selected?.organisation
+							? "Use organisation"
+							: "Use author"}
 				</Button>
 			</div>
 		</ModalFooter>

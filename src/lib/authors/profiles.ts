@@ -17,6 +17,16 @@ const authorProfileSchema = z.object({
 });
 export type AuthorProfile = z.infer<typeof authorProfileSchema> & {
 	url: string;
+	/** Set for an author from the index who has no profile: what their Openscholar page shows. */
+	index?: {
+		papers: number;
+		citations: number;
+		hIndex: number | null;
+		country: string;
+		topics: { name: string; papers: number }[];
+	};
+	/** Set for an organisation from the index, which becomes an organisation creator. */
+	organisation?: { place: string; type: string };
 };
 const authorCatalogSchema = z.object({
 	profiles: z.array(authorProfileSchema),
@@ -26,8 +36,17 @@ const authorCatalogSchema = z.object({
 /** OpenScholar stores a full name. Preserve it without guessing given/family names. */
 export function creatorFromProfile<T extends AdminCreator>(
 	creator: T,
-	profile: Pick<AuthorProfile, "id" | "name">,
+	profile: Pick<AuthorProfile, "id" | "name" | "organisation">,
 ) {
+	if (profile.organisation) {
+		const { firstName: _first, lastName: _last, ...rest } = creator;
+		return {
+			...rest,
+			name: profile.name,
+			organization: true,
+			authorProfileId: profile.id,
+		};
+	}
 	// An author profile is a person's.
 	const { organization: _organization, ...person } = creator;
 	if (typeof person.name === "string")

@@ -17,6 +17,7 @@ import {
 import { HugeiconsIcon } from "@/components/icons/Hugeicon";
 import OpenScholar from "@/components/icons/OpenScholar";
 import { AuthorAvatar } from "@/components/authors/AuthorAvatar";
+import { CountryFlag } from "@/components/statistics/CountryFlag";
 import { Button } from "@/components/nextui/Button";
 import { Input } from "@/components/nextui/Input";
 import { Select } from "@/components/nextui/Select";
@@ -302,19 +303,57 @@ function LinkedCreatorProfile({
 	return (
 		<>
 			<div className="flex items-center gap-3">
-				<AuthorAvatar
-					src={profile.photo ?? undefined}
-					name={profile.name}
-					className="w-14 h-14 shrink-0 self-start rounded-xl bg-black/[0.045] text-black/35 dark:bg-white/[0.06] dark:text-white/45"
-				/>
+				{profile.organisation ? (
+					<span className="grid size-14 shrink-0 self-start place-items-center rounded-xl bg-black/[0.045] text-black/40 dark:bg-white/[0.06] dark:text-white/45">
+						<HugeiconsIcon
+							icon={Building03Icon}
+							size={24}
+							aria-hidden
+						/>
+					</span>
+				) : (
+					<AuthorAvatar
+						src={profile.photo ?? undefined}
+						name={profile.name}
+						className="w-14 h-14 shrink-0 self-start rounded-xl bg-black/[0.045] text-black/35 dark:bg-white/[0.06] dark:text-white/45"
+					/>
+				)}
 				<div className="min-w-0 flex-1">
 					<p className="text-[15px] font-semibold leading-snug text-black/85 dark:text-white/90">
 						{profile.name}
 					</p>
-					{profile.headline && (
-						<p className="mt-1 text-xs leading-relaxed text-black/50 dark:text-white/50">
-							{profile.headline}
+					{profile.organisation?.place && (
+						<p className="mt-1 flex items-center gap-1.5 text-xs text-black/55 dark:text-white/55">
+							<CountryFlag
+								countryCode={profile.index?.country ?? ""}
+								className="h-2.5 w-[15px]"
+							/>
+							{profile.organisation.place}
 						</p>
+					)}
+					{profile.index ? (
+						<p className="mt-1 flex flex-wrap gap-x-3 text-xs tabular-nums text-black/50 dark:text-white/50">
+							<span>
+								<span className="font-semibold text-black/70 dark:text-white/75">
+									{profile.index.papers.toLocaleString("en")}
+								</span>{" "}
+								papers
+							</span>
+							<span>
+								<span className="font-semibold text-black/70 dark:text-white/75">
+									{profile.index.citations.toLocaleString(
+										"en",
+									)}
+								</span>{" "}
+								citations
+							</span>
+						</p>
+					) : (
+						profile.headline && (
+							<p className="mt-1 text-xs leading-relaxed text-black/50 dark:text-white/50">
+								{profile.headline}
+							</p>
+						)
 					)}
 				</div>
 			</div>
@@ -372,7 +411,11 @@ function LinkedCreatorProfile({
 						<HugeiconsIcon icon={ArrowUpRight01Icon} size={13} />
 					}
 				>
-					View profile
+					{profile.organisation
+						? "View on ROR"
+						: profile.index
+							? "View their page"
+							: "View profile"}
 				</Button>
 				<Button
 					size="xs"
@@ -384,7 +427,9 @@ function LinkedCreatorProfile({
 						<HugeiconsIcon icon={ArrowLeftRightIcon} size={13} />
 					}
 				>
-					Change author
+					{profile.organisation
+						? "Change organisation"
+						: "Change author"}
 				</Button>
 			</div>
 		</>
@@ -573,10 +618,10 @@ function UnselectedCreator({
 			</span>
 			<span className="min-w-0 flex-1">
 				<span className="block text-sm font-medium">
-					Choose an author
+					Choose a creator
 				</span>
 				<span className="mt-1 block text-xs leading-relaxed text-black/45 dark:text-white/45">
-					Find a profile on Openscholar
+					Profiles, people and organisations
 				</span>
 			</span>
 		</button>
