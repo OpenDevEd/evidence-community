@@ -37,6 +37,7 @@ import type { AdminCreator } from "@/lib/admin/types";
 import {
 	creatorFromProfile,
 	linkedId,
+	sameName,
 	splitName,
 	type AuthorProfile,
 } from "@/lib/authors/profiles";
@@ -546,7 +547,7 @@ function LinkedCreatorProfile({
 					)
 				}
 			/>
-			{saved && saved !== profile.name && (
+			{saved && !sameName(saved, profile.name) && (
 				<NameChanged
 					saved={saved}
 					current={profile.name}

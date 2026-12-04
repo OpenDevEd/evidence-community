@@ -90,6 +90,10 @@ export function creatorFromProfile<T extends AdminCreator>(
 	return { ...person, ...personName(rest, profile.name), ...link };
 }
 
+/** The same words in any order: "Wang Wenxuan" and "Wenxuan Wang" are one name, split differently. */
+export const sameName = (left: string, right: string) =>
+	words(left) === words(right);
+
 const words = (name: string) =>
 	name.trim().toLowerCase().split(/\s+/).filter(Boolean).sort().join(" ");
 

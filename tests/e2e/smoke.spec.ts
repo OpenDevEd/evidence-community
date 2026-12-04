@@ -767,11 +767,10 @@ for (const profileAvailable of [true, false]) {
 		// The saved record and search are real. Only the external profile catalog
 		// is controlled, so both profile availability states are repeatable.
 		await page.route("**/api/author-profiles?*", route => route.fulfill({ json: {
-			profileBaseUrl,
 			profiles: profileAvailable ? [{
 				id: creator.authorProfileId, revision: 1, name: profileName,
 				headline: "Researcher", affiliation: "", bio: "", website: "",
-				linkedin: "", orcid: "", openalex: "", photo: "/favicon.ico",
+				linkedin: "", orcid: "", openalex: "", photo: "/favicon.ico", url: profileUrl,
 			}] : [],
 		} }));
 		try {
@@ -786,7 +785,8 @@ for (const profileAvailable of [true, false]) {
 			if (expectedAuthorFilter) await expect(author).toBeEnabled();
 			else await expect(author).toBeDisabled();
 			if (profileAvailable) {
-				await expect(authors.getByText(profileName, { exact: true })).toBeVisible();
+				// A newer name on Openscholar reaches readers only through a reviewed edit: the record keeps its own.
+				await expect(authors.getByText(profileName, { exact: true })).toHaveCount(0);
 				await expect(author.locator("img")).toHaveAttribute("src", "/favicon.ico");
 				await page.mouse.move(0, 0);
 				await author.hover();
