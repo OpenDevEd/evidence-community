@@ -1,10 +1,13 @@
-import { and, asc, eq, inArray, or } from "drizzle-orm";
+import { and, asc, eq, inArray } from "drizzle-orm";
 import type { Database, DatabaseTransaction } from "@/db/database-schema";
 import { itemSourceLink, sourceConnection, sourceRecordAlias } from "@/db/schema/source";
 import { OPENALEX_WORK_PROVIDERS } from "@/lib/source-providers";
 import { sourceReference } from "@/db/schema/topics";
 import { replaceSourceLinks } from "@/lib/links/item-links";
 import type { SourceItemUpsert } from "../batch-schema";
+
+/** Every source's key, for a lookup whose index starts with the source. */
+const everySource = (tx: Pick<Database, "select">) => tx.select({key: sourceConnection.key}).from(sourceConnection);
 
 /** The record each OpenAlex work is in here: the one imported from it, or the one kept when it was withdrawn as a repeat. */
 export async function openAlexItemKeys(tx: Pick<Database, "select">, recordKeys: string[]) {
@@ -21,7 +24,9 @@ export async function openAlexItemKeys(tx: Pick<Database, "select">, recordKeys:
     const liveRecords = new Set(found.filter(target => !target.withdrawn).map(target => target.record));
     const repeats = await tx.select({record: sourceRecordAlias.aliasKey, key: sourceRecordAlias.itemKey}).from(sourceRecordAlias)
       .innerJoin(itemSourceLink, and(eq(itemSourceLink.itemKey, sourceRecordAlias.itemKey), eq(itemSourceLink.sourceConnectionKey, sourceRecordAlias.sourceConnectionKey)))
-      .where(and(eq(sourceRecordAlias.kind, "duplicate-of"), eq(itemSourceLink.remoteDeleted, false), inArray(sourceRecordAlias.aliasKey, recordKeys.slice(offset, offset + 1000))))
+      // Every alias is of some source, and naming the sources lets the lookup use the table's key, which starts with the
+      // source: by alias alone it read every alias, hundreds of thousands of times in one import.
+      .where(and(eq(sourceRecordAlias.kind, "duplicate-of"), eq(itemSourceLink.remoteDeleted, false), inArray(sourceRecordAlias.sourceConnectionKey, everySource(tx)), inArray(sourceRecordAlias.aliasKey, recordKeys.slice(offset, offset + 1000))))
       .orderBy(asc(sourceRecordAlias.itemKey));
     const repeated = new Set<string>();
     for (const target of repeats) {
@@ -53,8 +58,13 @@ export async function updateOpenAlexReferences(tx: DatabaseTransaction, sourceKe
   const rows = roots.flatMap(record => [...new Set(record.referencedSourceRecordKeys)].map(targetRecordKey => ({sourceConnectionKey: sourceKey, itemKey: keys.get(record.sourceRecordKey)!, targetRecordKey})));
   for (let offset = 0; offset < rows.length; offset += 1000) await tx.insert(sourceReference).values(rows.slice(offset, offset + 1000)).onConflictDoNothing();
   if (!roots.length) return [];
-  const affected = await tx.selectDistinct({sourceKey: sourceReference.sourceConnectionKey, itemKey: sourceReference.itemKey}).from(sourceReference)
-    .where(or(inArray(sourceReference.targetRecordKey, roots.map(record => record.sourceRecordKey)), inArray(sourceReference.itemKey, changedKeys)));
+  // The works that cite these, and these works' own references in any source: two reads, each through an index. Asked
+  // for as one "either", neither index answers it and every reference in the library is read for each page.
+  const pairs = {sourceKey: sourceReference.sourceConnectionKey, itemKey: sourceReference.itemKey};
+  const affected = [
+    ...await tx.selectDistinct(pairs).from(sourceReference).where(inArray(sourceReference.targetRecordKey, roots.map(record => record.sourceRecordKey))),
+    ...await tx.selectDistinct(pairs).from(sourceReference).where(and(inArray(sourceReference.sourceConnectionKey, everySource(tx)), inArray(sourceReference.itemKey, changedKeys))),
+  ];
   const groups = new Map<string, Set<string>>([[sourceKey, new Set(changedKeys)]]);
   for (const row of affected) groups.set(row.sourceKey, new Set([...(groups.get(row.sourceKey) ?? []), row.itemKey]));
   const changes = new Set<string>();
