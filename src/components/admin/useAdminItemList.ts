@@ -211,10 +211,15 @@ export function useAdminItemList(
 		[filters, listParams, setSelectedKeyInUrl, selectionPinned],
 	);
 
+	// The page's first list is asked for at once. A change of filters or search waits a moment, for typing to settle.
+	const listedOnce = useRef(false);
 	useEffect(() => {
 		setHasMore(false);
 		setNextCursor(null);
-		const timeout = setTimeout(() => void loadItems(), 220);
+		const timeout = setTimeout(() => {
+			listedOnce.current = true;
+			void loadItems();
+		}, listedOnce.current ? 220 : 0);
 		return () => clearTimeout(timeout);
 	}, [loadItems]);
 

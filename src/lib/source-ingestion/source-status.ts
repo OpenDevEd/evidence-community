@@ -20,12 +20,13 @@ import {
 	ne,
 	notExists,
 	notInArray,
+	or,
 	sql,
 } from "drizzle-orm";
 
 import type { Database } from "@/db/database-schema";
 import { itemReading } from "@/db/schema/readings";
-import { readScreeningStatuses, type ScreeningStatus } from "@/lib/readings/screening";
+import { countScreeningGrades, readScreeningProgress, screeningStatuses, type ScreeningCounts, type ScreeningStatus } from "@/lib/readings/screening";
 import { itemFilePublication } from "@/db/schema/source";
 import { item } from "@/db/schema/tables/item";
 import { itemToTag } from "@/db/schema/tables/itemToTag";
@@ -292,31 +293,126 @@ function pdfStageStatus(
 	);
 }
 
-/**
- * Every imported source's status, read in one pass. Search work is counted
- * per run: all events of the runs that still have some waiting.
- */
-/** How long a searchable count is reused while its source's state holds. */
-const SEARCHABLE_MAX_AGE_MS = 60_000;
-
-/** Searchable counts a caller keeps between reads, so frequent reads do not rescan idle sources. */
-export type SearchableCache = Map<string, { count: number; revision: string; countedAt: number }>;
-
-/** What a source's count depends on besides time: its state and when its runs last ended. */
-function searchableRevision(status: SourceStatus) {
-	const failedAt = status.state === "failed" ? status.failure.at : "";
-	return `${status.state}|${status.lastSuccessAt ?? ""}|${failedAt}`;
-}
-
 const isImporting = (status: SourceStatus) => status.state === "running" && status.phase === "import";
 
+type SearchProgress = NonNullable<SourceStatusInput["search"]>;
+
+/**
+ * What a status is slowest to learn: the counts that read every record a source holds, or every search event of its
+ * runs. On a community of half a million records they take seconds, and the admin and the worker's report both ask
+ * every few seconds, so they are counted apart from the rest of a status and kept between reads (keepSourceCounts).
+ */
+type SourceCounts = {
+	/** Search work of the runs that still have some waiting, by source. */
+	search: Record<string, SearchProgress>;
+	/** PDFs published on each source's records. */
+	pdfsAdded: Record<string, number>;
+	/** Records each source has in the public library. A source mid-import is left out. */
+	searchable: Record<string, number>;
+	/** Null for a reader that shows no screening. */
+	screening: Record<string, ScreeningCounts> | null;
+};
+
+/** Counts are not counted again sooner than this. */
+const COUNTS_MIN_AGE_MS = 2_000;
+/** Nor until twice as long as the last count took has passed, so counting takes a third of one connection's time at most. */
+const COUNTS_REST = 2;
+/** How long a reader with pages to tell waits for a count that is due. A small community's count is done well within it. */
+const COUNTS_QUICK_MS = 250;
+
+/**
+ * What a reader's counts are for. `sources` is what gets counted: counts of other sources can't answer. `standing` is
+ * where those sources stand: when it moves, as when a run starts, finishes or fails, the counts are due at once.
+ */
+type CountsFor = { sources: string; standing: string };
+
+/**
+ * Keeps a process's counts between status reads, so reading a status often costs only its small queries. The counts
+ * are counted again once they are two seconds old, or twice as old as they took to count, and at once when a source
+ * starts, finishes or fails. One count runs at a time, and the latest reader to need another gets it next.
+ *
+ * With `onChange`, a reader is not held up by counts that are due. Where counting is quick, as on a small community,
+ * it waits that moment and gets the new counts. Where it is slow it gets the last counts at once, the new ones are
+ * counted behind it, and `onChange` is called when they differ, so whoever shows them reads again. Without `onChange`
+ * a reader waits for counts that are due. Either reader waits when there are no counts for its sources yet.
+ */
+export function keepSourceCounts(options: { onChange?: () => void } = {}) {
+	type Read = () => Promise<SourceCounts>;
+	let kept: (CountsFor & { counts: SourceCounts; at: number; took: number }) | null = null;
+	let counting: (CountsFor & { run: Promise<void> }) | null = null;
+	/** The latest reader that found a count for other sources, or another standing, under way: counted for next. */
+	let wanted: { counted: CountsFor; read: Read } | null = null;
+	const count = (counted: CountsFor, read: Read) => {
+		const started = Date.now();
+		const run = read()
+			.then((counts) => {
+				const changed = kept !== null && JSON.stringify(kept.counts) !== JSON.stringify(counts);
+				kept = { ...counted, counts, at: Date.now(), took: Date.now() - started };
+				if (changed) options.onChange?.();
+			})
+			.finally(() => {
+				counting = null;
+				const next = wanted;
+				wanted = null;
+				if (next && (next.counted.sources !== kept?.sources || next.counted.standing !== kept.standing)) count(next.counted, next.read);
+			});
+		// A count nobody waits for must not end the process when it fails: the last counts stay, and the next read counts again.
+		run.catch((error: unknown) => {
+			if (options.onChange) console.error("The sources' counts could not be counted again; the last ones stay", error);
+		});
+		counting = { ...counted, run };
+		return counting;
+	};
+	const due = (held: NonNullable<typeof kept>, standing: string) =>
+		held.standing !== standing || Date.now() - held.at >= Math.max(COUNTS_MIN_AGE_MS, held.took * COUNTS_REST);
+	/** Whether a count under way ends within a moment. Counts that took longer last time will again, and aren't waited for at all. */
+	const endsInAMoment = async (run: Promise<void>, lastTook: number) => {
+		if (lastTook > COUNTS_QUICK_MS) return false;
+		const moment = new Promise<false>((resolve) => setTimeout(() => resolve(false), COUNTS_QUICK_MS));
+		return Promise.race([run.then(() => true, () => false), moment]);
+	};
+	/** The counts kept for these sources, wherever they stood when counted. */
+	const keptFor = (sources: string) => (kept?.sources === sources ? kept : null);
+	/** The count under way, or one started for this reader, and whether it is the count this reader asked for. */
+	const underWay = (counted: CountsFor, read: Read) => {
+		const under = counting ?? count(counted, read);
+		const ours = under.sources === counted.sources && under.standing === counted.standing;
+		if (!ours) wanted = { counted, read };
+		// Another reader's count is waited out whatever comes of it: its failure is not this reader's, whose own comes next.
+		return { run: under.run, ended: ours ? under.run : under.run.catch(() => undefined) };
+	};
+	return async (counted: CountsFor, read: Read): Promise<SourceCounts> => {
+		for (;;) {
+			const usable = keptFor(counted.sources);
+			if (usable && !due(usable, counted.standing)) return usable.counts;
+			const under = underWay(counted, read);
+			if (!usable || !options.onChange) await under.ended;
+			else if (!(await endsInAMoment(under.run, usable.took))) return usable.counts;
+		}
+	};
+}
+
+export type SourceCountsKeeper = ReturnType<typeof keepSourceCounts>;
+
+/**
+ * Every imported source's status. What changes by the second (a run's progress, a failure, an issue) is read on every
+ * call, from small tables and indexes. The counts come from `counts` when the caller keeps them, and are counted now
+ * when it doesn't.
+ */
 export async function readSourceStatuses(
 	database: Database,
-	options: { hiddenTags: readonly string[]; now?: Date; cache?: SearchableCache },
+	options: {
+		hiddenTags: readonly string[];
+		now?: Date;
+		counts?: SourceCountsKeeper;
+		/** False for a reader that shows no screening, which then isn't read or counted. */
+		screening?: boolean;
+	},
 ): Promise<SourceStatus[]> {
 	const now = options.now ?? new Date();
 	const hiddenTags = options.hiddenTags.map((name) => name.toLowerCase());
-	const [sources, states, searchRows, failedRows, issueRows] =
+	const screens = options.screening !== false;
+	const [sources, states, failedRows, issueRows, missedPdfRows, failedStageByKey, screening] =
 		await Promise.all([
 			database
 				.select({
@@ -354,33 +450,6 @@ export async function readSourceStatuses(
 				.leftJoin(sourceSyncRun, eq(sourceSyncState.activeRunId, sourceSyncRun.id)),
 			database
 				.select({
-					done: sql<number>`count(*) filter (where ${outbox.processedAt} is not null or ${outbox.deadLetteredAt} is not null)::int`,
-					key: sourceSyncRun.sourceConnectionKey,
-					startedAt: sql<Date>`min(${outbox.createdAt})`.mapWith(outbox.createdAt),
-					total: sql<number>`count(*)::int`,
-					// Each event's own run says whether it was queued before that run's PDF stage began.
-					recordsWaiting: sql<number>`count(*) filter (where ${outbox.processedAt} is null and ${outbox.deadLetteredAt} is null and not coalesce(${sourceSyncRun.stage} = 'pdfs' and ${outbox.createdAt} >= ${sourceSyncRun.recordsFromAt}, false))::int`,
-				})
-				.from(outbox)
-				.innerJoin(sourceSyncRun, eq(outbox.sourceSyncRunId, sourceSyncRun.id))
-				.where(
-					inArray(
-						outbox.sourceSyncRunId,
-						database
-							.selectDistinct({ id: outbox.sourceSyncRunId })
-							.from(outbox)
-							.where(
-								and(
-									isNotNull(outbox.sourceSyncRunId),
-									isNull(outbox.processedAt),
-									isNull(outbox.deadLetteredAt),
-								),
-							),
-					),
-				)
-				.groupBy(sourceSyncRun.sourceConnectionKey),
-			database
-				.select({
 					count: sql<number>`count(*)::int`,
 					key: sourceSyncRun.sourceConnectionKey,
 				})
@@ -397,79 +466,108 @@ export async function readSourceStatuses(
 				.from(sourceRecordIssue)
 				.where(isNull(sourceRecordIssue.dismissedAt))
 				.groupBy(sourceRecordIssue.sourceConnectionKey, sourceRecordIssue.code),
+			database
+				.select({ count: sql<number>`count(*)::int`, key: sourceRecordIssue.sourceConnectionKey })
+				.from(sourceRecordIssue)
+				.where(and(isNull(sourceRecordIssue.dismissedAt), inArray(sourceRecordIssue.code, PDF_ISSUE_CODES)))
+				.groupBy(sourceRecordIssue.sourceConnectionKey),
+			readFailedStages(database),
+			screens ? readScreeningProgress(database) : [],
 		]);
-
-	const [pdfsByKey, failedStageByKey, screeningByKey] = await Promise.all([
-		readPdfCounts(database),
-		readFailedStages(database),
-		readScreeningStatuses(database),
-	]);
 	const stateByKey = new Map(states.map((row) => [row.key, row]));
-	const searchByKey = new Map(searchRows.map((row) => [row.key, row]));
 	const failedByKey = new Map(failedRows.map((row) => [row.key, row.count]));
+	const missedPdfsByKey = new Map(missedPdfRows.map((row) => [row.key, row.count]));
 	const issuesByKey = new Map<string, Record<string, number>>();
 	for (const row of issueRows) {
 		issuesByKey.set(row.key, { ...issuesByKey.get(row.key), [row.code]: row.count });
 	}
 
-	const statuses = sources.map(({ config, key, provider }) => {
+	// What is known of each source before anything is counted. PDFs it could not download are null for a source
+	// that adds none.
+	const known = sources.map(({ config, key, provider }) => {
 		const state = stateByKey.get(key) ?? NEVER_RUN;
-		return sourceStatus({
+		return {
 			activeRun: activeRunOf(state),
 			issues: issuesByKey.get(key) ?? {},
 			key,
 			lastChange: state.lastChangedRecords ? { records: state.lastChangedRecords } : null,
 			lastError: lastErrorOf(state, failedStageByKey.get(key) ?? null),
 			lastSuccessAt: state.lastSuccessAt,
+			missedPdfs: addsPdfs(provider, config) ? (missedPdfsByKey.get(key) ?? 0) : null,
 			now,
-			pdfs: addsPdfs(provider, config) ? (pdfsByKey.get(key) ?? { added: 0, missed: 0 }) : null,
 			provider,
-			search: searchByKey.get(key) ?? null,
 			searchFailed: failedByKey.get(key) ?? 0,
-			searchable: 0,
-		});
+		};
 	});
+	const statusesWith = (counts: Pick<SourceCounts, "search" | "pdfsAdded"> | null) =>
+		known.map(({ missedPdfs, ...source }) =>
+			sourceStatus({
+				...source,
+				// A PDF counts for every source holding the record, not only the one that published it.
+				pdfs: missedPdfs === null ? null : { added: counts?.pdfsAdded[source.key] ?? 0, missed: missedPdfs },
+				search: counts?.search[source.key] ?? null,
+				searchable: 0,
+			}),
+		);
+	// Where each source stands before anything is counted: importing, failed, or neither.
+	const standing = statusesWith(null);
 	// Every record is read to count them, so a source mid-import is left out.
-	const searchable = await searchableCounts(database, statuses, hiddenTags, now, options.cache);
-	return statuses.map((status) => ({
+	const counted = standing.filter((status) => !isImporting(status)).map(({ key }) => key);
+	const count = async (): Promise<SourceCounts> => ({
+		// One after the other, so counting holds one database connection however many ask at once.
+		search: await readSearchProgress(database),
+		pdfsAdded: await countPublishedPdfs(database),
+		searchable: await countSearchable(database, counted, hiddenTags),
+		screening: screens ? await countScreeningGrades(database) : null,
+	});
+	const countsFor = {
+		sources: JSON.stringify([hiddenTags, screens, counted]),
+		// A run that ended since the last count, a failure, a new subject or a request to grade: each moves this.
+		standing: JSON.stringify([
+			standing.map((status) => [status.key, status.state, status.state === "running" ? status.phase : null]),
+			known.map((source) => [source.lastSuccessAt, source.lastError?.at]),
+			screening.map((source) => [source.key, source.subjectHash, source.gradingOf]),
+		]),
+	};
+	const counts = await (options.counts ? options.counts(countsFor, count) : count());
+	const screeningByKey = counts.screening ? screeningStatuses(screening, counts.screening) : null;
+	return statusesWith(counts).map((status) => ({
 		...status,
-		searchable: isImporting(status) ? null : (searchable.get(status.key) ?? 0),
-		screening: screeningByKey.get(status.key) ?? null,
+		searchable: isImporting(status) ? null : (counts.searchable[status.key] ?? 0),
+		screening: screeningByKey?.get(status.key) ?? null,
 	}));
 }
 
-/**
- * Counts for the sources not mid-import. With a cache, a source is recounted
- * when its revision changed or its count is over a minute old, and a source
- * seen importing loses its cached count.
- */
-async function searchableCounts(
-	database: Database,
-	statuses: SourceStatus[],
-	hiddenTags: string[],
-	now: Date,
-	cache: SearchableCache | undefined,
-) {
-	for (const status of statuses) if (isImporting(status)) cache?.delete(status.key);
-	const counted = statuses.filter((status) => !isImporting(status));
-	const due = counted.filter((status) => {
-		const cached = cache?.get(status.key);
-		return (
-			!cached ||
-			cached.revision !== searchableRevision(status) ||
-			now.getTime() - cached.countedAt >= SEARCHABLE_MAX_AGE_MS
-		);
-	});
-	const fresh = await countSearchable(database, due.map(({ key }) => key), hiddenTags);
-	if (!cache) return fresh;
-	for (const status of due) {
-		cache.set(status.key, {
-			count: fresh.get(status.key) ?? 0,
-			countedAt: now.getTime(),
-			revision: searchableRevision(status),
-		});
-	}
-	return new Map(counted.map(({ key }) => [key, cache.get(key)?.count ?? 0]));
+/** Search work queued by each source's runs that still have some waiting: all the events of those runs. */
+async function readSearchProgress(database: Database): Promise<Record<string, SearchProgress>> {
+	const rows = await database
+		.select({
+			done: sql<number>`count(*) filter (where ${outbox.processedAt} is not null or ${outbox.deadLetteredAt} is not null)::int`,
+			key: sourceSyncRun.sourceConnectionKey,
+			startedAt: sql<Date>`min(${outbox.createdAt})`.mapWith(outbox.createdAt),
+			total: sql<number>`count(*)::int`,
+			// Each event's own run says whether it was queued before that run's PDF stage began.
+			recordsWaiting: sql<number>`count(*) filter (where ${outbox.processedAt} is null and ${outbox.deadLetteredAt} is null and not coalesce(${sourceSyncRun.stage} = 'pdfs' and ${outbox.createdAt} >= ${sourceSyncRun.recordsFromAt}, false))::int`,
+		})
+		.from(outbox)
+		.innerJoin(sourceSyncRun, eq(outbox.sourceSyncRunId, sourceSyncRun.id))
+		.where(
+			inArray(
+				outbox.sourceSyncRunId,
+				database
+					.selectDistinct({ id: outbox.sourceSyncRunId })
+					.from(outbox)
+					.where(
+						and(
+							isNotNull(outbox.sourceSyncRunId),
+							isNull(outbox.processedAt),
+							isNull(outbox.deadLetteredAt),
+						),
+					),
+			),
+		)
+		.groupBy(sourceSyncRun.sourceConnectionKey);
+	return Object.fromEntries(rows.map(({ key, ...progress }) => [key, progress]));
 }
 
 /** Whether any source is importing or has search work waiting: cheap enough to ask every few seconds. */
@@ -506,10 +604,14 @@ export async function hasSourceActivity(database: Database, now = new Date()) {
 	return waiting !== undefined;
 }
 
-/** A record the public library shows, by the search projection's rule. Hidden tags come lowercased. */
+/**
+ * A record the public library shows, by the search projection's rule. Hidden tags come lowercased. "Not deleted" is
+ * written on the column, which the planner has statistics for: as coalesce(deleted, 0) = 0 it expected one record in
+ * two hundred to pass, and looked every record's links and readings up one at a time.
+ */
 function isPublicRecord(database: Database, hiddenTags: string[]) {
 	return and(
-		sql`coalesce(${item.deleted}, 0) = 0`,
+		or(isNull(item.deleted), eq(item.deleted, 0)),
 		isNull(item.parentItem),
 		notInArray(sql`lower(${item.itemType}::text)`, [...PARENT_REQUIRED_ITEM_TYPES]),
 		notExists(database.select({ itemKey: itemReading.itemKey }).from(itemReading).where(and(eq(itemReading.itemKey, item.key), eq(itemReading.screenedOut, true)))),
@@ -537,8 +639,8 @@ async function countSearchable(
 	database: Database,
 	sourceKeys: string[],
 	hiddenTags: string[],
-): Promise<Map<string, number>> {
-	if (sourceKeys.length === 0) return new Map();
+): Promise<Record<string, number>> {
+	if (sourceKeys.length === 0) return {};
 	const rows = await database
 		.select({
 			count: sql<number>`count(*)::int`,
@@ -555,8 +657,11 @@ async function countSearchable(
 			),
 		)
 		.groupBy(itemSourceLink.sourceConnectionKey);
-	return new Map(rows.map((row) => [row.key, row.count]));
+	return Object.fromEntries(rows.map((row) => [row.key, row.count]));
 }
+
+/** How long the community's own count of public records is reused. */
+const SEARCHABLE_MAX_AGE_MS = 60_000;
 
 /**
  * The community's public records, each once however many of its sources hold
@@ -655,29 +760,15 @@ function addsPdfs(provider: SourceProvider, config: unknown) {
 
 const PDF_ISSUE_CODES = ["openalex_pdf_download_failed", "openalex_pdf_invalid", "openalex_pdf_storage_failed"];
 
-/**
- * Each source's published PDFs and open PDF issues, for sources that have
- * either. A PDF counts for every source holding the record, not only the one
- * that published it.
- */
-async function readPdfCounts(database: Database): Promise<Map<string, PdfCounts>> {
-	const [published, missed] = await Promise.all([
-		database
-			.select({ count: sql<number>`count(*)::int`, key: itemSourceLink.sourceConnectionKey })
-			.from(itemSourceLink)
-			.innerJoin(itemFilePublication, eq(itemFilePublication.itemKey, itemSourceLink.itemKey))
-			.where(eq(itemSourceLink.remoteDeleted, false))
-			.groupBy(itemSourceLink.sourceConnectionKey),
-		database
-			.select({ count: sql<number>`count(*)::int`, key: sourceRecordIssue.sourceConnectionKey })
-			.from(sourceRecordIssue)
-			.where(and(isNull(sourceRecordIssue.dismissedAt), inArray(sourceRecordIssue.code, PDF_ISSUE_CODES)))
-			.groupBy(sourceRecordIssue.sourceConnectionKey),
-	]);
-	const counts = new Map<string, PdfCounts>();
-	for (const row of published) counts.set(row.key, { added: row.count, missed: 0 });
-	for (const row of missed) counts.set(row.key, { added: counts.get(row.key)?.added ?? 0, missed: row.count });
-	return counts;
+/** The PDFs published on each source's records. This reads every record's source and file. */
+async function countPublishedPdfs(database: Database): Promise<Record<string, number>> {
+	const rows = await database
+		.select({ count: sql<number>`count(*)::int`, key: itemSourceLink.sourceConnectionKey })
+		.from(itemSourceLink)
+		.innerJoin(itemFilePublication, eq(itemFilePublication.itemKey, itemSourceLink.itemKey))
+		.where(eq(itemSourceLink.remoteDeleted, false))
+		.groupBy(itemSourceLink.sourceConnectionKey);
+	return Object.fromEntries(rows.map((row) => [row.key, row.count]));
 }
 
 /** The stage each source's latest failed run stopped in. */

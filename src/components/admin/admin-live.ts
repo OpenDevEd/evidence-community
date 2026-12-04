@@ -80,27 +80,42 @@ export function noteOwnAdminWrite(method = "GET") {
  * A read that never runs twice at once, whoever asks: asked for while it runs, it reads once more when done, so the
  * answer on screen is never older than the last request for it. Two parts of the page can ask for the same read, and
  * when they ask in the same moment, as for one message that names both, one read answers both: it hasn't left yet.
+ * A caller's promise ends with the read that covers its request, not with the last read anyone asks for.
  */
 export function oneAtATime(read: () => Promise<unknown>) {
-	let running: Promise<void> | null = null;
-	let again = false;
+	let running: { answer: Promise<unknown>; done: Promise<void> } | null = null;
+	let following: Promise<void> | null = null;
 	let leaving = false;
-	const readUntilAsked = async () => {
+	const start = (): Promise<void> => {
+		leaving = true;
+		queueMicrotask(() => (leaving = false));
+		let answer: Promise<unknown>;
 		try {
-			do {
-				again = false;
-				leaving = true;
-				queueMicrotask(() => (leaving = false));
-				await read();
-			} while (again);
-		} finally {
-			running = null;
+			answer = Promise.resolve(read());
+		} catch (error) {
+			answer = Promise.reject(error);
 		}
+		const ended = () => {
+			if (running?.answer === answer) running = null;
+		};
+		const done = answer.then(ended, (error: unknown) => {
+			ended();
+			throw error;
+		});
+		running = { answer, done };
+		return done;
 	};
-	return () => {
-		again = running !== null && !leaving;
-		running ??= readUntilAsked();
-		return running;
+	return (): Promise<void> => {
+		if (!running) return start();
+		if (leaving) return running.done;
+		// Everyone who asks while a read is on its way shares the one after it, and waits for that one alone: a caller is
+		// answered however many ask after it, and a read that failed doesn't lose the one asked for behind it.
+		const startNext = () => {
+			following = null;
+			return start();
+		};
+		following ??= running.answer.then(startNext, startNext);
+		return following;
 	};
 }
 

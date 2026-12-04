@@ -23,9 +23,11 @@ import { addedPaper, itemFilePublication } from "@/db/schema/source";
 import { itemFileRemoval } from "@/db/schema/review";
 import { importChecksOf } from "./import-checks";
 import {
+	keepSourceCounts,
 	readSourceStatuses,
-	type SearchableCache,
+	type SourceCountsKeeper,
 } from "@/lib/source-ingestion/source-status";
+import { tellAdminPages } from "./live";
 import { collection } from "@/db/schema/tables/collection";
 import { item } from "@/db/schema/tables/item";
 import { itemToCollection } from "@/db/schema/tables/itemToCollection";
@@ -583,9 +585,20 @@ export function toAdminCollection(
 	};
 }
 
-// Counting a source's searchable records reads all of them, so the admin's
-// polling recounts a source only when its state changed or after a minute.
-const searchableCache: SearchableCache = new Map();
+// The counts that read every record are kept between reads, for every admin page this server has open, and the pages
+// are told when newer ones are in. They are kept for the database they were counted in, so a configuration that moves
+// the library to another database starts its own. On globalThis, not in the module: Next bundles the page and the
+// route handler apart, each with its own copy of this module.
+const globalCounts = globalThis as typeof globalThis & { __evidenceLibraryAdminSourceCounts?: WeakMap<Database, SourceCountsKeeper> };
+const sourceCountsByDatabase = (globalCounts.__evidenceLibraryAdminSourceCounts ??= new WeakMap());
+function sourceCountsOf(db: Database) {
+	let counts = sourceCountsByDatabase.get(db);
+	if (!counts) {
+		counts = keepSourceCounts({ onChange: () => tellAdminPages(["sources"]) });
+		sourceCountsByDatabase.set(db, counts);
+	}
+	return counts;
+}
 
 export async function getAdminLibrarySnapshot(
 	db: Database,
@@ -604,9 +617,11 @@ export async function getAdminLibrarySnapshot(
 			.from(collection)
 			.where(eq(collection.deleted, 0))
 			.groupBy(collection.sourceConnectionKey),
+		// The admin shows no screening report: that one is the worker's, for Openscholar.
 		readSourceStatuses(db, {
-			cache: searchableCache,
+			counts: sourceCountsOf(db),
 			hiddenTags: config.content.tags.hidden,
+			screening: false,
 		}),
 	]);
 	const collectionCountBySource = new Map(

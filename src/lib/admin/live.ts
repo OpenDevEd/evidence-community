@@ -56,6 +56,11 @@ function tellPages(message: AdminLiveMessage) {
 	for (const tell of hub.pages) tell(message);
 }
 
+/** Has every open page read these parts again, for something the server learned that no table's change says. */
+export function tellAdminPages(topics: readonly AdminLiveTopic[]) {
+	tellPages({ topics });
+}
+
 function tellGathered() {
 	hub.gatherTimer = null;
 	const topics = [...hub.gathered];
