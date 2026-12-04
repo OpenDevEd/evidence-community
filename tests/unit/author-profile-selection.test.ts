@@ -25,3 +25,9 @@ it("makes an index organisation an organisation creator with its one-field name"
   const person = {creatorType: "author", firstName: "Grace", lastName: "Hopper"};
   expect(creatorFromProfile(person, {id: "I1334329717", name: "World Bank", index, organisation: {place: "Washington, United States", type: "other"}})).toEqual({creatorType: "author", name: "World Bank", organization: true, indexId: "I1334329717"});
 });
+
+it("keeps the family name a record already has when the profile writes the same name in another order", () => {
+  const read = {creatorType: "author", firstName: "Wenxuan", lastName: "Wang"};
+  expect(creatorFromProfile(read, {id: "profile1", name: "Wang Wenxuan"})).toEqual({creatorType: "author", firstName: "Wenxuan", lastName: "Wang", authorProfileId: "profile1"});
+  expect(creatorFromProfile(read, {id: "profile1", name: "Wang Wenxuan Li"})).toEqual({creatorType: "author", firstName: "Wang Wenxuan", lastName: "Li", authorProfileId: "profile1"});
+});

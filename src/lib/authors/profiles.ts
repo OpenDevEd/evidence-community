@@ -87,7 +87,24 @@ export function creatorFromProfile<T extends AdminCreator>(
 	}
 	// A profile or an index person is a person, cited by family name.
 	const { name: _name, ...person } = rest;
-	return { ...person, ...splitName(profile.name), ...link };
+	return { ...person, ...personName(rest, profile.name), ...link };
+}
+
+const words = (name: string) =>
+	name.trim().toLowerCase().split(/\s+/).filter(Boolean).sort().join(" ");
+
+/**
+ * A name split that the record already has stays when the profile names the same words, in any order: a source that
+ * put "Wang" last for "Wang Wenxuan" knew the family name. Otherwise the profile's name is split as Zotero splits one.
+ */
+function personName(
+	creator: Pick<AdminCreator, "firstName" | "lastName">,
+	full: string,
+) {
+	const { firstName = "", lastName = "" } = creator;
+	return lastName.trim() && words(`${firstName} ${lastName}`) === words(full)
+		? { firstName: firstName.trim(), lastName: lastName.trim() }
+		: splitName(full);
 }
 
 /** A one-field name as first and last, as Zotero splits it: the last word is the last name, the rest the first. */
