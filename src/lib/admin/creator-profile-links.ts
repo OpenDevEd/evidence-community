@@ -47,6 +47,7 @@ export function preserveCreatorProfileLinks<T extends AdminCreator>(
 	return incoming.map((creator, index) => {
 		const next = {...creator};
 		delete next.authorProfileId;
+		delete next.indexId;
 		delete next.organization;
 		if (!options.sourceAffiliations) delete next.institutions;
 		const identity = creatorIdentity(creator);
@@ -58,6 +59,7 @@ export function preserveCreatorProfileLinks<T extends AdminCreator>(
 
 function keepLibraryFields(next: AdminCreator, match: AdminCreator, sourceAffiliations?: boolean) {
 	if (match.authorProfileId) next.authorProfileId = match.authorProfileId;
+	if (match.indexId) next.indexId = match.indexId;
 	if (match.organization) next.organization = true;
 	if (!sourceAffiliations && match.institutions?.length) next.institutions = match.institutions;
 }

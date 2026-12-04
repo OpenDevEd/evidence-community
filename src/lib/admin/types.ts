@@ -10,6 +10,8 @@ export type AdminFileState = "none" | "unpublished" | "processing" | "staged" | 
 
 export type AdminCreator = {
 	authorProfileId?: string;
+	/** A person (`A…`, `OSA…`) or organisation (`I…`) with papers on Openscholar, linked instead of a profile. */
+	indexId?: string;
 	/** Where the author worked. The country comes from `institutionCountry`. */
 	institutions?: { display_name?: string }[];
 	creatorType: string;

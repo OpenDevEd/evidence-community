@@ -8,6 +8,7 @@ import { readPublicItems } from "@/lib/search-index/projection";
 import { toLightweightItem } from "@/lib/search";
 import { publicTagRules } from "@/lib/tags";
 import { readAuthorProfiles } from "@/lib/authors/catalog-server";
+import { linkedId } from "@/lib/authors/profiles";
 
 /** Records per browse page: enough that a year needs few pages, few enough to read. */
 export const BROWSE_PAGE_SIZE = 100;
@@ -48,7 +49,7 @@ export async function readBrowsePage(config: LibraryServerConfig, year: number |
   const rules = publicTagRules(config);
   const byKey = new Map((await readPublicItems(database, keys, config)).map(({ fullTextPDFs: _text, ...card }) => [card.key, toLightweightItem(card, rules)]));
   const cards = keys.flatMap((key) => byKey.get(key) ?? []);
-  const profiles = await readAuthorProfiles(cards.flatMap((card) => card.creators ?? []).flatMap((creator) => (creator.authorProfileId ? [creator.authorProfileId] : [])));
+  const profiles = await readAuthorProfiles(cards.flatMap((card) => card.creators ?? []).flatMap((creator) => linkedId(creator) ?? []));
   const records = Number(total?.total ?? 0);
   return { cards, profiles, total: records, pages: Math.max(1, Math.ceil(records / BROWSE_PAGE_SIZE)) };
 }

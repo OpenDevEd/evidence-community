@@ -6,7 +6,11 @@ import { HugeiconsIcon } from "@/components/icons/Hugeicon";
 import { Button } from "@/components/nextui/Button";
 import type { AdminCreator } from "@/lib/admin/types";
 import type { AdminFieldErrors } from "@/lib/admin/errors";
-import { creatorFromProfile, type AuthorProfile } from "@/lib/authors/profiles";
+import {
+	creatorFromProfile,
+	linkedId,
+	type AuthorProfile,
+} from "@/lib/authors/profiles";
 import { useAuthorProfiles } from "@/lib/authors/use-author-profiles";
 import type { AdminSchemaDefinition } from "./admin-schema";
 import { CreatorCard, type CreatorMode } from "./CreatorCard";
@@ -37,15 +41,16 @@ export const CreatorsEditor = memo(function CreatorsEditor({
 	const [modes, setModes] = useState<Record<number, CreatorMode>>({});
 	const [picker, setPicker] = useState<number | null>(null);
 	const profileFor = (creator: AdminCreator) => {
-		if (!creator.authorProfileId) return undefined;
-		const fetched = catalog.profiles.get(creator.authorProfileId);
-		const picked = pickedProfiles[creator.authorProfileId];
+		const id = linkedId(creator);
+		if (!id) return undefined;
+		const fetched = catalog.profiles.get(id);
+		const picked = pickedProfiles[id];
 		return picked && (!fetched || picked.revision > fetched.revision)
 			? picked
 			: fetched;
 	};
 	const modeFor = (creator: AdminCreator, index: number): CreatorMode =>
-		creator.authorProfileId
+		linkedId(creator)
 			? "profile"
 			: (modes[index] ??
 				(creator.name || creator.firstName || creator.lastName
@@ -73,9 +78,7 @@ export const CreatorsEditor = memo(function CreatorsEditor({
 						readOnly={readOnly}
 						errors={errors}
 						profileLoading={
-							!!creator.authorProfileId &&
-							!profile &&
-							catalog.isLoading
+							!!linkedId(creator) && !profile && catalog.isLoading
 						}
 						onRetryProfile={() => void catalog.mutate()}
 						onChange={(next) =>
@@ -94,6 +97,7 @@ export const CreatorsEditor = memo(function CreatorsEditor({
 								? creatorFromProfile(creator, profile)
 								: { ...creator };
 							delete next.authorProfileId;
+							delete next.indexId;
 							replace(index, next);
 						}}
 						onPick={() => setPicker(index)}
@@ -177,6 +181,23 @@ export const CreatorsEditor = memo(function CreatorsEditor({
 					open
 					initialProfile={profileFor(creators[picker]!)}
 					onClose={() => setPicker(null)}
+					onManual={(name) => {
+						// As Zotero splits a one-field name: the last word is the last name, the rest the first.
+						const words = name.split(/\s+/);
+						const lastName = words.pop() ?? "";
+						const {
+							authorProfileId: _profile,
+							indexId: _index,
+							...creator
+						} = creators[picker]!;
+						setModes({ ...modes, [picker]: "manual" });
+						replace(picker, {
+							...creator,
+							firstName: words.join(" "),
+							lastName,
+						});
+						setPicker(null);
+					}}
 					onSelect={(profile) => {
 						setPickedProfiles({
 							...pickedProfiles,

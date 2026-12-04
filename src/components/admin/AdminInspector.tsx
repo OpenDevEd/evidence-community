@@ -359,7 +359,8 @@ function SaveIndicator({
 	return (
 		<div
 			aria-live={state === "error" ? "assertive" : "polite"}
-			className={`flex items-center gap-1.5 text-[11px] ${
+			// One height for the spinner and the tick, so the line keeps its place when saving ends.
+			className={`flex h-5 items-center gap-1.5 text-[11px] ${
 				state === "error"
 					? "text-danger"
 					: state === "conflict"

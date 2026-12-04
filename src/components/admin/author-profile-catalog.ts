@@ -1,4 +1,6 @@
+import { z } from "zod";
 import {
+	parseResolvedProfiles,
 	parseAuthorCatalog,
 	parseAuthorPage,
 	type AuthorPageRequest,
@@ -20,6 +22,20 @@ async function requestAuthorProfiles(body: object): Promise<unknown> {
 	return result;
 }
 
+const indexPageSchema = z
+	.object({
+		people: z.unknown(),
+		peopleCount: z.number(),
+		organisations: z.unknown(),
+		organisationCount: z.number(),
+		more: z.boolean(),
+	})
+	.transform(({ people, organisations, ...page }) => ({
+		...page,
+		people: parseResolvedProfiles({ profiles: people }),
+		organisations: parseResolvedProfiles({ profiles: organisations }),
+	}));
+
 export async function loadAuthorPage({ search, cursor }: AuthorPageRequest) {
 	return parseAuthorPage(
 		await requestAuthorProfiles({
@@ -37,4 +53,17 @@ export async function createAuthorProfile(name: string) {
 	const profile = result.profiles[0];
 	if (!profile) throw new Error("The new author profile was not returned.");
 	return profile;
+}
+
+/** A page of the people, and the first organisations, with papers on Openscholar whose names match. */
+export async function loadIndexCreators({
+	search,
+	page,
+}: {
+	search: string;
+	page: number;
+}) {
+	return indexPageSchema.parse(
+		await requestAuthorProfiles({ operation: "index", search, page }),
+	);
 }

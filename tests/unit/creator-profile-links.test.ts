@@ -38,3 +38,9 @@ it("sees no source change when only a profile link or an affiliation changes", (
 	expect(sameBibliographicCreators([caitlin], [caitlin, caitlin])).toBe(false);
 	expect(sameBibliographicCreators(undefined, [caitlin])).toBe(false);
 });
+
+it("keeps a link to an index person across a source update, and never takes one from the source", () => {
+	const caitlin = {creatorType: "author", firstName: "Caitlin", lastName: "Mills"};
+	expect(preserveCreatorProfileLinks([caitlin], [{...caitlin, indexId: "A5015565298"}])).toEqual([{...caitlin, indexId: "A5015565298"}]);
+	expect(preserveCreatorProfileLinks([{...caitlin, indexId: "A1"}], [])).toEqual([caitlin]);
+});

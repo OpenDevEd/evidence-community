@@ -41,6 +41,14 @@ function addressFor(apiKey: string, path: string) {
 	return url;
 }
 
+/** A GET request to OpenAlex, or to Openscholar's engine for an engine key, with that key's address and headers. */
+export function openAlexGet(apiKey: string, path: string, params: Record<string, string>, init: RequestInit = {}) {
+	const url = addressFor(apiKey, path);
+	for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value);
+	const engine = readSearchEngineAccess(apiKey);
+	return fetch(url, { ...init, headers: { Accept: "application/json", ...(engine ? searchEngineHeaders(engine) : {}) } });
+}
+
 function worksUrl(
 	query: OpenAlexQuery,
 	cursor: string | null,

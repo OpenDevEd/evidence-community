@@ -144,6 +144,8 @@ function writeConfig(paths: Paths, stack: Stack) {
 	Object.assign(config.services.redis, { url: `redis://127.0.0.1:${ports.redis}` });
 	Object.assign(config.services.storage, { url: `http://127.0.0.1:${ports.fake}` });
 	Object.assign(config.services.zotero, { translationUrl: `http://127.0.0.1:${ports.fake}` });
+	// Openscholar's index, read with the key a community gets: lets the creator picker and linked creators be checked.
+	if (process.env.VERIFY_OPENALEX_API_KEY) config.services.openAlex = { apiKey: process.env.VERIFY_OPENALEX_API_KEY };
 	for (const map of config.gapMaps ?? []) map.sourceUrl = String(map.sourceUrl).replace("https://fixture/", `https://localhost:${ports.fixture}/`);
 	writeJson(stack.config, config);
 }

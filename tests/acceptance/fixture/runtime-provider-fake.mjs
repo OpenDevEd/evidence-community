@@ -249,7 +249,7 @@ const authorProfiles = new Map(existsSync(PROFILES_FILE) ? JSON.parse(readFileSy
 // fallow-ignore-next-line complexity
 function authorProfileRequest(body) {
 	if (body.operation === "create") {
-		const profile = { affiliation: body.affiliation ?? "", bio: "", headline: "", id: `profile_${authorProfiles.size + 1}`, linkedin: "", name: String(body.name ?? "").trim(), openalex: "", orcid: "", photo: null, revision: 1, website: "" };
+		const profile = { affiliation: body.affiliation ?? "", bio: "", headline: "", id: `profile${authorProfiles.size + 1}`, linkedin: "", name: String(body.name ?? "").trim(), openalex: "", orcid: "", photo: null, revision: 1, website: "" };
 		authorProfiles.set(profile.id, profile);
 		writeFileSync(PROFILES_FILE, JSON.stringify([...authorProfiles]));
 		return { profiles: [profile] };

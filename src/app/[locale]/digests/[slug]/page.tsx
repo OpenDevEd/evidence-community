@@ -10,6 +10,7 @@ import { readPublicItems } from "@/lib/search-index/projection";
 import { toLightweightItem } from "@/lib/search";
 import { publicTagRules } from "@/lib/tags";
 import { readAuthorProfiles } from "@/lib/authors/catalog-server";
+import { linkedId } from "@/lib/authors/profiles";
 import DigestPages, { type EditionCardsData } from "@/components/digests/DigestPages";
 import SubscriptionAction from "@/components/digests/SubscriptionAction";
 import type { Preferences } from "@/components/digests/Subscription";
@@ -65,7 +66,7 @@ async function readEditionCards(db: Database, config: LibraryServerConfig, keys:
   return {
     cards,
     cited: Object.fromEntries(items.map(item => [item.key, {openAccess: item.openAccess}])),
-    profiles: await readAuthorProfiles(cards.flatMap(card => card.creators ?? []).flatMap(creator => creator.authorProfileId ? [creator.authorProfileId] : [])),
+    profiles: await readAuthorProfiles(cards.flatMap(card => card.creators ?? []).flatMap(creator => linkedId(creator) ?? [])),
   };
 }
 

@@ -1,7 +1,10 @@
+"use client";
+
 import { HugeiconsIcon } from "@/components/icons/Hugeicon";
 import { Globe02Icon } from "@hugeicons/core-free-icons";
 import { useTranslations } from "next-intl";
 import Image from "next/image";
+import { useState } from "react";
 
 type CountryFlagProps = {
 	countryCode: string;
@@ -9,6 +12,8 @@ type CountryFlagProps = {
 };
 
 export function CountryFlag({ countryCode, className = "w-6 h-4" }: CountryFlagProps) {
+	// The flag comes from flagcdn after the row it sits in, so it fades in where its place already shows.
+	const [loaded, setLoaded] = useState(false);
 	if (!countryCode || countryCode.trim() === '') {
 		return (
 			<div className={`${className} rounded-sm bg-black/10 dark:bg-white/10 flex items-center justify-center flex-shrink-0`}>
@@ -18,11 +23,12 @@ export function CountryFlag({ countryCode, className = "w-6 h-4" }: CountryFlagP
 	}
 	
 	return (
-		<div className={`${className} rounded-sm overflow-hidden shadow-sm flex-shrink-0`}>
+		<div className={`${className} rounded-sm overflow-hidden shadow-sm flex-shrink-0 bg-black/[0.06] dark:bg-white/10`}>
 			<Image unoptimized
 				src={`https://flagcdn.com/${countryCode.toLowerCase()}.svg`}
 				alt={countryCode}
-				className="w-full h-full object-cover"
+				className={`w-full h-full object-cover transition-opacity duration-200 ${loaded ? "opacity-100" : "opacity-0"}`}
+				onLoad={() => setLoaded(true)}
 				width={24}
 				height={16}
 			/>

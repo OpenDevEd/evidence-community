@@ -8,6 +8,8 @@ import {
 	ArrowUp01Icon,
 	ArrowUpRight01Icon,
 	ArrowLeftRightIcon,
+	ArrowRight02Icon,
+	RefreshIcon,
 	Building03Icon,
 	Delete02Icon,
 	PencilIcon,
@@ -17,6 +19,8 @@ import {
 import { HugeiconsIcon } from "@/components/icons/Hugeicon";
 import OpenScholar from "@/components/icons/OpenScholar";
 import { AuthorAvatar } from "@/components/authors/AuthorAvatar";
+import { CreatorAvatar } from "@/components/authors/CreatorAvatar";
+import { CountryFlag } from "@/components/statistics/CountryFlag";
 import { Button } from "@/components/nextui/Button";
 import { Input } from "@/components/nextui/Input";
 import { Select } from "@/components/nextui/Select";
@@ -30,7 +34,7 @@ import {
 	parseInstitutionNames,
 } from "@/config/library-config/institutions";
 import type { AdminCreator } from "@/lib/admin/types";
-import type { AuthorProfile } from "@/lib/authors/profiles";
+import { linkedId, type AuthorProfile } from "@/lib/authors/profiles";
 import { InspectorChoices } from "./InspectorChoices";
 import { InstitutionInput } from "./InstitutionInput";
 import { humanizeAdminField } from "./admin-schema";
@@ -290,75 +294,169 @@ export function CreatorCard({
 	);
 }
 
-function LinkedCreatorProfile({
-	profile,
+/** The profile's name changed on Openscholar since this record saved it. Updating edits the draft, which is reviewed like any edit. */
+function NameChanged({
+	saved,
+	current,
 	readOnly,
-	institutions,
-	onAddInstitution,
-	onPick,
-}: Pick<CreatorCardProps, "readOnly" | "onPick"> &
-	AffiliationProps & { profile: AuthorProfile }) {
-	const institutionAdded = hasInstitution(institutions, profile.affiliation);
+	onUpdate,
+}: {
+	saved: string;
+	current: string;
+	readOnly?: boolean;
+	onUpdate: () => void;
+}) {
+	const button = (
+		<Button
+			size="xs"
+			variant="muted"
+			isDisabled={readOnly}
+			onPress={onUpdate}
+			className="shrink-0"
+			startContent={<HugeiconsIcon icon={RefreshIcon} size={14} />}
+		>
+			Update
+		</Button>
+	);
+	return (
+		<div
+			role="status"
+			className="mt-2.5 flex items-start gap-3 rounded-lg bg-amber-500/[0.08] px-3 py-2.5 dark:bg-amber-400/[0.08]"
+		>
+			<div className="min-w-0 flex-1">
+				<p className="text-xs font-medium text-amber-800 dark:text-amber-300">
+					Name changed on Openscholar
+				</p>
+				<p className="mt-1 flex min-w-0 flex-wrap items-center gap-x-1.5 text-xs">
+					<span className="text-black/45 line-through dark:text-white/45">
+						{saved}
+					</span>
+					<HugeiconsIcon
+						icon={ArrowRight02Icon}
+						size={13}
+						aria-label="now"
+						className="shrink-0 text-black/35 dark:text-white/35"
+					/>
+					<span className="font-medium text-black/80 dark:text-white/85">
+						{current}
+					</span>
+				</p>
+			</div>
+			{readOnly ? (
+				<Tooltip content="Edit the record to update its name">
+					<span tabIndex={0} className="shrink-0">
+						{button}
+					</span>
+				</Tooltip>
+			) : (
+				button
+			)}
+		</div>
+	);
+}
+
+/** Under a linked creator's name: an organisation's place, and Openscholar's numbers for someone from the index or a profile's headline. */
+function LinkedDetails({ profile }: { profile: AuthorProfile }) {
 	return (
 		<>
-			<div className="flex items-center gap-3">
-				<AuthorAvatar
-					src={profile.photo ?? undefined}
-					name={profile.name}
-					className="w-14 h-14 shrink-0 self-start rounded-xl bg-black/[0.045] text-black/35 dark:bg-white/[0.06] dark:text-white/45"
-				/>
-				<div className="min-w-0 flex-1">
-					<p className="text-[15px] font-semibold leading-snug text-black/85 dark:text-white/90">
-						{profile.name}
+			{profile.organisation?.place && (
+				<p className="mt-1 flex items-center gap-1.5 text-xs text-black/55 dark:text-white/55">
+					<CountryFlag
+						countryCode={profile.index?.country ?? ""}
+						className="h-2.5 w-4"
+					/>
+					{profile.organisation.place}
+				</p>
+			)}
+			{profile.index ? (
+				<p className="mt-1 flex flex-wrap gap-x-3 text-xs tabular-nums text-black/50 dark:text-white/50">
+					<span>
+						<span className="font-semibold text-black/70 dark:text-white/75">
+							{profile.index.papers.toLocaleString("en")}
+						</span>{" "}
+						papers
+					</span>
+					<span>
+						<span className="font-semibold text-black/70 dark:text-white/75">
+							{profile.index.citations.toLocaleString("en")}
+						</span>{" "}
+						citations
+					</span>
+				</p>
+			) : (
+				profile.headline && (
+					<p className="mt-1 text-xs leading-relaxed text-black/50 dark:text-white/50">
+						{profile.headline}
 					</p>
-					{profile.headline && (
-						<p className="mt-1 text-xs leading-relaxed text-black/50 dark:text-white/50">
-							{profile.headline}
-						</p>
-					)}
-				</div>
-			</div>
-			<AuthorAffiliation
-				affiliation={profile.affiliation}
-				className="mt-3 rounded-lg bg-black/[0.025] px-2.5 py-2 dark:bg-white/[0.03]"
-				action={
-					onAddInstitution && (
-						<Tooltip
-							content={
-								institutionAdded
-									? "Added to this author's affiliations"
-									: "Add to this author's affiliations"
-							}
-						>
-							<Button
-								isIconOnly
-								size="xs"
-								variant="transparent"
-								aria-label={
-									institutionAdded
-										? `${profile.affiliation} added to affiliations`
-										: `Add ${profile.affiliation} as an affiliation`
-								}
-								isDisabled={readOnly || institutionAdded}
-								onPress={() =>
-									onAddInstitution(profile.affiliation)
-								}
-								className={`!h-6 !w-6 shrink-0 rounded-md ${institutionAdded ? "text-emerald-600 dark:text-emerald-400 disabled:opacity-100" : "bg-white text-black/55 dark:bg-white/[0.05] dark:text-white/65"}`}
-							>
-								<HugeiconsIcon
-									icon={
-										institutionAdded
-											? Tick01Icon
-											: Add01Icon
-									}
-									size={14}
-								/>
-							</Button>
-						</Tooltip>
-					)
+				)
+			)}
+		</>
+	);
+}
+
+/** Adds the profile's affiliation to the creator's own, once. */
+function AddAffiliation({
+	affiliation,
+	added,
+	readOnly,
+	onAdd,
+}: {
+	affiliation: string;
+	added: boolean;
+	readOnly?: boolean;
+	onAdd: (name: string) => void;
+}) {
+	return (
+		<Tooltip
+			content={
+				added
+					? "Added to this author's affiliations"
+					: "Add to this author's affiliations"
+			}
+		>
+			<Button
+				isIconOnly
+				size="xs"
+				variant="transparent"
+				aria-label={
+					added
+						? `${affiliation} added to affiliations`
+						: `Add ${affiliation} as an affiliation`
 				}
-			/>
-			<div className="mt-2.5 flex items-center justify-between gap-2">
+				isDisabled={readOnly || added}
+				onPress={() => onAdd(affiliation)}
+				className={`!h-6 !w-6 shrink-0 rounded-md ${added ? "text-emerald-600 dark:text-emerald-400 disabled:opacity-100" : "bg-white text-black/55 dark:bg-white/[0.05] dark:text-white/65"}`}
+			>
+				<HugeiconsIcon
+					icon={added ? Tick01Icon : Add01Icon}
+					size={14}
+				/>
+			</Button>
+		</Tooltip>
+	);
+}
+
+/** Where a linked creator's page is: a profile, an index person's Openscholar page, or an organisation's ROR record. */
+const linkLabel = (profile: AuthorProfile) =>
+	profile.organisation
+		? "View on ROR"
+		: profile.index
+			? "View their page"
+			: "View profile";
+
+function LinkedActions({
+	profile,
+	readOnly,
+	onPick,
+}: {
+	profile: AuthorProfile;
+	readOnly?: boolean;
+	onPick: () => void;
+}) {
+	return (
+		<div className="mt-2.5 flex items-center justify-between gap-2">
+			{/* An organisation without a ROR record has nowhere to link. */}
+			{profile.url ? (
 				<Button
 					size="xs"
 					variant="transparent"
@@ -372,21 +470,87 @@ function LinkedCreatorProfile({
 						<HugeiconsIcon icon={ArrowUpRight01Icon} size={13} />
 					}
 				>
-					View profile
+					{linkLabel(profile)}
 				</Button>
-				<Button
-					size="xs"
-					variant="transparent"
-					isDisabled={readOnly}
-					onPress={onPick}
-					className="h-8 min-w-0 gap-1.5 px-2 text-xs"
-					startContent={
-						<HugeiconsIcon icon={ArrowLeftRightIcon} size={13} />
-					}
-				>
-					Change author
-				</Button>
+			) : (
+				<span />
+			)}
+			<Button
+				size="xs"
+				variant="transparent"
+				isDisabled={readOnly}
+				onPress={onPick}
+				className="h-8 min-w-0 gap-1.5 px-2 text-xs"
+				startContent={
+					<HugeiconsIcon icon={ArrowLeftRightIcon} size={13} />
+				}
+			>
+				{profile.organisation ? "Change organisation" : "Change author"}
+			</Button>
+		</div>
+	);
+}
+
+/** The name saved on the record, which search, citations and the DOI use until the record is saved again. */
+const savedName = (creator: AdminCreator) =>
+	(creator.name ?? [creator.firstName, creator.lastName].join(" ")).trim();
+
+function LinkedCreatorProfile({
+	profile,
+	readOnly,
+	institutions,
+	onAddInstitution,
+	onPick,
+	creator,
+	onChange,
+}: Pick<CreatorCardProps, "readOnly" | "onPick" | "creator" | "onChange"> &
+	AffiliationProps & { profile: AuthorProfile }) {
+	const saved = savedName(creator);
+	return (
+		<>
+			<div className="flex items-center gap-3">
+				<CreatorAvatar
+					profile={profile}
+					className="size-14 self-start rounded-xl"
+					iconSize={24}
+				/>
+				<div className="min-w-0 flex-1">
+					<p className="text-[15px] font-semibold leading-snug text-black/85 dark:text-white/90">
+						{profile.name}
+					</p>
+					<LinkedDetails profile={profile} />
+				</div>
 			</div>
+			<AuthorAffiliation
+				affiliation={profile.affiliation}
+				className="mt-3 rounded-lg bg-black/[0.025] px-2.5 py-2 dark:bg-white/[0.03]"
+				action={
+					onAddInstitution && (
+						<AddAffiliation
+							affiliation={profile.affiliation}
+							added={hasInstitution(
+								institutions,
+								profile.affiliation,
+							)}
+							readOnly={readOnly}
+							onAdd={onAddInstitution}
+						/>
+					)
+				}
+			/>
+			{saved && saved !== profile.name && (
+				<NameChanged
+					saved={saved}
+					current={profile.name}
+					readOnly={readOnly}
+					onUpdate={() => onChange(creator)}
+				/>
+			)}
+			<LinkedActions
+				profile={profile}
+				readOnly={readOnly}
+				onPick={onPick}
+			/>
 		</>
 	);
 }
@@ -535,7 +699,7 @@ function UnselectedCreator({
 	CreatorCardProps,
 	"creator" | "profileLoading" | "onRetryProfile" | "onPick" | "readOnly"
 >) {
-	return creator.authorProfileId ? (
+	return linkedId(creator) ? (
 		<div
 			className="flex min-h-24 items-center justify-center gap-3"
 			aria-live="polite"
@@ -573,10 +737,10 @@ function UnselectedCreator({
 			</span>
 			<span className="min-w-0 flex-1">
 				<span className="block text-sm font-medium">
-					Choose an author
+					Choose a creator
 				</span>
 				<span className="mt-1 block text-xs leading-relaxed text-black/45 dark:text-white/45">
-					Find a profile on Openscholar
+					Profiles, people and organisations
 				</span>
 			</span>
 		</button>
@@ -614,6 +778,8 @@ function CreatorIdentity({
 		profile ? (
 			<LinkedCreatorProfile
 				profile={profile}
+				creator={creator}
+				onChange={onChange}
 				readOnly={readOnly}
 				institutions={institutions}
 				onAddInstitution={onAddInstitution}

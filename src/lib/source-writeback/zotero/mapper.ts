@@ -95,6 +95,7 @@ function creatorPayload(value: unknown, definition: ZoteroItemTypeDefinition) {
 		// Zotero creators hold a name and a role. The rest is library-owned.
 		const {
 			authorProfileId: _authorProfileId,
+			indexId: _indexId,
 			institutions: _institutions,
 			organization: _organization,
 			...bibliographicCreator

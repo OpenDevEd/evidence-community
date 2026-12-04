@@ -10,6 +10,7 @@ import { z } from "zod";
 import { topicIdSchema } from "@/lib/topics/contract";
 import { sourceResolutionsSchema } from "./source-field-contract";
 import { countryFocusSchema } from "@/lib/country-focus";
+import { INDEX_ID } from "@/lib/authors/profiles";
 
 import { creatorType } from "@/db/schema/enums/creatorType";
 import { itemType } from "@/db/schema/enums/itemType";
@@ -50,6 +51,7 @@ function creatorSchema(allowIncomplete: boolean) {
 		.object({
 			creatorType: z.string().min(1),
 			authorProfileId: z.string().trim().min(1).max(128).optional(),
+			indexId: z.string().regex(INDEX_ID).optional(),
 			// The country lives in institutionCountry. Anything else an
 			// imported affiliation carries is dropped.
 			institutions: z

@@ -5,7 +5,7 @@ import { SortHeader } from "./AdminSortHeader";
 import { ordinaryItemTags } from "@/lib/item-display";
 import { TruncatedText } from "@/components/nextui/TruncatedText";
 import { useAuthorProfiles } from "@/lib/authors/use-author-profiles";
-import type { AuthorProfile } from "@/lib/authors/profiles";
+import { linkedId, type AuthorProfile } from "@/lib/authors/profiles";
 import { creatorDisplayName } from "@/lib/creator-display-name";
 import { editableCollectionSourceKeys } from "@/lib/admin/item-collection-policy";
 
@@ -107,7 +107,7 @@ function formatDate(value: string | null) {
 
 function creatorLine(item: AdminItemListRow, profiles: ReadonlyMap<string, AuthorProfile>) {
 	return item.creators.slice(0, 3).map(creator =>
-		(creator.authorProfileId ? profiles.get(creator.authorProfileId)?.name : undefined) ?? creatorDisplayName(creator)
+		(linkedId(creator) ? profiles.get(linkedId(creator)!)?.name : undefined) ?? creatorDisplayName(creator)
 	).join(", ") || "—";
 }
 
