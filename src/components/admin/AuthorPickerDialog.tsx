@@ -16,6 +16,7 @@ import {
 	PencilIcon,
 	Search01Icon,
 	Tick01Icon,
+	UserAdd01Icon,
 	UserIcon,
 	UserSearch01Icon,
 } from "@hugeicons/core-free-icons";
@@ -602,17 +603,26 @@ function EmptyChoice({
 		<button
 			type="button"
 			onClick={onPress}
-			className="flex items-start gap-3 rounded-xl border border-black/[0.08] bg-white p-3 text-left transition-colors hover:border-accent/30 focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus dark:border-white/[0.08] dark:bg-white/[0.025] dark:hover:border-accent/30"
+			className="group flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left transition-colors hover:bg-black/[0.035] focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus dark:hover:bg-white/[0.05]"
 		>
-			<span className="grid size-9 shrink-0 self-start place-items-center rounded-lg bg-black/[0.035] text-black/55 dark:bg-white/[0.05] dark:text-white/60">
-				<HugeiconsIcon icon={icon} size={16} aria-hidden />
-			</span>
-			<span className="min-w-0">
+			<HugeiconsIcon
+				icon={icon}
+				size={17}
+				aria-hidden
+				className="mt-0.5 shrink-0 self-start text-black/50 dark:text-white/55"
+			/>
+			<span className="min-w-0 flex-1">
 				<span className="block text-sm font-medium">{title}</span>
-				<span className="mt-1 block text-xs leading-relaxed text-black/50 dark:text-white/50">
+				<span className="block text-xs text-black/45 dark:text-white/45">
 					{detail}
 				</span>
 			</span>
+			<HugeiconsIcon
+				icon={ArrowRight01Icon}
+				size={15}
+				aria-hidden
+				className="shrink-0 text-black/30 transition-colors group-hover:text-black/60 dark:text-white/30 dark:group-hover:text-white/60"
+			/>
 		</button>
 	);
 }
@@ -712,20 +722,19 @@ function AuthorResults({
 							No one by that name on Openscholar
 						</p>
 						<p className="max-w-72 text-xs leading-relaxed text-black/50 dark:text-white/50">
-							Check the spelling, or add {typed} one of these
-							ways.
+							Check the spelling, or add {typed} yourself.
 						</p>
-						<div className="mt-2 grid w-full max-w-[460px] gap-2 sm:grid-cols-2">
+						<div className="mt-2 w-full max-w-sm rounded-xl bg-white p-1 text-left dark:bg-white/[0.04]">
 							<EmptyChoice
-								icon={Add01Icon}
+								icon={UserAdd01Icon}
 								title="Create a profile"
-								detail="Gets a page on Openscholar that lists their work. For someone on other records too."
+								detail="Their own page on Openscholar"
 								onPress={onCreate}
 							/>
 							<EmptyChoice
 								icon={PencilIcon}
 								title="Add to this record only"
-								detail="Their name goes on this record as typed. Nothing is made on Openscholar."
+								detail="Exactly as typed, nothing on Openscholar"
 								onPress={onManual}
 							/>
 						</div>
