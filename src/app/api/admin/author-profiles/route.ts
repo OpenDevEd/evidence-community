@@ -2,7 +2,10 @@ import { hasMatchingRequestOrigin } from "@/lib/runtime-routing";
 import { connection, NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { forwardAuthorProfileRequest } from "@/lib/authors/catalog-server";
-import { searchIndexCreators } from "@/lib/authors/index-catalog";
+import {
+	LAST_INDEX_PAGE,
+	searchIndexCreators,
+} from "@/lib/authors/index-catalog";
 import { ADMIN_CONTENT_PERMISSION } from "@/lib/admin/access";
 import { ADMIN_RESPONSE_HEADERS, handleAdminResponse } from "@/lib/admin/http";
 
@@ -13,7 +16,7 @@ const indexSearch = z
 	.object({
 		operation: z.literal("index"),
 		search: z.string().trim().min(1).max(200),
-		page: z.number().int().min(0).max(50),
+		page: z.number().int().min(0).max(LAST_INDEX_PAGE),
 	})
 	.strict();
 

@@ -7,6 +7,8 @@ import { isIndexId, type AuthorProfile } from "./profiles";
 /** People and organisations read at once for one search: a page of people, and the few organisations that match. */
 const PEOPLE_PER_PAGE = 10;
 const ORGANISATIONS_PER_PAGE = 5;
+/** The last page the picker asks for: a name with more matches than that is better searched more closely. */
+export const LAST_INDEX_PAGE = 50;
 /** A person's or organisation's numbers barely move in an hour; a page that shows many creators reads them from the cache. */
 const RESOLVE_CACHE_SECONDS = 3600;
 
@@ -201,8 +203,10 @@ export async function searchIndexCreators(
 		organisations: organisationPage.results.map(organisationOf),
 		organisationCount: organisationPage.meta.count,
 		more:
-			(page + 1) * PEOPLE_PER_PAGE < peoplePage.meta.count ||
-			(page + 1) * ORGANISATIONS_PER_PAGE < organisationPage.meta.count,
+			page < LAST_INDEX_PAGE &&
+			((page + 1) * PEOPLE_PER_PAGE < peoplePage.meta.count ||
+				(page + 1) * ORGANISATIONS_PER_PAGE <
+					organisationPage.meta.count),
 	};
 }
 
