@@ -245,7 +245,7 @@ const INSTITUTION_LOGO_SIZES = {
 	// The record sidebar's tile; its caller colours it for a logo or for the fallback icon.
 	row: {
 		box: "size-9 justify-center rounded-xl",
-		image: "h-full w-full p-1",
+		image: "rounded-xl p-1",
 	},
 } as const;
 
