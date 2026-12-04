@@ -177,6 +177,20 @@ export const CreatorsEditor = memo(function CreatorsEditor({
 					open
 					initialProfile={profileFor(creators[picker]!)}
 					onClose={() => setPicker(null)}
+					onManual={(name) => {
+						// As Zotero splits a one-field name: the last word is the last name, the rest the first.
+						const words = name.split(/\s+/);
+						const lastName = words.pop() ?? "";
+						const { authorProfileId: _linked, ...creator } =
+							creators[picker]!;
+						setModes({ ...modes, [picker]: "manual" });
+						replace(picker, {
+							...creator,
+							firstName: words.join(" "),
+							lastName,
+						});
+						setPicker(null);
+					}}
 					onSelect={(profile) => {
 						setPickedProfiles({
 							...pickedProfiles,

@@ -13,6 +13,7 @@ import {
 	ArrowUpRight01Icon,
 	Building03Icon,
 	Cancel01Icon,
+	PencilIcon,
 	Search01Icon,
 	Tick01Icon,
 	UserIcon,
@@ -38,11 +39,14 @@ export function AuthorPickerDialog({
 	open,
 	onClose,
 	onSelect,
+	onManual,
 	initialProfile,
 }: {
 	open: boolean;
 	onClose: () => void;
 	onSelect: (profile: AuthorProfile) => void;
+	/** Adds the name typed as a manual entry, for someone Openscholar doesn't have. */
+	onManual: (name: string) => void;
 	initialProfile?: AuthorProfile;
 }) {
 	const state = useAuthorPicker({ open, onClose, initialProfile });
@@ -209,6 +213,13 @@ export function AuthorPickerDialog({
 										busy={busy}
 										selected={selected}
 										onSelect={setSelected}
+										typed={query.trim()}
+										onCreate={() => {
+											state.setCreating(true);
+											state.setName(query.trim());
+											state.setError("");
+										}}
+										onManual={() => onManual(query.trim())}
 									/>
 								</div>
 								<div className="flex h-14 shrink-0 items-center justify-between gap-3 border-t border-black/[0.055] px-4 dark:border-white/[0.06]">
@@ -606,7 +617,13 @@ function AuthorResults({
 	busy,
 	selected,
 	onSelect,
+	typed,
+	onCreate,
+	onManual,
 }: {
+	typed: string;
+	onCreate: () => void;
+	onManual: () => void;
 	catalog: ReturnType<
 		typeof useSWR<Awaited<ReturnType<typeof loadAuthorPage>>>
 	>;
@@ -659,10 +676,52 @@ function AuthorResults({
 							size={28}
 							className="text-black/30 dark:text-white/30"
 						/>
-						<p className="text-sm font-medium">No authors found</p>
-						<p className="max-w-60 text-xs leading-relaxed text-black/50 dark:text-white/50">
-							Try another name, or create a profile below.
+						<p className="text-sm font-medium">
+							{typed
+								? "No one by that name on Openscholar"
+								: "No authors found"}
 						</p>
+						{typed ? (
+							<>
+								<p className="max-w-72 text-xs leading-relaxed text-black/50 dark:text-white/50">
+									Check the spelling, or add {typed} yourself.
+								</p>
+								<div className="mt-1 flex flex-wrap justify-center gap-2">
+									<Button
+										size="sm"
+										variant="default"
+										className="h-9 gap-1.5 rounded-xl text-xs"
+										startContent={
+											<HugeiconsIcon
+												icon={Add01Icon}
+												size={15}
+											/>
+										}
+										onPress={onCreate}
+									>
+										Create a profile
+									</Button>
+									<Button
+										size="sm"
+										variant="default"
+										className="h-9 gap-1.5 rounded-xl text-xs"
+										startContent={
+											<HugeiconsIcon
+												icon={PencilIcon}
+												size={14}
+											/>
+										}
+										onPress={onManual}
+									>
+										Add as typed
+									</Button>
+								</div>
+							</>
+						) : (
+							<p className="max-w-60 text-xs leading-relaxed text-black/50 dark:text-white/50">
+								Try another name, or create a profile below.
+							</p>
+						)}
 					</>
 				)}
 			</div>
