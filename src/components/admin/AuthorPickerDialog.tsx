@@ -17,6 +17,7 @@ import {
 	Search01Icon,
 	Tick01Icon,
 	UserIcon,
+	UserSearch01Icon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@/components/icons/Hugeicon";
 import OpenScholar from "@/components/icons/OpenScholar";
@@ -162,7 +163,7 @@ export function AuthorPickerDialog({
 								autoFocus
 								aria-label="Search Openscholar authors"
 								maxLength={200}
-								placeholder="Search authors by name"
+								placeholder="Search people and organisations"
 								value={search}
 								onValueChange={changeSearch}
 								startContent={
@@ -585,6 +586,37 @@ function AuthorResult({
 	);
 }
 
+/** One way to add someone Openscholar doesn't have, with what it does. */
+function EmptyChoice({
+	icon,
+	title,
+	detail,
+	onPress,
+}: {
+	icon: typeof Add01Icon;
+	title: string;
+	detail: string;
+	onPress: () => void;
+}) {
+	return (
+		<button
+			type="button"
+			onClick={onPress}
+			className="flex items-start gap-3 rounded-xl border border-black/[0.08] bg-white p-3 text-left transition-colors hover:border-accent/30 focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus dark:border-white/[0.08] dark:bg-white/[0.025] dark:hover:border-accent/30"
+		>
+			<span className="grid size-9 shrink-0 self-start place-items-center rounded-lg bg-black/[0.035] text-black/55 dark:bg-white/[0.05] dark:text-white/60">
+				<HugeiconsIcon icon={icon} size={16} aria-hidden />
+			</span>
+			<span className="min-w-0">
+				<span className="block text-sm font-medium">{title}</span>
+				<span className="mt-1 block text-xs leading-relaxed text-black/50 dark:text-white/50">
+					{detail}
+				</span>
+			</span>
+		</button>
+	);
+}
+
 function ResultGroup({
 	label,
 	total,
@@ -669,7 +701,7 @@ function AuthorResults({
 			<div className="flex h-full flex-col items-center justify-center gap-3 px-5 text-center">
 				{busy ? (
 					<Spinner size="sm" aria-label="Loading author profiles" />
-				) : (
+				) : typed ? (
 					<>
 						<HugeiconsIcon
 							icon={Search01Icon}
@@ -677,51 +709,41 @@ function AuthorResults({
 							className="text-black/30 dark:text-white/30"
 						/>
 						<p className="text-sm font-medium">
-							{typed
-								? "No one by that name on Openscholar"
-								: "No authors found"}
+							No one by that name on Openscholar
 						</p>
-						{typed ? (
-							<>
-								<p className="max-w-72 text-xs leading-relaxed text-black/50 dark:text-white/50">
-									Check the spelling, or add {typed} yourself.
-								</p>
-								<div className="mt-1 flex flex-wrap justify-center gap-2">
-									<Button
-										size="sm"
-										variant="default"
-										className="h-9 gap-1.5 rounded-xl text-xs"
-										startContent={
-											<HugeiconsIcon
-												icon={Add01Icon}
-												size={15}
-											/>
-										}
-										onPress={onCreate}
-									>
-										Create a profile
-									</Button>
-									<Button
-										size="sm"
-										variant="default"
-										className="h-9 gap-1.5 rounded-xl text-xs"
-										startContent={
-											<HugeiconsIcon
-												icon={PencilIcon}
-												size={14}
-											/>
-										}
-										onPress={onManual}
-									>
-										Add as typed
-									</Button>
-								</div>
-							</>
-						) : (
-							<p className="max-w-60 text-xs leading-relaxed text-black/50 dark:text-white/50">
-								Try another name, or create a profile below.
-							</p>
-						)}
+						<p className="max-w-72 text-xs leading-relaxed text-black/50 dark:text-white/50">
+							Check the spelling, or add {typed} one of these
+							ways.
+						</p>
+						<div className="mt-2 grid w-full max-w-[460px] gap-2 sm:grid-cols-2">
+							<EmptyChoice
+								icon={Add01Icon}
+								title="Create a profile"
+								detail="Gets a page on Openscholar that lists their work. For someone on other records too."
+								onPress={onCreate}
+							/>
+							<EmptyChoice
+								icon={PencilIcon}
+								title="Add to this record only"
+								detail="Their name goes on this record as typed. Nothing is made on Openscholar."
+								onPress={onManual}
+							/>
+						</div>
+					</>
+				) : (
+					<>
+						<HugeiconsIcon
+							icon={UserSearch01Icon}
+							size={28}
+							className="text-black/30 dark:text-white/30"
+						/>
+						<p className="text-sm font-medium">
+							Search for a creator
+						</p>
+						<p className="max-w-64 text-xs leading-relaxed text-black/50 dark:text-white/50">
+							Type a name to find people and organisations with
+							papers on Openscholar.
+						</p>
 					</>
 				)}
 			</div>
