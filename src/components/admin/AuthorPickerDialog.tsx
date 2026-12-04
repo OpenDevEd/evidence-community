@@ -67,7 +67,7 @@ export function AuthorPickerDialog({
 		cursors,
 		setCursors,
 		page,
-		setPage,
+		turnPage,
 		selected,
 		setSelected,
 		creating,
@@ -117,7 +117,7 @@ export function AuthorPickerDialog({
 						</h2>
 						<p className="mt-1 text-xs leading-relaxed text-black/50 dark:text-white/50">
 							{creating
-								? "Add their name now. Configure their profile in Openscholar."
+								? "Their profile gets a page on Openscholar. You can add their photo and details there later."
 								: "Link a profile, or any person or organisation with papers on Openscholar."}
 						</p>
 					</div>
@@ -248,7 +248,7 @@ export function AuthorPickerDialog({
 											variant="transparent"
 											className="h-8 min-w-0 gap-1 rounded-lg px-2"
 											isDisabled={page === 0 || busy}
-											onPress={() => setPage(page - 1)}
+											onPress={() => turnPage(page - 1)}
 											startContent={
 												<HugeiconsIcon
 													icon={ArrowLeft01Icon}
@@ -285,7 +285,7 @@ export function AuthorPickerDialog({
 														),
 														next,
 													]);
-													setPage(page + 1);
+													turnPage(page + 1);
 												}
 											}}
 											endContent={
@@ -438,11 +438,13 @@ function IndexAuthorPreview({
 				{author.name}
 			</h3>
 			<PlaceLine profile={author} />
-			{author.organisation?.type && (
-				<span className="mt-3 inline-flex rounded-full bg-black/[0.045] px-2.5 py-1 text-[11px] font-medium capitalize text-black/60 dark:bg-white/[0.06] dark:text-white/65">
-					{author.organisation.type}
-				</span>
-			)}
+			{/* OpenAlex's types, but not "other", which says nothing. */}
+			{author.organisation?.type &&
+				author.organisation.type !== "other" && (
+					<span className="mt-3 inline-flex rounded-full bg-black/[0.045] px-2.5 py-1 text-[11px] font-medium capitalize text-black/60 dark:bg-white/[0.06] dark:text-white/65">
+						{author.organisation.type}
+					</span>
+				)}
 			<IndexStats stats={stats} />
 			<TopicBars topics={stats.topics} />
 			<OrcidLine orcid={author.orcid} />
@@ -559,7 +561,7 @@ function PaperCount({ papers }: { papers: number }) {
 				{count.format(papers)}
 			</span>
 			<span className="block text-[11px] text-black/40 dark:text-white/40">
-				papers
+				{papers === 1 ? "paper" : "papers"}
 			</span>
 		</span>
 	);
@@ -1048,6 +1050,11 @@ function useAuthorPicker({
 	const searching = open && !creating;
 	const catalog = useProfilePage(searching, query, cursor);
 	const index = useIndexCreators(searching, query, page);
+	// A selection on another page would be out of sight, so a new page starts with none, as a new search does.
+	const turnPage = (next: number) => {
+		setSelected(undefined);
+		setPage(next);
+	};
 	const changeSearch = (value: string) => {
 		setSelected(undefined);
 		setSearch(value);
@@ -1066,7 +1073,7 @@ function useAuthorPicker({
 		setCursors,
 		cursor,
 		page,
-		setPage,
+		turnPage,
 		selected,
 		setSelected,
 		creating,

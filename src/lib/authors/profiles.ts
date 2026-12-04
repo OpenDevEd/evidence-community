@@ -62,7 +62,7 @@ const authorCatalogSchema = z.object({
 	profileBaseUrl: z.url(),
 });
 
-/** OpenScholar stores a full name. Preserve it without guessing given/family names. */
+/** Links a creator to a profile or an index person or organisation, under the name Openscholar has for them. */
 export function creatorFromProfile<T extends AdminCreator>(
 	creator: T,
 	profile: Pick<AuthorProfile, "id" | "name" | "index" | "organisation">,
@@ -85,10 +85,16 @@ export function creatorFromProfile<T extends AdminCreator>(
 			...link,
 		};
 	}
-	// A profile or an index person is a person.
-	if (typeof rest.name === "string")
-		return { ...rest, name: profile.name, ...link };
-	return { ...rest, firstName: "", lastName: profile.name, ...link };
+	// A profile or an index person is a person, cited by family name.
+	const { name: _name, ...person } = rest;
+	return { ...person, ...splitName(profile.name), ...link };
+}
+
+/** A one-field name as first and last, as Zotero splits it: the last word is the last name, the rest the first. */
+export function splitName(full: string) {
+	const words = full.trim().split(/\s+/).filter(Boolean);
+	const lastName = words.pop() ?? "";
+	return { firstName: words.join(" "), lastName };
 }
 
 export function parseAuthorCatalog(value: unknown) {

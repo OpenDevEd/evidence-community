@@ -34,7 +34,11 @@ import {
 	parseInstitutionNames,
 } from "@/config/library-config/institutions";
 import type { AdminCreator } from "@/lib/admin/types";
-import { linkedId, type AuthorProfile } from "@/lib/authors/profiles";
+import {
+	linkedId,
+	splitName,
+	type AuthorProfile,
+} from "@/lib/authors/profiles";
 import { InspectorChoices } from "./InspectorChoices";
 import { InstitutionInput } from "./InstitutionInput";
 import { humanizeAdminField } from "./admin-schema";
@@ -374,13 +378,15 @@ function LinkedDetails({ profile }: { profile: AuthorProfile }) {
 						<span className="font-semibold text-black/70 dark:text-white/75">
 							{profile.index.papers.toLocaleString("en")}
 						</span>{" "}
-						papers
+						{profile.index.papers === 1 ? "paper" : "papers"}
 					</span>
 					<span>
 						<span className="font-semibold text-black/70 dark:text-white/75">
 							{profile.index.citations.toLocaleString("en")}
 						</span>{" "}
-						citations
+						{profile.index.citations === 1
+							? "citation"
+							: "citations"}
 					</span>
 				</p>
 			) : (
@@ -515,8 +521,9 @@ function LinkedCreatorProfile({
 					iconSize={24}
 				/>
 				<div className="min-w-0 flex-1">
+					{/* The name the record holds; a newer one on Openscholar waits in the notice below until Update. */}
 					<p className="text-[15px] font-semibold leading-snug text-black/85 dark:text-white/90">
-						{profile.name}
+						{saved || profile.name}
 					</p>
 					<LinkedDetails profile={profile} />
 				</div>
@@ -599,10 +606,7 @@ function ManualCreatorFields({
 					} else {
 						delete next.organization;
 						delete next.name;
-						// As Zotero splits a one-field name when it gets two: the last word is the last name, the rest the first.
-						const words = (creator.name ?? "").trim().split(/\s+/);
-						next.lastName = words.pop() ?? "";
-						next.firstName = words.join(" ");
+						Object.assign(next, splitName(creator.name ?? ""));
 					}
 
 					onChange(next);

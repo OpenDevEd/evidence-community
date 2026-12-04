@@ -1,11 +1,11 @@
 import {expect, it} from "vitest";
 import {creatorFromProfile, parseAuthorCatalog} from "@/lib/authors/profiles";
 
-it("uses the selected profile's full name without guessing a split or changing the creator role", () => {
+it("splits the selected profile's name as Zotero does, for citations by family name, and keeps the creator role", () => {
   const creator = {creatorType: "editor", firstName: "Old", lastName: "Name", authorProfileId: "previous"};
-  expect(creatorFromProfile(creator, {id: "selected", name: "Nguyễn Thị Minh Khai"})).toEqual({creatorType: "editor", firstName: "", lastName: "Nguyễn Thị Minh Khai", authorProfileId: "selected"});
+  expect(creatorFromProfile(creator, {id: "selected", name: "Nguyễn Thị Minh Khai"})).toEqual({creatorType: "editor", firstName: "Nguyễn Thị Minh", lastName: "Khai", authorProfileId: "selected"});
   expect(creator).toEqual({creatorType: "editor", firstName: "Old", lastName: "Name", authorProfileId: "previous"});
-  expect(creatorFromProfile({creatorType: "author", name: "Old institution"}, {id: "selected", name: "Research Collective"})).toEqual({creatorType: "author", name: "Research Collective", authorProfileId: "selected"});
+  expect(creatorFromProfile({creatorType: "author", name: "Old one-field name"}, {id: "selected", name: "Madonna"})).toEqual({creatorType: "author", firstName: "", lastName: "Madonna", authorProfileId: "selected"});
 });
 
 it("resolves the configuration link against the OpenScholar origin", () => {
@@ -17,8 +17,8 @@ const index = {papers: 1, citations: 1, hIndex: null, country: "US", topics: []}
 
 it("links an index person instead of a profile, and replaces whichever link the creator had", () => {
   const linked = {creatorType: "author", firstName: "", lastName: "Old", authorProfileId: "profile1"};
-  expect(creatorFromProfile(linked, {id: "A5015565298", name: "Esther Duflo", index})).toEqual({creatorType: "author", firstName: "", lastName: "Esther Duflo", indexId: "A5015565298"});
-  expect(creatorFromProfile({creatorType: "author", name: "Esther Duflo", indexId: "A5015565298"}, {id: "profile1", name: "Esther Duflo"})).toEqual({creatorType: "author", name: "Esther Duflo", authorProfileId: "profile1"});
+  expect(creatorFromProfile(linked, {id: "A5015565298", name: "Esther Duflo", index})).toEqual({creatorType: "author", firstName: "Esther", lastName: "Duflo", indexId: "A5015565298"});
+  expect(creatorFromProfile({creatorType: "author", firstName: "Esther", lastName: "Duflo", indexId: "A5015565298"}, {id: "profile1", name: "Esther Duflo"})).toEqual({creatorType: "author", firstName: "Esther", lastName: "Duflo", authorProfileId: "profile1"});
 });
 
 it("makes an index organisation an organisation creator with its one-field name", () => {

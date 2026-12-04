@@ -9,6 +9,7 @@ import type { AdminFieldErrors } from "@/lib/admin/errors";
 import {
 	creatorFromProfile,
 	linkedId,
+	splitName,
 	type AuthorProfile,
 } from "@/lib/authors/profiles";
 import { useAuthorProfiles } from "@/lib/authors/use-author-profiles";
@@ -170,6 +171,18 @@ export const CreatorsEditor = memo(function CreatorsEditor({
 								},
 							],
 						});
+						// The new card can be below the fold: bring it into view, as moving a creator does.
+						const added = creators.length;
+						requestAnimationFrame(() => {
+							const card = document.getElementById(
+								`admin-creator-${added}`,
+							);
+							card?.scrollIntoView({
+								block: "nearest",
+								behavior: "smooth",
+							});
+							card?.focus({ preventScroll: true });
+						});
 					}}
 				>
 					Add creator
@@ -182,20 +195,13 @@ export const CreatorsEditor = memo(function CreatorsEditor({
 					initialProfile={profileFor(creators[picker]!)}
 					onClose={() => setPicker(null)}
 					onManual={(name) => {
-						// As Zotero splits a one-field name: the last word is the last name, the rest the first.
-						const words = name.split(/\s+/);
-						const lastName = words.pop() ?? "";
 						const {
 							authorProfileId: _profile,
 							indexId: _index,
 							...creator
 						} = creators[picker]!;
 						setModes({ ...modes, [picker]: "manual" });
-						replace(picker, {
-							...creator,
-							firstName: words.join(" "),
-							lastName,
-						});
+						replace(picker, { ...creator, ...splitName(name) });
 						setPicker(null);
 					}}
 					onSelect={(profile) => {
