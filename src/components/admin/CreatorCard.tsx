@@ -8,6 +8,8 @@ import {
 	ArrowUp01Icon,
 	ArrowUpRight01Icon,
 	ArrowLeftRightIcon,
+	ArrowRight02Icon,
+	RefreshIcon,
 	Building03Icon,
 	Delete02Icon,
 	PencilIcon,
@@ -291,15 +293,82 @@ export function CreatorCard({
 	);
 }
 
+/** The profile's name changed on Openscholar since this record saved it. Updating edits the draft, which is reviewed like any edit. */
+function NameChanged({
+	saved,
+	current,
+	readOnly,
+	onUpdate,
+}: {
+	saved: string;
+	current: string;
+	readOnly?: boolean;
+	onUpdate: () => void;
+}) {
+	const button = (
+		<Button
+			size="xs"
+			variant="muted"
+			isDisabled={readOnly}
+			onPress={onUpdate}
+			className="shrink-0"
+			startContent={<HugeiconsIcon icon={RefreshIcon} size={14} />}
+		>
+			Update
+		</Button>
+	);
+	return (
+		<div
+			role="status"
+			className="mt-2.5 flex items-start gap-3 rounded-lg bg-amber-500/[0.08] px-3 py-2.5 dark:bg-amber-400/[0.08]"
+		>
+			<div className="min-w-0 flex-1">
+				<p className="text-xs font-medium text-amber-800 dark:text-amber-300">
+					Name changed on Openscholar
+				</p>
+				<p className="mt-1 flex min-w-0 flex-wrap items-center gap-x-1.5 text-xs">
+					<span className="text-black/45 line-through dark:text-white/45">
+						{saved}
+					</span>
+					<HugeiconsIcon
+						icon={ArrowRight02Icon}
+						size={13}
+						aria-label="now"
+						className="shrink-0 text-black/35 dark:text-white/35"
+					/>
+					<span className="font-medium text-black/80 dark:text-white/85">
+						{current}
+					</span>
+				</p>
+			</div>
+			{readOnly ? (
+				<Tooltip content="Edit the record to update its name">
+					<span tabIndex={0} className="shrink-0">
+						{button}
+					</span>
+				</Tooltip>
+			) : (
+				button
+			)}
+		</div>
+	);
+}
+
 function LinkedCreatorProfile({
 	profile,
 	readOnly,
 	institutions,
 	onAddInstitution,
 	onPick,
-}: Pick<CreatorCardProps, "readOnly" | "onPick"> &
+	creator,
+	onChange,
+}: Pick<CreatorCardProps, "readOnly" | "onPick" | "creator" | "onChange"> &
 	AffiliationProps & { profile: AuthorProfile }) {
 	const institutionAdded = hasInstitution(institutions, profile.affiliation);
+	// The name saved on the record, which search, citations and the DOI use until the record is saved again.
+	const saved = (
+		creator.name ?? [creator.firstName, creator.lastName].join(" ")
+	).trim();
 	return (
 		<>
 			<div className="flex items-center gap-3">
@@ -397,6 +466,14 @@ function LinkedCreatorProfile({
 					)
 				}
 			/>
+			{saved && saved !== profile.name && (
+				<NameChanged
+					saved={saved}
+					current={profile.name}
+					readOnly={readOnly}
+					onUpdate={() => onChange(creator)}
+				/>
+			)}
 			<div className="mt-2.5 flex items-center justify-between gap-2">
 				<Button
 					size="xs"
@@ -659,6 +736,8 @@ function CreatorIdentity({
 		profile ? (
 			<LinkedCreatorProfile
 				profile={profile}
+				creator={creator}
+				onChange={onChange}
 				readOnly={readOnly}
 				institutions={institutions}
 				onAddInstitution={onAddInstitution}
