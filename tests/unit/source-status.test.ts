@@ -1,9 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { SourceCredentialNotFoundError } from "@/lib/source-ingestion/credentials";
 import { OpenAlexApiError } from "@/lib/source-ingestion/openalex/client";
 import {
 	classifySourceError,
+	keepSourceCounts,
 	sourceStatus,
 	type SourceStatusInput,
 } from "@/lib/source-ingestion/source-status";
@@ -320,5 +321,108 @@ describe("classifySourceError", () => {
 		[new Error("database connection reset"), "internal"],
 	] as const)("classifies %s as %s", (error, code) => {
 		expect(classifySourceError(error)).toBe(code);
+	});
+});
+
+describe("keepSourceCounts", () => {
+	const counts = (searchable: number) => ({ search: {}, pdfsAdded: {}, searchable: { "oa-main": searchable }, screening: null });
+	/** A count that takes `took` on the clock, and says how often it ran. */
+	const counter = (took: number) => {
+		let runs = 0;
+		const read = async () => {
+			runs += 1;
+			vi.setSystemTime(Date.now() + took);
+			return counts(runs);
+		};
+		return { read, runs: () => runs };
+	};
+	const later = (milliseconds: number) => vi.setSystemTime(Date.now() + milliseconds);
+
+	beforeEach(() => {
+		vi.useFakeTimers({ now: new Date("2026-12-04T12:00:00.000Z"), toFake: ["Date"] });
+	});
+	afterEach(() => {
+		vi.useRealTimers();
+	});
+
+	it("keeps a count for twice as long as it took, so frequent reads don't count again", async () => {
+		const keep = keepSourceCounts();
+		const { read, runs } = counter(3_000);
+		expect((await keep("idle", read)).searchable).toEqual({ "oa-main": 1 });
+		later(5_000);
+		expect((await keep("idle", read)).searchable).toEqual({ "oa-main": 1 });
+		expect(runs()).toBe(1);
+		later(1_000);
+		expect((await keep("idle", read)).searchable).toEqual({ "oa-main": 2 });
+		expect(runs()).toBe(2);
+	});
+
+	it("counts again at once, and makes the reader wait, when a source starts, finishes or fails", async () => {
+		const told = vi.fn();
+		const keep = keepSourceCounts({ onChange: told });
+		const { read } = counter(3_000);
+		await keep("importing", read);
+		expect((await keep("finished", read)).searchable).toEqual({ "oa-main": 2 });
+	});
+
+	it("gives a page the last counts when counting again is slow, and tells the pages when the new ones differ", async () => {
+		const told = vi.fn();
+		const keep = keepSourceCounts({ onChange: told });
+		await keep("idle", async () => counts(1));
+		later(2_000);
+		let finish = (_: ReturnType<typeof counts>) => {};
+		const slow = () => new Promise<ReturnType<typeof counts>>((resolve) => (finish = resolve));
+		expect((await keep("idle", slow)).searchable).toEqual({ "oa-main": 1 });
+		expect(told).not.toHaveBeenCalled();
+		finish(counts(7));
+		await vi.waitFor(() => expect(told).toHaveBeenCalledTimes(1));
+		expect((await keep("idle", slow)).searchable).toEqual({ "oa-main": 7 });
+	});
+
+	it("doesn't hold a page at all for counts that took seconds last time", async () => {
+		const told = vi.fn();
+		const keep = keepSourceCounts({ onChange: told });
+		const { read } = counter(3_000);
+		await keep("idle", read);
+		later(6_000);
+		// The count behind this read is done before the read returns, and the read still answers with the last counts.
+		expect((await keep("idle", read)).searchable).toEqual({ "oa-main": 1 });
+		await vi.waitFor(() => expect(told).toHaveBeenCalledTimes(1));
+	});
+
+	it("gives a page the new counts themselves when counting again is quick", async () => {
+		const keep = keepSourceCounts({ onChange: vi.fn() });
+		await keep("idle", async () => counts(1));
+		later(2_000);
+		expect((await keep("idle", async () => counts(2))).searchable).toEqual({ "oa-main": 2 });
+	});
+
+	it("tells nobody when a new count finds the same numbers", async () => {
+		const told = vi.fn();
+		const keep = keepSourceCounts({ onChange: told });
+		const same = vi.fn(async () => counts(1));
+		await keep("idle", same);
+		later(2_000);
+		await keep("idle", same);
+		await vi.waitFor(() => expect(same).toHaveBeenCalledTimes(2));
+		await Promise.resolve();
+		expect(told).not.toHaveBeenCalled();
+	});
+
+	it("runs one count for readers that arrive together", async () => {
+		const keep = keepSourceCounts();
+		const { read, runs } = counter(0);
+		await Promise.all([keep("idle", read), keep("idle", read), keep("idle", read)]);
+		expect(runs()).toBe(1);
+	});
+
+	it("keeps the last counts when counting again fails, and counts again on the next read", async () => {
+		const keep = keepSourceCounts({ onChange: vi.fn() });
+		await keep("idle", async () => counts(1));
+		later(2_000);
+		expect((await keep("idle", async () => Promise.reject(new Error("timeout exceeded when trying to connect")))).searchable).toEqual({ "oa-main": 1 });
+		// The failed count ends.
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect((await keep("idle", async () => counts(3))).searchable).toEqual({ "oa-main": 3 });
 	});
 });

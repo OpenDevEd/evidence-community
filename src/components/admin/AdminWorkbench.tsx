@@ -541,6 +541,8 @@ export default function AdminWorkbench({
 		setItems,
 		setSelectedKey,
 	} = useAdminItemList(requestedColumns, Boolean(linkPick?.kind), Boolean(linkPick), canPublish);
+	const itemsRef = useRef(items);
+	itemsRef.current = items;
 	const [detailLoading, setDetailLoading] = useState(false);
 	const [detailError, setDetailError] = useState<string | null>(null);
 	// The open record no longer exists: removed by someone else while it was open, or opened from an old link.
@@ -766,16 +768,24 @@ export default function AdminWorkbench({
 		return () => cancelAnimationFrame(frame);
 	}, [mobilePane]);
 
-	/** Reads the sources again. `quiet` is for a change someone else made: a read that fails then waits for the next change. */
-	const loadLibrary = useCallback(async (quiet = false) => {
-		try {
+	// The timer, the page's changes and other people's all ask for the sources, and one read answers them: asked for
+	// while it runs, it reads once more when done. A slow answer is never joined by a second request, and never lands
+	// after a newer one.
+	const [readLibrary] = useState(() =>
+		oneAtATime(async () => {
 			const next = await getAdminLibrary();
 			// The same answer keeps the same object, so nothing below is drawn again for it.
 			setLibrary((current) => (JSON.stringify(current) === JSON.stringify(next) ? current : next));
+		}),
+	);
+	/** Reads the sources again. `quiet` is for a change someone else made: a read that fails then waits for the next change. */
+	const loadLibrary = useCallback(async (quiet = false) => {
+		try {
+			await readLibrary();
 		} catch (error) {
 			if (!quiet) toast.error(errorMessage(error));
 		}
-	}, []);
+	}, [readLibrary]);
 
 	// The page comes with the sources as they were when it was served. They are
 	// read again once it is open, so an import that started since shows at once.
@@ -965,8 +975,10 @@ export default function AdminWorkbench({
 			}
 			try {
 				// A record made here shows its DOI choice in its editor: read beside the record and in place before the
-				// editor draws, so its panel opens at its final size instead of growing when the choice arrives.
-				const choice = getAdminPublishingChoice(key).catch(() => undefined);
+				// editor draws, so its panel opens at its final size instead of growing when the choice arrives. One the
+				// list already says was imported has no choice, and isn't asked for one.
+				const imported = itemsRef.current.find((row) => row.key === key)?.kind === "imported";
+				const choice = imported ? undefined : getAdminPublishingChoice(key).catch(() => undefined);
 				const next = await getAdminItem(key);
 				const saved = next.kind === "created" ? await choice : undefined;
 				if (saved) await mutate(publishingChoiceKey(key), saved, { revalidate: false });

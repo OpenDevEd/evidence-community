@@ -225,16 +225,18 @@ export function useAdminSearchIndex() {
 
 	const fastPolling = adminSearchIndexShouldPollFast(overview, receipts);
 	// The poll schedules its own next check, so an answer that changes nothing
-	// re-renders nothing; a change of pace starts it again at the new pace.
+	// re-renders nothing; a change of pace starts it again at the new pace. After
+	// failed checks it keeps asking at the slow pace, so a status that could not
+	// be read for a moment comes back without a reload.
 	useEffect(() => {
-		if (error || receiptUnavailable) return;
+		if (receiptUnavailable) return;
 		let timer = 0;
 		let stopped = false;
 		const schedule = () => {
 			if (stopped) return;
 			timer = window.setTimeout(
 				() => void refresh().then(schedule),
-				fastPolling
+				fastPolling && !error
 					? ADMIN_SEARCH_INDEX_ACTIVE_POLL_MS
 					: ADMIN_SEARCH_INDEX_IDLE_POLL_MS,
 			);

@@ -10,6 +10,7 @@ vi.mock("@/config/library-config/server", () => ({
 	getLibraryConfig: mocks.getLibraryConfig,
 }));
 vi.mock("@/lib/source-ingestion/source-status", () => ({
+	keepSourceCounts: () => undefined,
 	readSourceStatuses: mocks.readSourceStatuses,
 }));
 

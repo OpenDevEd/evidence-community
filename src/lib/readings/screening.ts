@@ -181,24 +181,19 @@ export type ScreeningStatus = {
 const TITLE_CHARS = 300;
 const GRADE_COLUMNS = { about: "about", touches: "touches", passing: "passing", notAbout: "not-about" } as const;
 
-/** The title of the source's most recently graded record, of one grade or of any. */
-const latestTitle = (grade: string | null) => sql`(SELECT left(i.title, ${TITLE_CHARS}) FROM "itemGrade" g JOIN "item" i ON i.key = g."itemKey"
-	WHERE g."sourceConnectionKey" = s."sourceConnectionKey" ${grade === null ? sql`` : sql`AND g."grade" = ${grade}`} AND coalesce(i.deleted, 0) <> 1
-	ORDER BY g."gradedAt" DESC LIMIT 1)`;
+/** What counting a screening source finds: its records, by grade, and those not graded against its subject. */
+export type ScreeningCounts = Pick<ScreeningStatus, "records" | "grades" | "ungraded">;
 
-/** The screening report of each source that screens, by source key. */
-export async function readScreeningStatuses(database: Pick<Database, "execute">) {
-	type Row = ByGrade<number> & { key: string; subject: string; gradingOf: number | null; records: number; ungraded: number; left: number; latest: string | null }
-		& { [Example in `${keyof ByGrade<number>}Example`]: string | null };
+/**
+ * Each screening source's records by grade. This reads every record the source holds, so a caller that reports often
+ * keeps the answer between reports (keepSourceCounts in source-status.ts). The record conditions are written on the
+ * columns themselves, which the planner has statistics for: written with coalesce() it expected a thousand records
+ * where there were hundreds of thousands, and looked each one up alone.
+ */
+export async function countScreeningGrades(database: Pick<Database, "execute">) {
+	type Row = ByGrade<number> & { key: string; records: number; ungraded: number };
 	const { rows } = await database.execute<Row>(sql`
-		SELECT s."sourceConnectionKey" AS key, s."subject", s."gradingOf",
-			${sql.join(Object.entries(GRADE_COLUMNS).map(([column, grade]) => sql`${latestTitle(grade)} AS ${sql.identifier(`${column}Example`)}`), sql`, `)},
-			${latestTitle(null)} AS latest,
-			-- Records of the source waiting to be read for it, retries included: the reading under way. One an owner's request
-			-- queued for another source is not read for this one.
-			(SELECT count(*) FROM "itemReadingQueue" q JOIN "itemSourceLink" w ON w."itemKey" = q."itemKey" AND NOT w."remoteDeleted"
-				WHERE w."sourceConnectionKey" = s."sourceConnectionKey" AND q."nextAttemptAt" IS NOT NULL
-					AND (q."requestedFor" IS NULL OR s."sourceConnectionKey" = ANY(q."requestedFor")))::int AS "left",
+		SELECT s."sourceConnectionKey" AS key,
 			count(g."itemKey") FILTER (WHERE g."grade" = 'about')::int AS about,
 			count(g."itemKey") FILTER (WHERE g."grade" = 'touches')::int AS touches,
 			count(g."itemKey") FILTER (WHERE g."grade" = 'passing')::int AS passing,
@@ -208,17 +203,52 @@ export async function readScreeningStatuses(database: Pick<Database, "execute">)
 				OR (g."subjectHash" IS DISTINCT FROM s."subjectHash" AND g."pendingSubjectHash" IS DISTINCT FROM s."subjectHash"))::int AS ungraded
 		FROM "sourceScreening" s
 		LEFT JOIN "itemSourceLink" l ON l."sourceConnectionKey" = s."sourceConnectionKey" AND NOT l."remoteDeleted"
-			AND EXISTS (SELECT 1 FROM "item" i WHERE i.key = l."itemKey" AND coalesce(i.deleted, 0) <> 1 AND coalesce(i."parentItem", '') = '')
+			AND EXISTS (SELECT 1 FROM "item" i WHERE i.key = l."itemKey" AND (i.deleted IS NULL OR i.deleted <> 1) AND (i."parentItem" IS NULL OR i."parentItem" = ''))
 		LEFT JOIN "itemGrade" g ON g."itemKey" = l."itemKey" AND g."sourceConnectionKey" = l."sourceConnectionKey"
-		GROUP BY s."sourceConnectionKey", s."subject", s."gradingOf"`);
-	return new Map(rows.map((row): [string, ScreeningStatus] => [row.key, {
-		subject: row.subject,
+		GROUP BY s."sourceConnectionKey", s."subjectHash"`);
+	return Object.fromEntries(rows.map((row): [string, ScreeningCounts] => [row.key, {
 		records: row.records,
 		grades: { about: row.about, touches: row.touches, passing: row.passing, notAbout: row.notAbout },
-		examples: { about: row.aboutExample, touches: row.touchesExample, passing: row.passingExample, notAbout: row.notAboutExample },
 		ungraded: row.ungraded,
-		grading: row.gradingOf === null ? null : { done: Math.max(0, row.gradingOf - row.ungraded), of: row.gradingOf },
-		// A record may have no title; the reading is under way all the same.
-		reading: row.left > 0 ? { title: row.latest ?? "", left: row.left } : null,
 	}]));
+}
+
+/**
+ * The screening report of each source that screens, by source key. The subject, a recently graded title for each grade
+ * and the reading under way are read here from indexes, on every call; the counts are `counted`, or counted now.
+ */
+export async function readScreeningStatuses(database: Pick<Database, "execute">, counted?: Record<string, ScreeningCounts>) {
+	type Row = { key: string; subject: string; gradingOf: number | null; left: number; latest: string | null }
+		& { [Example in `${keyof ByGrade<number>}Example`]: string | null };
+	const [counts, { rows }] = await Promise.all([counted ?? countScreeningGrades(database), database.execute<Row>(sql`
+		SELECT s."sourceConnectionKey" AS key, s."subject", s."gradingOf", newest.*,
+			-- Records of the source waiting to be read for it, retries included: the reading under way. One an owner's request
+			-- queued for another source is not read for this one.
+			(SELECT count(*) FROM "itemReadingQueue" q JOIN "itemSourceLink" w ON w."itemKey" = q."itemKey" AND NOT w."remoteDeleted"
+				WHERE w."sourceConnectionKey" = s."sourceConnectionKey" AND q."nextAttemptAt" IS NOT NULL
+					AND (q."requestedFor" IS NULL OR s."sourceConnectionKey" = ANY(q."requestedFor")))::int AS "left"
+		FROM "sourceScreening" s
+		-- The source's most recently graded record of each grade, found in the index on (source, grade, graded at). The
+		-- latest of any grade is the newest of those: asked for on its own it has no index, and sorted every grade.
+		LEFT JOIN LATERAL (
+			SELECT ${sql.join(Object.entries(GRADE_COLUMNS).map(([column, grade]) => sql`max(graded.title) FILTER (WHERE graded."grade" = ${grade}) AS ${sql.identifier(`${column}Example`)}`), sql`, `)},
+				(array_agg(graded.title ORDER BY graded."gradedAt" DESC))[1] AS latest
+			FROM unnest(ARRAY[${sql.join(Object.values(GRADE_COLUMNS).map((grade) => sql`${grade}`), sql`, `)}]::text[]) AS wanted("grade")
+			CROSS JOIN LATERAL (SELECT g."grade", g."gradedAt", left(i.title, ${TITLE_CHARS}) AS title FROM "itemGrade" g JOIN "item" i ON i.key = g."itemKey"
+				WHERE g."sourceConnectionKey" = s."sourceConnectionKey" AND g."grade" = wanted."grade" AND coalesce(i.deleted, 0) <> 1
+				ORDER BY g."gradedAt" DESC LIMIT 1) graded
+		) newest ON true`)]);
+	return new Map(rows.map((row): [string, ScreeningStatus] => {
+		const { records, grades, ungraded } = counts[row.key] ?? { records: 0, grades: { about: 0, touches: 0, passing: 0, notAbout: 0 }, ungraded: 0 };
+		return [row.key, {
+			subject: row.subject,
+			records,
+			grades,
+			examples: { about: row.aboutExample, touches: row.touchesExample, passing: row.passingExample, notAbout: row.notAboutExample },
+			ungraded,
+			grading: row.gradingOf === null ? null : { done: Math.max(0, row.gradingOf - ungraded), of: row.gradingOf },
+			// A record may have no title; the reading is under way all the same.
+			reading: row.left > 0 ? { title: row.latest ?? "", left: row.left } : null,
+		}];
+	}));
 }

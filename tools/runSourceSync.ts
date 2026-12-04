@@ -23,9 +23,9 @@ import {
 } from "../src/lib/source-ingestion/run-requests";
 import {
 	hasSourceActivity,
+	keepSourceCounts,
 	publicRecordCounter,
 	readSourceStatuses,
-	type SearchableCache,
 } from "../src/lib/source-ingestion/source-status";
 import {
 	createSourceStatusReporter,
@@ -166,11 +166,12 @@ function startWatchLanes(
 	const reporting = new AbortController();
 	const reportError = (error: unknown) =>
 		console.error(`Source status could not be read: ${errorMessage(error)}`);
-	const searchableCache: SearchableCache = new Map();
+	// The counts that read every record are kept between reports, which come every few seconds while a source imports.
+	const counts = keepSourceCounts();
 	const report = createSourceStatusReporter({
 		...config.authentication.openScholar,
 		read: () =>
-			readSourceStatuses(database, { cache: searchableCache, hiddenTags: config.content.tags.hidden }),
+			readSourceStatuses(database, { counts, hiddenTags: config.content.tags.hidden }),
 		countRecords: publicRecordCounter(database, { hiddenTags: config.content.tags.hidden }),
 	});
 	const running = [

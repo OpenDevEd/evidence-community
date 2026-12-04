@@ -28,8 +28,8 @@ import {
 } from "../src/lib/source-ingestion/run-requests";
 import {
 	hasSourceActivity,
+	keepSourceCounts,
 	readSourceStatuses,
-	type SearchableCache,
 	type SourceStatus,
 } from "../src/lib/source-ingestion/source-status";
 import { writeSourceIngestionBatch } from "../src/lib/source-ingestion/transactional-writer";
@@ -514,10 +514,10 @@ async function verify() {
 			.set({ attempts: 5, deadLetteredAt: new Date(), lastError: "Meilisearch task failed" })
 			.where(eq(outbox.id, givenUp.id));
 		const upToDate = await statusOf();
-		// A caller's cache keeps an idle source's count instead of rescanning it.
-		const cache: SearchableCache = new Map();
+		// A caller that keeps its counts reuses an idle source's count instead of rescanning it.
+		const counts = keepSourceCounts();
 		const cachedStatus = async () =>
-			(await readSourceStatuses(database, { cache, hiddenTags: [] })).find(
+			(await readSourceStatuses(database, { counts, hiddenTags: [] })).find(
 				(status) => status.key === progressKey,
 			);
 		const cachedBefore = await cachedStatus();
@@ -529,7 +529,7 @@ async function verify() {
 		const uncachedAfter = await statusOf();
 		assert(
 			cachedBefore?.searchable === 2 && cachedAfter?.searchable === 2 && uncachedAfter?.searchable === 1,
-			`The searchable cache was not reused, or reads without it were cached: ${JSON.stringify({ cachedAfter: cachedAfter?.searchable, uncachedAfter: uncachedAfter?.searchable })}`,
+			`The kept count was not reused, or reads without a keeper were kept: ${JSON.stringify({ cachedAfter: cachedAfter?.searchable, uncachedAfter: uncachedAfter?.searchable })}`,
 		);
 		assert(
 			upToDate?.state === "succeeded" &&
