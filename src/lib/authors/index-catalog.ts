@@ -148,11 +148,8 @@ async function readJson(response: Response, what: string) {
 
 async function indexAccess() {
 	const config = await getLibraryConfig();
+	// Every community gets Openscholar's key; one without falls back to OpenAlex's shared allowance.
 	const apiKey = config.services.openAlex?.apiKey;
-	if (!apiKey)
-		throw new Error(
-			"This community has no Openscholar search key (services.openAlex).",
-		);
 	return {
 		apiKey,
 		profileBase: new URL(config.authentication.openScholar.libraryUrl)
