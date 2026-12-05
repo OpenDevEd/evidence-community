@@ -91,22 +91,22 @@ export function AuthorPickerDialog({
 			scrollBehavior="inside"
 			classNames={{
 				base: "!max-w-[820px] overflow-hidden rounded-2xl",
-				wrapper: "items-center",
+				wrapper: "@container/modal-screen items-center",
 			}}
 		>
-			<ModalContent className="flex max-h-[calc(100dvh-32px)] flex-col">
+			<ModalContent className="creator-picker flex max-h-[calc(100dvh-32px)] flex-col">
 				<ModalHeader
 					aria-label={
 						creating
 							? "Create an author profile"
 							: "Choose a creator"
 					}
-					className="flex shrink-0 items-start gap-3 font-normal px-5 pb-4 pt-5 sm:px-6"
+					className="dialog-header-wraps flex shrink-0 items-start gap-3 font-normal px-5 pb-4 pt-5 sm:px-6"
 				>
 					<span className="grid size-11 shrink-0 place-items-center rounded-xl bg-accent/[0.065]">
 						<OpenScholar className="size-7" aria-hidden />
 					</span>
-					<div className="min-w-0 flex-1">
+					<div className="dialog-heading min-w-0 flex-1">
 						<h2
 							className="text-lg font-semibold"
 							id="creator-picker-title"
@@ -128,7 +128,7 @@ export function AuthorPickerDialog({
 						size="xs"
 						onPress={close}
 						isDisabled={saving}
-						className="size-8 shrink-0 rounded-lg text-black/50 dark:text-white/50"
+						className="dialog-close size-8 shrink-0 rounded-lg text-black/50 dark:text-white/50"
 					>
 						<HugeiconsIcon icon={Cancel01Icon} size={18} />
 					</Button>
@@ -1189,7 +1189,7 @@ function AuthorPickerFooter({
 			>
 				{creating ? "Back to search" : "Create profile"}
 			</Button>
-			<div className="ml-auto flex items-center gap-2">
+			<div className="creator-picker-actions ml-auto flex items-center gap-2">
 				<Button
 					size="sm"
 					variant="transparent"
