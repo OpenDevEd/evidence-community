@@ -361,6 +361,21 @@ h6 {
 			margin-block: calc((1lh - 15px) / 2);
 		}
 
+		/* A result's name had about 12px beside its tile, paper count and check at 390px and 200% ("H..."): the three keep the
+		   first line, the count and check on the right, and the name and place take the row's width under them. */
+		.creator-picker-result {
+			flex-wrap: wrap;
+		}
+
+		.creator-picker-result-text {
+			order: 1;
+			flex-basis: 100%;
+		}
+
+		.creator-picker-result-text + * {
+			margin-inline-start: auto;
+		}
+
 		/* An import's phases run down, not across: three side by side need 16.5rem, and ran out of the dialog. */
 		.phase-track {
 			flex-direction: column;
