@@ -303,4 +303,78 @@ h6 {
 			margin-block: calc((1lh - 14px) / 2);
 		}
 	}
+
+	/* On a screen under 20rem (a phone at large text: 12.2rem at 390px and 200%), a dialog's header left its title a few
+	   characters a line beside its tile and close button ("Pe..." in a source's status, "Choose" alone on a line in the
+	   creator picker). The tile and the close button keep the first line, and the title takes the width under them. At
+	   normal text every phone is 20rem or wider. */
+	@container modal-screen (width < 20rem) {
+		.dialog-header-wraps {
+			flex-wrap: wrap;
+		}
+
+		.dialog-heading {
+			order: 1;
+			flex-basis: 100%;
+		}
+
+		.dialog-heading > h2 {
+			white-space: normal;
+			overflow-wrap: anywhere;
+		}
+
+		.dialog-close {
+			margin-inline-start: auto;
+		}
+
+		/* The creator picker's header, search, results and footer ran past its foot, out of reach (Use author at 905px
+		   in a dialog ending at 828, at 390px and 200%): the dialog scrolls as one instead. */
+		.creator-picker {
+			overflow-y: auto;
+			overscroll-behavior: contain;
+		}
+
+		.creator-picker > * {
+			flex: none;
+		}
+
+		/* Cancel and Use author side by side need about 10.75rem, more than the footer holds at 200% on a phone (9.2rem at
+		   390px): Use author ran 10px out of the dialog. */
+		.creator-picker-actions {
+			min-width: 0;
+			flex-wrap: wrap;
+			justify-content: flex-end;
+		}
+
+		/* Create and use profile is wider than the footer at 360px and 200%: a label wraps between its words beside its icon,
+		   which stays on the first line. As tall as before on one line: 0.625rem above and below a 1rem line is the 2.25rem
+		   the buttons set. */
+		.creator-picker-actions button {
+			height: auto;
+			padding-block: 0.625rem;
+			white-space: normal;
+			text-align: start;
+		}
+
+		.creator-picker-actions svg {
+			align-self: flex-start;
+			margin-block: calc((1lh - 15px) / 2);
+		}
+
+		/* An import's phases run down, not across: three side by side need 16.5rem, and ran out of the dialog. */
+		.phase-track {
+			flex-direction: column;
+			align-items: flex-start;
+			gap: 0.25rem;
+		}
+
+		/* The line between two phases stands under the first one's 1.5rem icon, through its middle. */
+		.phase-track-connector {
+			flex: none;
+			width: 1px;
+			min-width: 0;
+			height: 0.75rem;
+			margin-inline-start: calc(0.75rem - 0.5px);
+		}
+	}
 }

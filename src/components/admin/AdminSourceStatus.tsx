@@ -167,7 +167,7 @@ function Connector({ lit }: { lit: boolean }) {
 	return (
 		<span
 			aria-hidden
-			className={`h-px min-w-4 flex-1 transition-colors duration-500 motion-reduce:transition-none ${lit ? "bg-emerald-500/50" : "bg-black/10 dark:bg-white/10"}`}
+			className={`phase-track-connector h-px min-w-4 flex-1 transition-colors duration-500 motion-reduce:transition-none ${lit ? "bg-emerald-500/50" : "bg-black/10 dark:bg-white/10"}`}
 		/>
 	);
 }
@@ -188,7 +188,7 @@ function SearchFailed({ activity }: { activity: SourceStatus }) {
 function PhaseTrack({ activity }: { activity: SourceStatus }) {
 	const [importState, searchState, pdfState] = phaseStates(activity);
 	return (
-		<div className="flex items-center gap-2">
+		<div className="phase-track flex items-center gap-2">
 			<Phase label="Import records" icon={Database01Icon} state={importState} />
 			<Connector lit={importState === "done"} />
 			<Phase label="Update search" icon={Search01Icon} state={searchState} />
@@ -1115,7 +1115,7 @@ export function AdminSourceStatusDialog({
 			scrollBehavior="inside"
 			size="3xl"
 			hideCloseButton
-			classNames={{ base: "!my-4 !max-h-[calc(100dvh-2rem)] !max-w-[820px] overflow-hidden rounded-2xl" }}
+			classNames={{ base: "!my-4 !max-h-[calc(100dvh-2rem)] !max-w-[820px] overflow-hidden rounded-2xl", wrapper: "@container/modal-screen" }}
 		>
 			<ModalContent className="overflow-hidden">
 				{(close) =>
@@ -1124,11 +1124,11 @@ export function AdminSourceStatusDialog({
 						<div
 							className={`flex flex-col ${fills ? "h-[min(820px,calc(100dvh-2rem))]" : "max-h-[calc(100dvh-2rem)]"}`}
 						>
-							<ModalHeader className="flex shrink-0 items-center gap-3 px-5 py-4 font-normal sm:px-6">
+							<ModalHeader className="dialog-header-wraps flex shrink-0 items-center gap-3 px-5 py-4 font-normal sm:px-6">
 								<span className="grid size-11 shrink-0 place-items-center self-start rounded-xl bg-black/[0.04] dark:bg-white/[0.07]">
 									<SourceProviderIcon provider={source.provider} size={22} />
 								</span>
-								<div className="min-w-0 flex-1">
+								<div className="dialog-heading min-w-0 flex-1">
 									<h2 className="truncate text-lg font-semibold leading-6">{source.label}</h2>
 									<p className="mt-0.5 text-xs leading-4 text-black/50 dark:text-white/50">{sourceSubtitle(source)}</p>
 								</div>
@@ -1138,7 +1138,7 @@ export function AdminSourceStatusDialog({
 									variant="transparent"
 									size="xs"
 									onPress={close}
-									className="size-8 shrink-0 rounded-lg text-black/50 dark:text-white/50"
+									className="dialog-close size-8 shrink-0 rounded-lg text-black/50 dark:text-white/50"
 								>
 									<HugeiconsIcon icon={Cancel01Icon} size={18} />
 								</Button>
