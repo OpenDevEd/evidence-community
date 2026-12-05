@@ -585,14 +585,14 @@ function AuthorResult({
 			aria-pressed={selected}
 			disabled={busy}
 			onClick={() => onSelect(profile)}
-			className={`flex min-h-[66px] w-full items-center gap-3 rounded-xl p-3 text-left transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus ${selected ? "bg-accent/[0.085]" : "hover:bg-black/[0.03] dark:hover:bg-white/[0.035]"}`}
+			className={`creator-picker-result flex min-h-[66px] w-full items-center gap-3 rounded-xl p-3 text-left transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus ${selected ? "bg-accent/[0.085]" : "hover:bg-black/[0.03] dark:hover:bg-white/[0.035]"}`}
 		>
 			<CreatorAvatar
 				profile={profile}
 				className="size-10 self-start rounded-xl"
 				iconSize={19}
 			/>
-			<span className="min-w-0 flex-1">
+			<span className="creator-picker-result-text min-w-0 flex-1">
 				<TruncatedText
 					text={profile.name}
 					className="text-sm font-semibold text-black/80 dark:text-white/85"
