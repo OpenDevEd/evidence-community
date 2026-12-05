@@ -341,8 +341,24 @@ h6 {
 		/* Cancel and Use author side by side need about 10.75rem, more than the footer holds at 200% on a phone (9.2rem at
 		   390px): Use author ran 10px out of the dialog. */
 		.creator-picker-actions {
+			min-width: 0;
 			flex-wrap: wrap;
 			justify-content: flex-end;
+		}
+
+		/* Create and use profile is wider than the footer at 360px and 200%: a label wraps between its words beside its icon,
+		   which stays on the first line. As tall as before on one line: 0.625rem above and below a 1rem line is the 2.25rem
+		   the buttons set. */
+		.creator-picker-actions button {
+			height: auto;
+			padding-block: 0.625rem;
+			white-space: normal;
+			text-align: start;
+		}
+
+		.creator-picker-actions svg {
+			align-self: flex-start;
+			margin-block: calc((1lh - 15px) / 2);
 		}
 
 		/* An import's phases run down, not across: three side by side need 16.5rem, and ran out of the dialog. */
