@@ -17,7 +17,8 @@ vi.mock("@/i18n/routing", () => ({
 	Link: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => <a href={href} {...rest}>{children}</a>,
 }));
 
-const { EvidenceVerdict, VisualizeButton } = await import("@/components/pages/evidence/record-evidence");
+const { EvidenceRecords, EvidenceVerdict, VisualizeButton } = await import("@/components/pages/evidence/record-evidence");
+const { hasEvidenceMap } = await import("@/components/pages/evidence/server-data");
 const { GET } = await import("@/app/api/evidence/hits/route");
 
 // A checked meta-analysis in AIED, part of a chain.
@@ -27,7 +28,13 @@ let container: HTMLDivElement, root: Root;
 beforeEach(() => { container = document.createElement("div"); document.body.append(container); root = createRoot(container); });
 afterEach(() => { act(() => root.unmount()); container.remove(); });
 
-const render = (element: React.ReactElement) => act(async () => root.render(element));
+// As the layout draws them: the server says whether this library has the map, and the records come only where it does.
+const render = async (element: React.ReactElement) => {
+	const enabled = await hasEvidenceMap();
+	await act(async () => root.render(<EvidenceRecords enabled={enabled}>{element}</EvidenceRecords>));
+	// The records are a script of their own, which the first render waits for.
+	if (enabled) await act(() => vi.dynamicImportSettled());
+};
 
 describe("the evidence map in a library", () => {
 	it("shows a record's check and its Visualize button in AIED", async () => {
