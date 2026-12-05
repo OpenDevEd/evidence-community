@@ -1,13 +1,13 @@
 "use client";
 
+import { createContext, use, useContext, type ReactNode } from "react";
+import dynamic from "next/dynamic";
 import { useTranslations } from "next-intl";
 import { FlowchartIcon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@/components/icons/Hugeicon";
 import { Button } from "@/components/nextui/Button";
-import { useLibraryConfig } from "@/context/LibraryConfigProvider";
 import { Link } from "@/i18n/routing";
-import { libraryHost, VERDICTS } from "./data";
-import data from "./records.json";
+import { VERDICTS } from "./data";
 import { VerdictChip } from "./verdict-chip";
 import { VERDICT } from "./verdicts";
 
@@ -18,21 +18,44 @@ import { VERDICT } from "./verdicts";
  */
 export type EvidenceRecord = { verdict: number; chain: boolean; analysed?: number; analysedHere?: number; reviews?: number; other?: number };
 
-const records = data.records as Record<string, EvidenceRecord>;
+type Records = Record<string, EvidenceRecord>;
+
+/** The map's records in the library they were built for, and null in every other. */
+const RecordsContext = createContext<Records | null>(null);
+
+// The records are 165 KB of script, built for one library (AIED), and every library runs the same image. Imported at
+// the top of this file they went to every reader of every library with the first record card. So they are a script of
+// their own, asked for only where the library has the map.
+let asked: Promise<Records> | undefined;
+const loadRecords = () => (asked ??= import("./records.json").then((file) => file.default.records as Records));
+const Nothing = () => null;
+// Drawn for what it tells Next alone: a `dynamic()` rendered on the server puts its script among the page's preloads,
+// so the browser fetches the records beside the page's other scripts and the first cards have them.
+const PreloadRecords = dynamic(() => import("./records.json").then(() => Nothing));
 
 /**
- * Whether this library has the evidence map. Its data is built for one library (AIED) and every library runs the same image,
- * so the map, its buttons and its checks show only where the library's address matches the data's.
+ * Gives the record cards under it what the evidence map knows, in the library that has the map (`hasEvidenceMap`, which
+ * the server knows). The cards draw their checks on the first frame there, so the page waits for the records as it
+ * waited when they were part of its own script.
  */
+export function EvidenceRecords({ enabled, children }: { enabled: boolean; children: ReactNode }) {
+	return (
+		<RecordsContext value={enabled ? use(loadRecords()) : null}>
+			{enabled ? <PreloadRecords /> : null}
+			{children}
+		</RecordsContext>
+	);
+}
+
+/** Whether this library has the evidence map: its buttons and its checks show only there. */
 function useEvidenceMap() {
-	const { identity } = useLibraryConfig();
-	return libraryHost(identity.baseUrl) === data.host;
+	return useContext(RecordsContext) !== null;
 }
 
 /** What the map knows about a record of this library, or nothing in a library without the map. */
 export function useEvidenceRecord(key: string | undefined): EvidenceRecord | null {
-	const enabled = useEvidenceMap();
-	return enabled && key ? (records[key] ?? null) : null;
+	const records = useContext(RecordsContext);
+	return key ? (records?.[key] ?? null) : null;
 }
 
 /** The rating badge as a control: a ring in its ink on hover, and a focus ring of its own. */

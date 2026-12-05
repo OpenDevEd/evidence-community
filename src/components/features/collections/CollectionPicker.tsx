@@ -34,7 +34,7 @@ import { useDebounce } from "@/hooks/useDebounce";
 import { useReaderData } from "@/hooks/useReaderData";
 import { Link } from "@/i18n/routing";
 import { twMerge } from "@/lib/tw-merge";
-import { READER_COLLECTION_NAME_LIMIT } from "@/db/schema/tables/reader";
+import { READER_COLLECTION_NAME_LIMIT } from "@/lib/readers/collection-limits";
 import type { CollectionsPage, PickerCollection } from "@/lib/readers/data";
 import { PICKER_COLLECTIONS_PER_PAGE, pickerCollectionsKey } from "@/lib/readers/collection-pages";
 import { fetcher, setter } from "@/lib/utils";
