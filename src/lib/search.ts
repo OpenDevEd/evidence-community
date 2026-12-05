@@ -517,6 +517,24 @@ export async function getPublicFacets(
 	searchParams: Partial<inferParserType<typeof searchParamsLoader>>,
 ): Promise<SearchFacetsResult> {
 	const libraryConfig = await getLibraryConfig();
+	return readFacets(libraryConfig.revision, libraryConfig, searchParams);
+}
+
+/**
+ * The counts beside every filter, for a search and filters. The home, list and record pages each ask for them, and
+ * 98% of the asks repeat one already answered: 1.18 million requests for 22,773 addresses in the 15 days to
+ * 4 December 2026. So an answer is kept a minute per search and filters, as the response's own `s-maxage` asked of a
+ * cache in front that the communities don't have. A new record reaches the counts up to a minute late.
+ */
+async function readFacets(
+	_configRevision: string,
+	libraryConfig: LibraryServerConfig,
+	searchParams: Partial<inferParserType<typeof searchParamsLoader>>,
+): Promise<SearchFacetsResult> {
+	"use cache";
+	cacheLife({ revalidate: 60 });
+	// Cleared with every public record when an editor clears the public cache.
+	cacheTag("library");
 	const topicNodes = await resolveSearchTopicNodes(
 		searchParams,
 		libraryConfig,

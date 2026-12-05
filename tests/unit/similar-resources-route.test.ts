@@ -40,7 +40,7 @@ vi.mock("@/app/api/item/[key]/route", () => ({ getItem: vi.fn() }));
 vi.mock("@/lib/search-engines", () => ({ getSearchEngine: vi.fn(async () => ({ name: mocks.engine, search: mocks.engineSearch })) }));
 vi.mock("@/lib/meilisearch", () => ({
 	getMeilisearchForConfig: vi.fn(async () => ({
-		index: { search: mocks.search },
+		index: { searchSimilarDocuments: mocks.search },
 	})),
 }));
 
@@ -85,7 +85,8 @@ describe("Similar Resources route", () => {
 		};
 	});
 
-	it("searches with the shared embedder name and returns the hits", async () => {
+	it("asks Meilisearch for the records nearest this one's stored vector, never for a new embedding, and returns the hits", async () => {
+		mocks.config.content.tags.hidden = ["_internal"];
 		mocks.search.mockResolvedValue({
 			hits: [{ key: "ZYXWVUTS", title: "Radio lessons" }],
 			estimatedTotalHits: 1,
@@ -97,12 +98,22 @@ describe("Similar Resources route", () => {
 		expect(await response.json()).toMatchObject({
 			hits: [{ key: "ZYXWVUTS" }],
 		});
-		const options = mocks.search.mock.calls[0]?.[1] as {
-			hybrid: { embedder: string };
-			filter: string[];
-		};
-		expect(options.hybrid.embedder).toBe(PLATFORM_SEARCH_EMBEDDER);
-		expect(options.filter).toContain("key != ABCDEFGH");
+		const options = mocks.search.mock.calls[0]?.[0] as { id: string; embedder: string; filter: string[]; limit: number; q?: string };
+		expect(options).toMatchObject({ id: "ABCDEFGH", embedder: PLATFORM_SEARCH_EMBEDDER, limit: 6 });
+		// A text query is what makes Meilisearch call the embedder.
+		expect(options.q).toBeUndefined();
+		// Deleted records and records under a hidden tag stay out, as in every public list.
+		expect(options.filter).toEqual(expect.arrayContaining(["deleted != 1", 'tags NOT IN ["_internal"]']));
+		mocks.config.content.tags.hidden = [];
+	});
+
+	it("returns no records for one the index doesn't hold yet", async () => {
+		mocks.search.mockRejectedValue(meilisearchError("not_found_similar_id"));
+
+		const response = await request();
+
+		expect(response.status).toBe(200);
+		expect(await response.json()).toEqual({ hits: [] });
 	});
 
 	it("searches Elasticsearch near the record's stored vector, mixed with words from its description, leaving it out", async () => {

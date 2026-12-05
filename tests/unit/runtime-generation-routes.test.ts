@@ -75,6 +75,7 @@ import {
 } from "@/app/api/redirects/[...path]/route";
 import { schema } from "@/db/database-schema";
 import robots from "@/app/robots";
+import { GET as getFavicon } from "@/app/favicon.ico/route";
 import { GET as getIndexNowKey } from "@/app/indexnow-key.txt/route";
 import { indexNowKey } from "@/lib/indexnow";
 import sitemap, { generateSitemaps } from "@/app/sitemap";
@@ -160,6 +161,17 @@ describe("the IndexNow key file", () => {
 		// Off is the default: a test community must not answer for a key.
 		mocks.getLibraryConfig.mockResolvedValue(config());
 		expect((await getIndexNowKey()).status).toBe(404);
+	});
+});
+
+describe("/favicon.ico", () => {
+	it("sends a browser to the community's own icon, where it used to get the whole not-found page", async () => {
+		const library = config();
+		mocks.getLibraryConfig.mockResolvedValue(library);
+		const answer = await getFavicon();
+		expect(answer.status).toBe(307);
+		expect(answer.headers.get("location")).toBe(library.identity.assets.favicon);
+		expect(await answer.text()).toBe("");
 	});
 });
 

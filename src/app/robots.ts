@@ -13,6 +13,8 @@ const TRAINING_CRAWLERS = [
 	"anthropic-ai", "Claude-Web", "cohere-ai", "MistralAI-Training", "meta-externalagent", "GoogleOther", "AwarioSmartBot",
 	"AwarioRssBot", "Google-CloudVertexBot", "QualifiedBot", "Cotoyogi", "ICC-Crawler", "atlassian-bot", "FishBot",
 	"BorderxBot", "NavuBot", "SemrushBot-SWA", "WARDBot", "magpie-crawler", "KimiBot", "CitibotSiteCrawler",
+	// Not on Cloudflare's list: it says it crawls "to help build and improve Reflection AI's models" (reflection.ai/bot).
+	"Reflectionbot",
 ];
 
 export default async function robots(): Promise<MetadataRoute.Robots> {
