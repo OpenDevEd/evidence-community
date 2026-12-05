@@ -28,6 +28,8 @@ import PageFallback, { LoadPageFallback } from "@/components/pages/PageFallback"
 import { isEmailChannelEnabled } from "@/lib/nodemailer";
 import { homePlaceholderContent } from "@/components/pages/HomeRichText";
 import { intlLocale } from "@/i18n/intl-locale";
+import { EvidenceRecords } from "@/components/pages/evidence/record-evidence";
+import { hasEvidenceMap } from "@/components/pages/evidence/server-data";
 
 async function BaseContent({
 	children,
@@ -41,11 +43,12 @@ async function BaseContent({
 	storedConsent: string | null;
 }>) {
 	const config = await getLibraryConfig();
-	const [status, messages, t, signedIn] = await Promise.all([
+	const [status, messages, t, signedIn, evidenceMap] = await Promise.all([
 		getCachedStatus(),
 		getMessages(),
 		getTranslations({ locale, namespace: "ui" }),
 		getSignedInOpenScholarUser(await headers(), config),
+		hasEvidenceMap(),
 	]);
 	// Only what other readers may see goes to the browser, and whether they have a role here, for the menu's Admin.
 	const reader = signedIn ? { id: signedIn.id, name: signedIn.name, image: signedIn.image } : null;
@@ -65,6 +68,8 @@ async function BaseContent({
 				    navbar AND the page so collections/params stay resident across
 				    navigation (no chip flash, no duplicate fetches). */}
 				<FiltersProvider>
+					{/* What the evidence map knows about each record, in the one library that has the map. */}
+					<EvidenceRecords enabled={evidenceMap}>
 					{/* The chat a public page opens about a publication, from a card or a link's preview. */}
 					<AskAboutHost>
 					<MainWrapper>
@@ -77,6 +82,7 @@ async function BaseContent({
 						</SiteChrome>
 					</MainWrapper>
 					</AskAboutHost>
+					</EvidenceRecords>
 				</FiltersProvider>
 			</Providers>
 		</NextIntlClientProvider>
