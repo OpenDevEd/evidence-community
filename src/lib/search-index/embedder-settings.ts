@@ -6,10 +6,12 @@ import type { LibraryServerConfig } from "@/config/library-config/schema";
 export type SearchEmbedderConfiguration =
 	LibraryServerConfig["search"]["embedder"];
 
-// Meilisearch reports a missing embedder with the first code and a failing
-// embedding provider with the second. Both mean "not ready", not a bug.
+// Meilisearch reports a missing embedder with the first code on a search and the
+// second on a request for similar records, and a failing embedding provider
+// with the third. All mean "not ready", not a bug.
 const EMBEDDER_NOT_READY_CODES = new Set([
 	"invalid_search_embedder",
+	"invalid_similar_embedder",
 	"vector_embedding_error",
 ]);
 

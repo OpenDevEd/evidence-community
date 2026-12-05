@@ -140,7 +140,7 @@ describe("Similar Resources route", () => {
 		expect((await request()).status).toBe(503);
 	});
 
-	it.each(["invalid_search_embedder", "vector_embedding_error"])(
+	it.each(["invalid_similar_embedder", "vector_embedding_error"])(
 		"answers 503 when Meilisearch reports %s",
 		async (code) => {
 			mocks.search.mockRejectedValue(meilisearchError(code));
