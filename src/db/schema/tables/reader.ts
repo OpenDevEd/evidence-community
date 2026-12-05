@@ -1,6 +1,7 @@
 import { relations, sql } from "drizzle-orm";
 import { boolean, check, index, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid, varchar } from "drizzle-orm/pg-core";
 
+import { READER_COLLECTION_DESCRIPTION_LIMIT, READER_COLLECTION_NAME_LIMIT } from "../../../lib/readers/collection-limits";
 import { item } from "./item";
 
 /** A saved record: removing the record removes it from bookmarks and collections. */
@@ -86,8 +87,7 @@ export const readerBookmark = pgTable("reader_bookmark", {
 	index("reader_bookmark_itemKey_idx").on(table.itemKey),
 ]);
 
-export const READER_COLLECTION_NAME_LIMIT = 24;
-export const READER_COLLECTION_DESCRIPTION_LIMIT = 200;
+export { READER_COLLECTION_DESCRIPTION_LIMIT, READER_COLLECTION_NAME_LIMIT };
 
 /** A reader's own collection. Only its owner sees a private one. */
 export const readerCollection = pgTable("reader_collection", {
