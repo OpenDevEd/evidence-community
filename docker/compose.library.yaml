@@ -26,10 +26,26 @@ x-search-networks: &search-networks
     - library-search
 
 # Every library on a host shares one systemd slice, which the host caps (16
-# cores, 64 GB on hetzner), so libraries reindexing at once slow each other
+# cores, 80 GB on hetzner), so libraries reindexing at once slow each other
 # down instead of starving the other services on the machine. Docker creates
-# the slice with no limits on a host that doesn't define it.
+# a slice with no limits on a host that doesn't define it.
 x-library-budget: &library-budget libraries.slice
+
+# Inside that slice the work nobody waits on has slices of its own, which
+# systemd nests under it by name. When the shared 16 cores ran out, every
+# container was held back alike: at 02:00 UTC on 5 December 2026, with every
+# community importing, Meilisearch took 7.9 cores and the workers 4.7, the
+# slice was held back in 299 of 300 periods, and pages took two to three times
+# as long. The host gives the workers 5 cores and search 8 (CPUQuota), so the
+# web servers always have 3 that neither can use up. Search keeps a slice apart
+# from the workers because pages wait on its answers, and its indexing shares
+# its process with them. A slice counts as one container when the host itself
+# is short of processors, so each has a weight to match what it holds
+# (CPUWeight: 2000 for search, as much as its containers had between them, and
+# 1000 for the workers, a quarter of what theirs had, which is what puts pages
+# first).
+x-library-background: &library-background libraries-background.slice
+x-library-search: &library-search libraries-search.slice
 
 services:
     web:
@@ -79,7 +95,7 @@ services:
             retries: 3
 
     search-indexer:
-        cgroup_parent: *library-budget
+        cgroup_parent: *library-background
         init: true
         image: "${RUNTIME_IMAGE:?runtime image digest is required}"
         pull_policy: missing
@@ -114,7 +130,7 @@ services:
         restart: unless-stopped
 
     source-sync:
-        cgroup_parent: *library-budget
+        cgroup_parent: *library-background
         init: true
         image: "${RUNTIME_IMAGE:?runtime image digest is required}"
         pull_policy: missing
@@ -138,7 +154,7 @@ services:
         restart: unless-stopped
 
     source-writeback:
-        cgroup_parent: *library-budget
+        cgroup_parent: *library-background
         init: true
         image: "${RUNTIME_IMAGE:?runtime image digest is required}"
         pull_policy: missing
@@ -159,7 +175,7 @@ services:
         restart: unless-stopped
 
     publication-worker:
-        cgroup_parent: *library-budget
+        cgroup_parent: *library-background
         init: true
         image: "${RUNTIME_IMAGE:?runtime image digest is required}"
         pull_policy: missing
@@ -186,7 +202,7 @@ services:
         restart: unless-stopped
 
     meilisearch:
-        cgroup_parent: *library-budget
+        cgroup_parent: *library-search
         init: true
         image: getmeili/meilisearch:v1.54
         environment:
