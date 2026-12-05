@@ -16,6 +16,10 @@ describe("vendored Zotero schema", () => {
 		expect(getZoteroItemTypes().size).toBe(40);
 	});
 
+	it("leaves out the upstream field names in 60 languages, which a record's page would download and never read", () => {
+		expect(getZoteroSchema()).not.toHaveProperty("locales");
+	});
+
 	it("exposes the fields and creator types for each item type", () => {
 		const book = getZoteroItemType("book");
 
