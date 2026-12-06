@@ -392,7 +392,7 @@ function NewCollectionRow({
 	const [name, setName] = useState("");
 	const [saving, setSaving] = useState(false);
 	const tile = (
-		<span aria-hidden className="flex h-[3.25rem] w-[4.5rem] shrink-0 items-center justify-center">
+		<span aria-hidden className="new-collection-tile flex h-[3.25rem] w-[4.5rem] shrink-0 items-center justify-center">
 			<span className="flex aspect-[3/4] w-9 items-center justify-center rounded-md border-2 border-dashed border-accent/50 text-accent">
 				<HugeiconsIcon icon={Add01Icon} className="size-4" />
 			</span>
@@ -419,9 +419,9 @@ function NewCollectionRow({
 	}
 	const trimmed = name.trim();
 	return (
-		<li>
+		<li className="@container/new-collection">
 			<form
-				className="flex h-16 items-center gap-3 px-2"
+				className="new-collection-form flex h-16 items-center gap-3 px-2"
 				onSubmit={(event) => {
 					event.preventDefault();
 					if (!trimmed || saving) return;
@@ -452,9 +452,9 @@ function NewCollectionRow({
 						event.stopPropagation();
 						setEditing(false);
 					}}
-					classNames={{ base: "flex-1", inputWrapper: "h-10 min-h-10" }}
+					classNames={{ base: "new-collection-name flex-1", inputWrapper: "h-10 min-h-10" }}
 				/>
-				<Button type="submit" color="accent" isDisabled={!trimmed} isLoading={saving} className="h-10 shrink-0 px-4 font-medium">
+				<Button type="submit" color="accent" isDisabled={!trimmed} isLoading={saving} className="new-collection-create h-10 shrink-0 px-4 font-medium">
 					{t("create")}
 				</Button>
 				<Tooltip content={t("cancel")}>
