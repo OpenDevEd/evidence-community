@@ -251,6 +251,40 @@ h6 {
 		}
 	}
 
+	/* A new collection's tile, name, Create and Cancel in one row left the name no room under 20rem: none at 320px and 16px
+	   at 360 at normal text, none at large text on a phone, where Create and Cancel also ran out of the dialog. There the
+	   tile, which only marks the row, goes: the name and Cancel share the first line, and Create takes the next, on the
+	   right. At normal text a phone of 390px or wider has a row of 20.75rem or more and keeps its one line. */
+	@container new-collection (width < 20rem) {
+		.new-collection-form {
+			height: auto;
+			flex-wrap: wrap;
+			row-gap: 0;
+			padding-block: 0.5rem;
+		}
+
+		/* Ends the first line. */
+		.new-collection-form::before {
+			content: "";
+			order: 1;
+			flex-basis: 100%;
+		}
+
+		.new-collection-form .new-collection-tile {
+			display: none;
+		}
+
+		.new-collection-name {
+			min-width: 0;
+		}
+
+		.new-collection-create {
+			order: 2;
+			margin-block-start: 0.5rem;
+			margin-inline-start: auto;
+		}
+	}
+
 	/* A file elsewhere's Open Document, under its page in a card under 12rem (SideCard, a phone at large text), is as wide
 	   as the card at most: its label wraps between its words beside its icon, which stays on the first line, rather than
 	   running out of the card (285px in 232 at 360px and 200%). At normal text a phone's card is wider than 12rem. */
@@ -362,9 +396,11 @@ h6 {
 		}
 
 		/* A result's name had about 12px beside its tile, paper count and check at 390px and 200% ("H..."): the three keep the
-		   first line, the count and check on the right, and the name and place take the row's width under them. */
+		   first line, the count and check on the right, and the name and place take the row's width under them, on as many
+		   lines as they need ("University of Camb..." on one). */
 		.creator-picker-result {
 			flex-wrap: wrap;
+			column-gap: 0.5rem;
 		}
 
 		.creator-picker-result-text {
@@ -372,7 +408,29 @@ h6 {
 			flex-basis: 100%;
 		}
 
+		.creator-picker-result-text [data-truncated-text] {
+			white-space: normal;
+			overflow-wrap: anywhere;
+		}
+
+		/* The count and check move as one, with half the gaps: at 360px a six-figure count pushed the check onto a line of its
+		   own. */
 		.creator-picker-result-text + * {
+			gap: 0.5rem;
+			margin-inline-start: auto;
+		}
+
+		/* The page number, Previous and Next need more than the picker's width (Next ran out of it at 390px and 200%, and was
+		   cut at 360): the buttons take the next line, on the right. */
+		.creator-picker-pager {
+			height: auto;
+			flex-wrap: wrap;
+			padding-block: 0.5rem;
+		}
+
+		.creator-picker-pager > :last-child {
+			flex-wrap: wrap;
+			justify-content: flex-end;
 			margin-inline-start: auto;
 		}
 

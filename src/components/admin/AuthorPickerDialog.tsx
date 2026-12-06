@@ -231,7 +231,7 @@ export function AuthorPickerDialog({
 										onManual={() => onManual(query.trim())}
 									/>
 								</div>
-								<div className="flex h-14 shrink-0 items-center justify-between gap-3 border-t border-black/[0.055] px-4 dark:border-white/[0.06]">
+								<div className="creator-picker-pager flex h-14 shrink-0 items-center justify-between gap-3 border-t border-black/[0.055] px-4 dark:border-white/[0.06]">
 									<span
 										className="text-xs tabular-nums text-black/50 dark:text-white/50"
 										aria-live="polite"
@@ -599,13 +599,15 @@ function AuthorResult({
 				/>
 				<ResultPlace profile={profile} />
 			</span>
-			{profile.index && <PaperCount papers={profile.index.papers} />}
-			<span
-				className={`grid size-5 shrink-0 place-items-center rounded-full ${selected ? "bg-accent text-white" : "border border-black/15 dark:border-white/15"}`}
-			>
-				{selected && (
-					<HugeiconsIcon icon={Tick01Icon} size={13} aria-hidden />
-				)}
+			<span className="flex shrink-0 items-center gap-3">
+				{profile.index && <PaperCount papers={profile.index.papers} />}
+				<span
+					className={`grid size-5 shrink-0 place-items-center rounded-full ${selected ? "bg-accent text-white" : "border border-black/15 dark:border-white/15"}`}
+				>
+					{selected && (
+						<HugeiconsIcon icon={Tick01Icon} size={13} aria-hidden />
+					)}
+				</span>
 			</span>
 		</button>
 	);
