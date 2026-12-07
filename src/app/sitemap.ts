@@ -1,4 +1,5 @@
 import { MetadataRoute } from "next";
+import { connection } from "next/server";
 import meilisearchClient from "@/lib/meilisearch";
 import config from "@/constants/config.json";
 import { routing } from "@/i18n/routing";
@@ -13,11 +14,9 @@ import { SITEMAP_SIZE } from "@/constants/misc";
 import { getPolicyLastModified } from "@/lib/policy-documents";
 import { getGapMaps } from "@/lib/gapmaps";
 
-// Sitemap shards render per-request so MeiliSearch is queried with the
-// runtime env, not the empty build env. generateSitemaps still runs at build
-// to enumerate shard ids — guarded below.
-export const dynamic = "force-dynamic";
-
+// Sitemap shards render per-request (`connection()` below) so MeiliSearch is
+// queried with the runtime env, not the empty build env. generateSitemaps still
+// runs at build to enumerate shard ids, guarded below.
 export async function generateSitemaps() {
 	if (!process.env.MEILISEARCH_HOST) {
 		return [{ id: 0 }];
@@ -30,6 +29,7 @@ export async function generateSitemaps() {
 export default async function sitemap(props: {
 	id: Promise<number>
 }): Promise<MetadataRoute.Sitemap> {
+	await connection();
 	if (!process.env.MEILISEARCH_HOST) {
 		return [];
 	}
