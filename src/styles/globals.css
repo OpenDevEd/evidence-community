@@ -285,6 +285,14 @@ h6 {
 		}
 	}
 
+	/* Before it opens, the same row's tile left "New collection" too little room under 14rem, a phone at large text ("New
+	   collecl" at 390px and 200%): the tile goes there too. At normal text a phone's row is 16.5rem or more. */
+	@container new-collection (width < 14rem) {
+		.new-collection-tile {
+			display: none;
+		}
+	}
+
 	/* A file elsewhere's Open Document, under its page in a card under 12rem (SideCard, a phone at large text), is as wide
 	   as the card at most: its label wraps between its words beside its icon, which stays on the first line, rather than
 	   running out of the card (285px in 232 at 360px and 200%). At normal text a phone's card is wider than 12rem. */
@@ -340,8 +348,9 @@ h6 {
 
 	/* On a screen under 20rem (a phone at large text: 12.2rem at 390px and 200%), a dialog's header left its title a few
 	   characters a line beside its tile and close button ("Pe..." in a source's status, "Choose" alone on a line in the
-	   creator picker). The tile and the close button keep the first line, and the title takes the width under them. At
-	   normal text every phone is 20rem or wider. */
+	   creator picker, "Save to..." in Save to collection). The tile and the close button keep the first line, and the
+	   title takes the width under them. At normal text every phone is 20rem or wider. The screen is every dialog's
+	   (DialogModal). */
 	@container modal-screen (width < 20rem) {
 		.dialog-header-wraps {
 			flex-wrap: wrap;
@@ -359,17 +368,6 @@ h6 {
 
 		.dialog-close {
 			margin-inline-start: auto;
-		}
-
-		/* The creator picker's header, search, results and footer ran past its foot, out of reach (Use author at 905px
-		   in a dialog ending at 828, at 390px and 200%): the dialog scrolls as one instead. */
-		.creator-picker {
-			overflow-y: auto;
-			overscroll-behavior: contain;
-		}
-
-		.creator-picker > * {
-			flex: none;
 		}
 
 		/* Cancel and Use author side by side need about 10.75rem, more than the footer holds at 200% on a phone (9.2rem at
@@ -448,6 +446,23 @@ h6 {
 			min-width: 0;
 			height: 0.75rem;
 			margin-inline-start: calc(0.75rem - 0.5px);
+		}
+	}
+}
+
+/* The creator picker's header, search, results and footer ran past its foot, out of reach, on a screen under 20rem
+   either way: Use author at 905px in a dialog ending at 828 at 390px and 200%, and every result below the dialog's foot
+   on a phone on its side (844 by 390 at 200%, 12.2rem tall). The dialog scrolls as one instead. At normal text every
+   phone is 20rem or more both ways, and from sm up both ways the picker is as it was. */
+@media (max-width: 639px), (max-height: 639px) {
+	@container modal-screen (width < 20rem) or (height < 20rem) {
+		.creator-picker {
+			overflow-y: auto;
+			overscroll-behavior: contain;
+		}
+
+		.creator-picker > * {
+			flex: none;
 		}
 	}
 }
