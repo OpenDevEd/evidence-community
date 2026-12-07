@@ -30,14 +30,14 @@ export default function GenericHeader({
 	return (
 		<ModalHeader
 			className={twMerge(
-				"@container/modal-header flex items-center justify-between gap-3",
+				"dialog-header-wraps @container/modal-header flex items-center justify-between gap-3",
 				classNames?.base,
 			)}
 		>
 			<SectionTitle
 				startContent={startContent}
 				className={twMerge(
-					"flex min-w-0 flex-1 items-center gap-2",
+					"dialog-heading flex min-w-0 flex-1 items-center gap-2",
 					classNames?.title,
 				)}
 			>
@@ -45,7 +45,7 @@ export default function GenericHeader({
 					{children}
 				</span>
 			</SectionTitle>
-			<div className="flex shrink-0 items-center gap-2">
+			<div className="dialog-close flex shrink-0 items-center gap-2">
 				{actions}
 				{onClose && (
 					<Button

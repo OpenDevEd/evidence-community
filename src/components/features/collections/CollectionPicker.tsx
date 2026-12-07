@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import useSWR, { useSWRConfig } from "swr";
 import { useTranslations } from "next-intl";
 import { DropdownItem, DropdownMenu, DropdownTrigger, ModalBody, ModalContent } from "@nextui-org/react";
@@ -333,7 +334,9 @@ function PickerControls({ search, onSearch, sort, onSort }: { search: string; on
 	const t = useTranslations("ui");
 	const sortLabel = (option: Sort) => (option === "recent" ? t("sortRecent") : t("sortName"));
 	return (
-		<div className="flex gap-2">
+		// Where the two don't fit side by side (a phone at large text: the sort ran out of the dialog at 320 and 360px and
+		// 200%), the sort takes the next line, on the right.
+		<div className="flex flex-wrap gap-2">
 			<Input
 				aria-label={t("searchCollections")}
 				placeholder={t("searchCollections")}
@@ -342,7 +345,7 @@ function PickerControls({ search, onSearch, sort, onSort }: { search: string; on
 				isClearable
 				clearButtonLabel={t("clearSearch")}
 				startContent={<HugeiconsIcon icon={Search01Icon} className="size-5 shrink-0 text-black/40 dark:text-white/40" aria-hidden />}
-				classNames={{ base: "flex-1" }}
+				classNames={{ base: "min-w-24 flex-1" }}
 			/>
 			<Dropdown placement="bottom-end">
 				<DropdownTrigger>
@@ -350,7 +353,7 @@ function PickerControls({ search, onSearch, sort, onSort }: { search: string; on
 						aria-label={t("sortCollections", { sort: sortLabel(sort) })}
 						startContent={<HugeiconsIcon icon={SORT_ICONS[sort]} className="size-5 shrink-0" aria-hidden />}
 						endContent={<HugeiconsIcon icon={ArrowDown01Icon} className="size-4 opacity-60" aria-hidden />}
-						className="h-auto min-w-0 shrink-0 gap-2 self-stretch px-3 font-medium"
+						className="ms-auto h-auto min-h-10 min-w-0 shrink-0 gap-2 self-stretch px-3 font-medium"
 					>
 						{/* On a phone the icon says it, so the search keeps its width. */}
 						<span className="max-sm:hidden">{sortLabel(sort)}</span>
@@ -391,6 +394,14 @@ function NewCollectionRow({
 	const [editing, setEditing] = useState(false);
 	const [name, setName] = useState("");
 	const [saving, setSaving] = useState(false);
+	const row = useRef<HTMLLIElement>(null);
+	// Focus moves to the name field and back to New collection by hand, as the row swaps them. The field's own autoFocus
+	// waited a frame after Enter on New collection, and by then the dialog had sent focus to Close: the typed name was
+	// lost, and the next space or Enter closed the dialog. Cancel, Escape and Create sent it to Close too.
+	const edit = (on: boolean) => {
+		flushSync(() => setEditing(on));
+		row.current?.querySelector<HTMLElement>(on ? "input" : "button")?.focus();
+	};
 	const tile = (
 		<span aria-hidden className="new-collection-tile flex h-[3.25rem] w-[4.5rem] shrink-0 items-center justify-center">
 			<span className="flex aspect-[3/4] w-9 items-center justify-center rounded-md border-2 border-dashed border-accent/50 text-accent">
@@ -400,14 +411,14 @@ function NewCollectionRow({
 	);
 	if (!editing) {
 		return (
-			<li>
+			<li ref={row} className="@container/new-collection">
 				<button
 					type="button"
 					disabled={disabled}
 					// What the reader searched for and didn't find is the name they likely want.
 					onClick={() => {
 						setName(initialName.slice(0, READER_COLLECTION_NAME_LIMIT));
-						setEditing(true);
+						edit(true);
 					}}
 					className="flex h-16 w-full items-center gap-3 rounded-xl px-2 text-start font-medium text-accent outline-none hover:bg-black/[0.04] focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-default dark:hover:bg-white/[0.06]"
 				>
@@ -419,7 +430,7 @@ function NewCollectionRow({
 	}
 	const trimmed = name.trim();
 	return (
-		<li className="@container/new-collection">
+		<li ref={row} className="@container/new-collection">
 			<form
 				className="new-collection-form flex h-16 items-center gap-3 px-2"
 				onSubmit={(event) => {
@@ -428,8 +439,8 @@ function NewCollectionRow({
 					setSaving(true);
 					void onCreate(trimmed)
 						.then(() => {
-							setEditing(false);
 							setName("");
+							edit(false);
 						})
 						.catch((error: unknown) => {
 							console.error(error);
@@ -440,7 +451,6 @@ function NewCollectionRow({
 			>
 				{tile}
 				<Input
-					autoFocus
 					aria-label={t("collectionNameLabel")}
 					placeholder={t("collectionNameLabel")}
 					maxLength={READER_COLLECTION_NAME_LIMIT}
@@ -450,7 +460,7 @@ function NewCollectionRow({
 						// Escape leaves the name field, not the whole dialog.
 						if (event.key !== "Escape") return;
 						event.stopPropagation();
-						setEditing(false);
+						edit(false);
 					}}
 					classNames={{ base: "new-collection-name flex-1", inputWrapper: "h-10 min-h-10" }}
 				/>
@@ -458,7 +468,7 @@ function NewCollectionRow({
 					{t("create")}
 				</Button>
 				<Tooltip content={t("cancel")}>
-					<Button isIconOnly variant="transparent" aria-label={t("cancel")} onPress={() => setEditing(false)} className="h-10 w-10 shrink-0">
+					<Button isIconOnly variant="transparent" aria-label={t("cancel")} onPress={() => edit(false)} className="h-10 w-10 shrink-0">
 						<HugeiconsIcon icon={Cancel01Icon} className="size-5" aria-hidden />
 					</Button>
 				</Tooltip>

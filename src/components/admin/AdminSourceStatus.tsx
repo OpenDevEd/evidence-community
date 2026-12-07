@@ -1115,7 +1115,7 @@ export function AdminSourceStatusDialog({
 			scrollBehavior="inside"
 			size="3xl"
 			hideCloseButton
-			classNames={{ base: "!my-4 !max-h-[calc(100dvh-2rem)] !max-w-[820px] overflow-hidden rounded-2xl", wrapper: "@container/modal-screen" }}
+			classNames={{ base: "!my-4 !max-h-[calc(100dvh-2rem)] !max-w-[820px] overflow-hidden rounded-2xl" }}
 		>
 			<ModalContent className="overflow-hidden">
 				{(close) =>

@@ -91,7 +91,7 @@ export function AuthorPickerDialog({
 			scrollBehavior="inside"
 			classNames={{
 				base: "!max-w-[820px] overflow-hidden rounded-2xl",
-				wrapper: "@container/modal-screen items-center",
+				wrapper: "items-center",
 			}}
 		>
 			<ModalContent className="creator-picker flex max-h-[calc(100dvh-32px)] flex-col">
