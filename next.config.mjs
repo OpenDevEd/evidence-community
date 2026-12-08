@@ -14,10 +14,9 @@ const nextConfig = {
 		staleTimes: {
 			dynamic: 30,
 		},
-		// Turbopack's dev server otherwise grows to several GB over a long
-		// session and the whole machine starts swapping; cap its in-memory
-		// graph so it evicts instead.
-		turbopackMemoryLimit: 2 * 1024 * 1024 * 1024,
+		// A build killed halfway leaves this cache corrupt, and every later build of that site fails on it
+		// ("Corrupted file *.sst"). The sites are rebuilt rarely, so they build cold.
+		turbopackFileSystemCacheForBuild: false,
 	},
 	reactCompiler: true,
 	images: {
