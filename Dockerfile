@@ -113,7 +113,9 @@ ENV BASE_URL=$BASE_URL \
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 
-RUN --mount=type=cache,target=/app/.next/cache \
+# One build cache per site: Next 16.5 keeps Turbopack's cache here, and the 17 sites build at once on one
+# BuildKit, so a shared mount corrupted it ("Corrupted file *.sst").
+RUN --mount=type=cache,id=next-build-${MEILI_INDEX},target=/app/.next/cache,sharing=locked \
 	npm run build
 
 FROM npm-deps-base AS prod-deps
