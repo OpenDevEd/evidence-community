@@ -13,23 +13,13 @@ import { itemReview } from "../../src/db/schema/review";
 import { item } from "../../src/db/schema/tables/item";
 import { importChecksOf } from "../../src/lib/admin/import-checks";
 import { completeNativePdfUpload, stageNativePdfUpload } from "../../src/lib/admin/native-file-service";
-import { runPdfImportCycle } from "../../src/lib/admin/pdf-import-reading";
+import { runPdfImportCycle as runWorkerCycle } from "../../src/lib/admin/pdf-import-reading";
 import { removeNativeItem } from "../../src/lib/admin/native-item-service";
 import { closePdfImport, commitPdfImport, confirmPdfImportUpload, failPdfImportUpload, pdfImportStatus, readPdfImportFile, startPdfImport } from "../../src/lib/admin/pdf-import-service";
 import { createPdf, MemoryFileStorage } from "../helpers/file-storage";
 import { withIsolatedPublicationDatabase } from "../helpers/isolated-publication-database";
 
 vi.mock("server-only", () => ({}));
-// Keep the worker's asynchronous polling and cancellation, but let idle readers
-// check again in 50 ms while these in-memory uploads finish.
-vi.mock("node:timers/promises", async (importOriginal) => {
-	const timers = await importOriginal<typeof import("node:timers/promises")>();
-	return {
-		...timers,
-		setTimeout: (ms: number, value: unknown, options?: import("node:timers").TimerOptions) =>
-			timers.setTimeout(ms === 2_000 ? 50 : ms, value, options),
-	};
-});
 // The AI read is the one outside service here; everything around it runs on a real database.
 const readImportPdf = vi.hoisted(() => vi.fn());
 vi.mock("../../src/lib/admin/pdf-import", () => ({ readImportPdf }));
@@ -39,6 +29,10 @@ const MAX_PDF_BYTES = 50 * 1024 * 1024;
 const config = { services: { storage: { maxPdfBytes: MAX_PDF_BYTES } } } as LibraryServerConfig;
 const pdfFile = (name: string) => ({ name, size: 1_000 });
 type Database = Parameters<typeof pdfImportStatus>[0];
+
+// In-memory uploads finish quickly. Only shorten the idle reader's polling interval.
+const runPdfImportCycle = (db: Database, storage: MemoryFileStorage, config: LibraryServerConfig) =>
+	runWorkerCycle(db, storage, config, undefined, 50);
 
 // The worker retries a failed attachment later; a test makes it due now.
 const dueNow = (db: Database, importId: string) => db.update(pdfImportFile).set({ nextAttemptAt: new Date(0) }).where(eq(pdfImportFile.importId, importId));

@@ -116,9 +116,9 @@ only a cache or container that belongs to this CI guest.
 
 Changes confined to the internal guidance in `.github/scripts/instructions-only.sh`
 run a whitespace check and the aggregate CI job. They never record a tested tree.
-On main that shortcut requires a release for the preceding commit. Automatic
-publication compares with the last published ancestor so a superseded code change
-still gets a release.
+On main both CI and automatic publication compare against the most recent
+published runtime ancestor. Consecutive guidance changes can skip the suite,
+but code from a superseded push must still pass CI and get a release.
 
 Other pull requests use two light runners and one runtime runner:
 

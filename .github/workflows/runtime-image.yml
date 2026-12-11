@@ -95,34 +95,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           RUNTIME_COMMIT: ${{ steps.release.outputs.commit }}
-        run: |
-          set -euo pipefail
-          releases="$(curl --fail --silent --show-error \
-            --header 'Accept: application/vnd.github+json' \
-            --header "Authorization: Bearer $GITHUB_TOKEN" \
-            --header 'X-GitHub-Api-Version: 2022-11-28' \
-            "https://api.github.com/repos/$GITHUB_REPOSITORY/releases?per_page=100")"
-          released=false
-          previous=""
-          for candidate in $(jq -r '.[].tag_name' <<< "$releases" \
-            | sed -n 's/^runtime-\([a-f0-9]\{40\}\)$/\1/p'); do
-            if [ "$candidate" = "$RUNTIME_COMMIT" ]; then
-              released=true
-              continue
-            fi
-            if git merge-base --is-ancestor "$candidate" "$RUNTIME_COMMIT" &&
-              { [ -z "$previous" ] || git merge-base --is-ancestor "$previous" "$candidate"; }; then
-              previous="$candidate"
-            fi
-          done
-          echo "released=$released" >> "$GITHUB_OUTPUT"
-          echo "commit=$previous" >> "$GITHUB_OUTPUT"
-          # Compare with what actually shipped. The immediately preceding push
-          # might have been cancelled before publication.
-          if [[ "$GITHUB_EVENT_NAME" == workflow_run && -n "$previous" ]] &&
-            bash .github/scripts/instructions-only.sh "$previous" "$RUNTIME_COMMIT"; then
-            echo "unchanged=true" >> "$GITHUB_OUTPUT"
-          fi
+        run: bash .github/scripts/runtime-release-base.sh "$RUNTIME_COMMIT" >> "$GITHUB_OUTPUT"
 
   publish:
     name: Publish runtime image

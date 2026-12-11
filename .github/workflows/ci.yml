@@ -74,7 +74,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         if: steps.lookup.outputs.passed != 'true'
         with:
-          fetch-depth: 0
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 0 }}
 
       - name: Check internal instructions
         id: instructions
@@ -86,12 +86,10 @@ jobs:
           set -euo pipefail
           if ! bash .github/scripts/instructions-only.sh "$BASE" "$GITHUB_SHA"; then exit 0; fi
           git diff --check "$BASE" "$GITHUB_SHA"
-          # A superseded push may still have code waiting for its first release.
-          # Only reuse a published base on main. Any lookup failure runs everything.
+          # Also check for unpublished code from an earlier push.
           if [[ "$GITHUB_EVENT_NAME" == push ]]; then
-            if ! curl -fsS -H "Authorization: Bearer $GITHUB_TOKEN" \
-              "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/releases/tags/runtime-$BASE" |
-              jq -e --arg base "$BASE" '.draft == false and .target_commitish == $base' >/dev/null; then
+            if ! comparison="$(bash .github/scripts/runtime-release-base.sh "$GITHUB_SHA")" ||
+              ! grep -qx 'unchanged=true' <<< "$comparison"; then
               exit 0
             fi
           fi
