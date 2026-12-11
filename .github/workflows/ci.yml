@@ -29,7 +29,8 @@ jobs:
   # tests; the runtime job still runs the full suite.
   tested:
     name: Tested tree
-    if: github.event_name == 'push'
+    # A larger PR cannot consist of the four allowlisted files. Let its jobs start immediately.
+    if: github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.changed_files <= 4 && github.event.pull_request.head.repo.full_name == github.repository)
     runs-on:
       - self-hosted
       - evidence-library-light
@@ -39,8 +40,10 @@ jobs:
       contents: read
     outputs:
       passed: ${{ steps.lookup.outputs.passed }}
+      instructions_only: ${{ steps.instructions.outputs.only }}
     steps:
       - name: Look for a passed pull request run of this tree
+        if: github.event_name == 'push'
         id: lookup
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -68,10 +71,36 @@ jobs:
           done
           echo "passed=$passed" >> "$GITHUB_OUTPUT"
 
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        if: steps.lookup.outputs.passed != 'true'
+        with:
+          fetch-depth: 0
+
+      - name: Check internal instructions
+        id: instructions
+        if: steps.lookup.outputs.passed != 'true'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if ! bash .github/scripts/instructions-only.sh "$BASE" "$GITHUB_SHA"; then exit 0; fi
+          git diff --check "$BASE" "$GITHUB_SHA"
+          # A superseded push may still have code waiting for its first release.
+          # Only reuse a published base on main. Any lookup failure runs everything.
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            if ! curl -fsS -H "Authorization: Bearer $GITHUB_TOKEN" \
+              "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/releases/tags/runtime-$BASE" |
+              jq -e --arg base "$BASE" '.draft == false and .target_commitish == $base' >/dev/null; then
+              exit 0
+            fi
+          fi
+          echo "only=true" >> "$GITHUB_OUTPUT"
+
   static-checks:
     name: Static checks
     needs: tested
-    if: ${{ !cancelled() && needs.tested.outputs.passed != 'true' && github.event_name != 'schedule' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    if: ${{ !cancelled() && needs.tested.outputs.instructions_only != 'true' && needs.tested.outputs.passed != 'true' && github.event_name != 'schedule' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on:
       - self-hosted
       - evidence-library-light
@@ -135,7 +164,7 @@ jobs:
   unit-tests:
     name: Unit tests
     needs: tested
-    if: ${{ !cancelled() && needs.tested.outputs.passed != 'true' && github.event_name != 'schedule' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    if: ${{ !cancelled() && needs.tested.outputs.instructions_only != 'true' && needs.tested.outputs.passed != 'true' && github.event_name != 'schedule' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on:
       - self-hosted
       - evidence-library-light
@@ -155,7 +184,7 @@ jobs:
     # and the browser tests tagged @smoke. main and the nightly run run every browser spec on
     # both libraries, so a push to main runs this even when its tree passed as a pull request.
     needs: tested
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    if: ${{ !cancelled() && needs.tested.outputs.instructions_only != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on:
       - self-hosted
       - evidence-library-runtime
@@ -292,11 +321,19 @@ jobs:
       - name: Require every CI lane to pass
         env:
           TESTED: ${{ needs.tested.outputs.passed }}
+          DETECTION: ${{ needs.tested.result }}
+          INSTRUCTIONS_ONLY: ${{ needs.tested.outputs.instructions_only }}
           STATIC_CHECKS: ${{ needs.static-checks.result }}
           UNIT_TESTS: ${{ needs.unit-tests.result }}
           RUNTIME: ${{ needs.runtime.result }}
         run: |
-          if [ "$TESTED" = true ]; then
+          test "$DETECTION" = success || test "$DETECTION" = skipped
+          if [ "$INSTRUCTIONS_ONLY" = true ]; then
+            test "$STATIC_CHECKS" = skipped
+            test "$UNIT_TESTS" = skipped
+            test "$RUNTIME" = skipped
+            exit 0
+          elif [ "$TESTED" = true ]; then
             echo "A pull request run already passed the static checks and unit tests on this tree."
           elif [ "$GITHUB_EVENT_NAME" = schedule ]; then
             echo "The nightly run checks what changes without a commit, so it runs the runtime job alone."
@@ -337,7 +374,7 @@ jobs:
 
       - name: Name the tested tree
         id: tree
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' && needs.tested.outputs.instructions_only != 'true'
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
@@ -350,7 +387,7 @@ jobs:
       # A record that can't be saved, such as when the organisation's artifact
       # storage is full, only makes the push run the full suite again.
       - name: Record the tested tree
-        if: github.event_name == 'pull_request'
+        if: steps.tree.outcome == 'success'
         continue-on-error: true
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:

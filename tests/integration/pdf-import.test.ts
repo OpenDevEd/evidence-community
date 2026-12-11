@@ -20,6 +20,16 @@ import { createPdf, MemoryFileStorage } from "../helpers/file-storage";
 import { withIsolatedPublicationDatabase } from "../helpers/isolated-publication-database";
 
 vi.mock("server-only", () => ({}));
+// Keep the worker's asynchronous polling and cancellation, but let idle readers
+// check again in 50 ms while these in-memory uploads finish.
+vi.mock("node:timers/promises", async (importOriginal) => {
+	const timers = await importOriginal<typeof import("node:timers/promises")>();
+	return {
+		...timers,
+		setTimeout: (ms: number, value: unknown, options?: import("node:timers").TimerOptions) =>
+			timers.setTimeout(ms === 2_000 ? 50 : ms, value, options),
+	};
+});
 // The AI read is the one outside service here; everything around it runs on a real database.
 const readImportPdf = vi.hoisted(() => vi.fn());
 vi.mock("../../src/lib/admin/pdf-import", () => ({ readImportPdf }));
@@ -380,7 +390,7 @@ test("doesn't approve a review someone else submitted after the PDF attached und
 		await runPdfImportCycle(db, storage, fullConfig);
 		await setItemPublishingChoice(db, itemKey, routeChoice(SEND.route), fullConfig);
 		await submitItemReview(db, itemKey, { role: "creator", userId: "user_creator" }, fullConfig);
-		await db.update(pdfImportFile).set({ nextAttemptAt: new Date(), sendState: "waiting" }).where(eq(pdfImportFile.importId, importId));
+		await db.update(pdfImportFile).set({ nextAttemptAt: new Date(0), sendState: "waiting" }).where(eq(pdfImportFile.importId, importId));
 		await runPdfImportCycle(db, storage, fullConfig);
 
 		const status = (await pdfImportStatus(db)).import!;

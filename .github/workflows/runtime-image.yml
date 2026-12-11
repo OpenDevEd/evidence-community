@@ -40,6 +40,7 @@ jobs:
       commit: ${{ steps.release.outputs.commit }}
       previous: ${{ steps.previous.outputs.commit }}
       released: ${{ steps.previous.outputs.released }}
+      unchanged: ${{ steps.previous.outputs.unchanged }}
     steps:
       - name: Check out repository history
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -116,10 +117,17 @@ jobs:
           done
           echo "released=$released" >> "$GITHUB_OUTPUT"
           echo "commit=$previous" >> "$GITHUB_OUTPUT"
+          # Compare with what actually shipped. The immediately preceding push
+          # might have been cancelled before publication.
+          if [[ "$GITHUB_EVENT_NAME" == workflow_run && -n "$previous" ]] &&
+            bash .github/scripts/instructions-only.sh "$previous" "$RUNTIME_COMMIT"; then
+            echo "unchanged=true" >> "$GITHUB_OUTPUT"
+          fi
 
   publish:
     name: Publish runtime image
     needs: select
+    if: needs.select.outputs.unchanged != 'true'
     runs-on:
       group: Evidence Library Release
       labels: evidence-library-release
@@ -207,7 +215,7 @@ jobs:
   notes:
     name: Write the release notes
     needs: select
-    if: needs.select.outputs.released != 'true'
+    if: needs.select.outputs.released != 'true' && needs.select.outputs.unchanged != 'true'
     runs-on:
       - self-hosted
       - evidence-library-light

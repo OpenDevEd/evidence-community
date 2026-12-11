@@ -114,7 +114,13 @@ only a cache or container that belongs to this CI guest.
 
 ## CI behavior
 
-A pull request uses two light runners and one runtime runner:
+Changes confined to the internal guidance in `.github/scripts/instructions-only.sh`
+run a whitespace check and the aggregate CI job. They never record a tested tree.
+On main that shortcut requires a release for the preceding commit. Automatic
+publication compares with the last published ancestor so a superseded code change
+still gets a release.
+
+Other pull requests use two light runners and one runtime runner:
 
 - `Static checks` installs dependencies, then runs Fallow, lint, the type check
   (TypeScript 7) and the generated-schema check at the same time. Fallow and ESLint
@@ -129,7 +135,8 @@ A pull request uses two light runners and one runtime runner:
   browser spec and the publication interface, with the Indigo browser suite in the
   background while the Amber checks run. A failed nightly run reopens or opens
   "[EL-15] Nightly CI fails on main". The database integration tests run beside
-  it against their own PostgreSQL container. The deployment checks (the repository
+  it against their own PostgreSQL container. Vitest migrates a fresh database once
+  per run and clones it for each case. The deployment checks (the repository
   Compose stack and a root-owned config) run on `main` and on pull requests that
   change a deployment file.
 
