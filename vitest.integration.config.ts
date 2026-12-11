@@ -57,7 +57,9 @@ export default defineConfig({
 			"tests/integration/pdf-import-read.test.ts",
             "tests/integration/source-restart.test.ts",
 		],
-		maxWorkers: 1,
+		globalSetup: ["./tests/helpers/isolated-publication-database.ts"],
+		// Two database workers overlap setup and I/O while leaving room for browser acceptance.
+		maxWorkers: 2,
 		// These run beside the runtime acceptance stack on the CI guest's 8 vCPUs, where a
 		// database round trip that takes a second alone can pass Vitest's default five.
 		testTimeout: 15_000,

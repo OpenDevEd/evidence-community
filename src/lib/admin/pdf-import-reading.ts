@@ -333,7 +333,7 @@ async function sendClaimed(db: Database, storage: EvidenceFileStorage, config: L
 }
 
 /** What a cycle's readers and attachers share: the worker's stop, their claims under way, and how many PDFs they are working on. */
-type Cycle = { claims: Set<Promise<unknown>>; signal: AbortSignal | undefined; working: number };
+type Cycle = { claims: Set<Promise<unknown>>; signal: AbortSignal | undefined; working: number; pollIntervalMs: number };
 
 /** Runs `work` on each PDF claimed for it until there is nothing left to claim; true when it did any. */
 async function drain(db: Database, waiting: ReturnType<typeof sql>, cycle: Cycle, work: (file: FileRow, token: string) => Promise<void>) {
@@ -370,7 +370,7 @@ async function claimInCycle(db: Database, waiting: ReturnType<typeof sql>, cycle
 		if (next) return next;
 		await Promise.allSettled(cycle.claims);
 		if (!cycle.working) return null;
-		await delay(LOOK_AGAIN_MS, undefined, { signal: cycle.signal }).catch(() => undefined);
+		await delay(cycle.pollIntervalMs, undefined, { signal: cycle.signal }).catch(() => undefined);
 	}
 	return null;
 }
@@ -382,9 +382,9 @@ async function claimInCycle(db: Database, waiting: ReturnType<typeof sql>, cycle
  * more give the imported drafts their PDFs. A failed read or attachment is
  * retried a few times, then shown as failed.
  */
-export async function runPdfImportCycle(db: Database, storage: EvidenceFileStorage, config: LibraryServerConfig, signal?: AbortSignal) {
+export async function runPdfImportCycle(db: Database, storage: EvidenceFileStorage, config: LibraryServerConfig, signal?: AbortSignal, pollIntervalMs = LOOK_AGAIN_MS) {
 	await removeLateImportFiles(db, storage).catch((error: unknown) => console.error("Removing closed imports' PDFs failed", error));
-	const cycle: Cycle = { claims: new Set(), signal, working: 0 };
+	const cycle: Cycle = { claims: new Set(), signal, working: 0, pollIntervalMs };
 	const done = await Promise.all([
 		...Array.from({ length: READ_AT_ONCE }, () => drain(db, TO_READ, cycle, (file, token) => readClaimed(db, storage, config, file, token, signal))),
 		...Array.from({ length: ATTACH_AT_ONCE }, () => drain(db, TO_ATTACH, cycle, (file, token) => attachClaimed(db, storage, config, file, token))),

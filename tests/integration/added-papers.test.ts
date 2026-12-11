@@ -521,7 +521,7 @@ it("tells Openscholar when a sent paper is approved or returned, until it answer
 		expect((await db.select().from(submissionStatusDelivery)).map((row) => row.attempts)).toEqual([1, 1]);
 
 		up = true;
-		await db.update(submissionStatusDelivery).set({ nextAttemptAt: new Date() });
+		await db.update(submissionStatusDelivery).set({ nextAttemptAt: new Date(0) });
 		await runSubmissionStatusCycle(db, config, undefined, openscholar);
 		expect(sent.map(({ itemKey, status, note, clerkUserId }) => ({ itemKey, status, note, clerkUserId })).sort((a, b) => String(a.status).localeCompare(String(b.status)))).toEqual([
 			{ itemKey: results[0]!.itemKey, status: "published", note: null, clerkUserId: "user_creator" },

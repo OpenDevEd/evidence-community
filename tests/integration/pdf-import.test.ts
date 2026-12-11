@@ -13,7 +13,7 @@ import { itemReview } from "../../src/db/schema/review";
 import { item } from "../../src/db/schema/tables/item";
 import { importChecksOf } from "../../src/lib/admin/import-checks";
 import { completeNativePdfUpload, stageNativePdfUpload } from "../../src/lib/admin/native-file-service";
-import { runPdfImportCycle } from "../../src/lib/admin/pdf-import-reading";
+import { runPdfImportCycle as runWorkerCycle } from "../../src/lib/admin/pdf-import-reading";
 import { removeNativeItem } from "../../src/lib/admin/native-item-service";
 import { closePdfImport, commitPdfImport, confirmPdfImportUpload, failPdfImportUpload, pdfImportStatus, readPdfImportFile, startPdfImport } from "../../src/lib/admin/pdf-import-service";
 import { createPdf, MemoryFileStorage } from "../helpers/file-storage";
@@ -29,6 +29,10 @@ const MAX_PDF_BYTES = 50 * 1024 * 1024;
 const config = { services: { storage: { maxPdfBytes: MAX_PDF_BYTES } } } as LibraryServerConfig;
 const pdfFile = (name: string) => ({ name, size: 1_000 });
 type Database = Parameters<typeof pdfImportStatus>[0];
+
+// In-memory uploads finish quickly. Only shorten the idle reader's polling interval.
+const runPdfImportCycle = (db: Database, storage: MemoryFileStorage, config: LibraryServerConfig) =>
+	runWorkerCycle(db, storage, config, undefined, 50);
 
 // The worker retries a failed attachment later; a test makes it due now.
 const dueNow = (db: Database, importId: string) => db.update(pdfImportFile).set({ nextAttemptAt: new Date(0) }).where(eq(pdfImportFile.importId, importId));
@@ -380,7 +384,7 @@ test("doesn't approve a review someone else submitted after the PDF attached und
 		await runPdfImportCycle(db, storage, fullConfig);
 		await setItemPublishingChoice(db, itemKey, routeChoice(SEND.route), fullConfig);
 		await submitItemReview(db, itemKey, { role: "creator", userId: "user_creator" }, fullConfig);
-		await db.update(pdfImportFile).set({ nextAttemptAt: new Date(), sendState: "waiting" }).where(eq(pdfImportFile.importId, importId));
+		await db.update(pdfImportFile).set({ nextAttemptAt: new Date(0), sendState: "waiting" }).where(eq(pdfImportFile.importId, importId));
 		await runPdfImportCycle(db, storage, fullConfig);
 
 		const status = (await pdfImportStatus(db)).import!;
