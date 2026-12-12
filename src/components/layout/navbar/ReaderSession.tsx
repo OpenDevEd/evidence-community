@@ -8,6 +8,7 @@ import { useSWRConfig } from "swr";
 import { toast } from "@/components/layout/Toast";
 import { useLibraryConfig, useLibraryFeature } from "@/context/LibraryConfigProvider";
 import { getPathname } from "@/i18n/routing";
+import { libraryStartPath } from "@/config/library-config/features";
 import { normalizePathname } from "@/lib/path";
 import { readerAuthClient } from "@/lib/readers/client";
 import { parseJoinStanding, type JoinStanding } from "@/lib/readers/join";
@@ -273,7 +274,8 @@ export const SUGGEST_PARAM = "suggest";
 
 export function useReaderSession() {
 	const serverReader = useContext(ServerReader);
-	const { siteUrl, sessionCookie } = useLibraryConfig().authentication.openScholar;
+	const { authentication, features } = useLibraryConfig();
+	const { siteUrl, sessionCookie } = authentication.openScholar;
 	const { data, isPending } = readerAuthClient.useSession();
 	const locale = useLocale();
 	const reader: Reader | null = isPending
@@ -295,7 +297,7 @@ export function useReaderSession() {
 		if (askAgain.get()) signIn.searchParams.set("prompt", "login");
 		window.location.assign(signIn);
 	};
-	const home = () => new URL(getPathname({ href: "/", locale }), window.location.origin).toString();
+	const home = () => new URL(getPathname({ href: libraryStartPath(features), locale }), window.location.origin).toString();
 	/** Signs out here, then of OpenScholar, whose sign-out page comes back to `back`. `say` leaves the notice for that page. */
 	const leave = async (back: string, say: boolean) => {
 		await readerAuthClient.signOut();

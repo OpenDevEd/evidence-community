@@ -32,7 +32,8 @@ type Arrangement = { width: number; step: number | "compact"; name: NameShown };
 const GAP = 24; // gap-6 in the bar, between links and between actions
 const LINK_ICON = 24; // size-6
 const LINK_ICON_GAP = 8; // gap-2
-const LINK_FONT = { size: 18, weight: 500 }; // text-lg font-medium
+const FONT_WEIGHT = 500; // font-medium on both the links and the name
+const LINK_SIZE = 18; // text-lg
 const SUBMENU_TRIGGER = 8 + 40; // gap-2, then the chevron button
 const MENU_BUTTON = 20; // the ☰ trigger, a size-5 icon with no padding
 const PHONE_MENU_BUTTON = 32; // the same trigger on a phone, with its padding
@@ -42,7 +43,7 @@ const AVATAR = 40; // md avatar
 const SIGN_IN_CHROME = 16 + 20 + 8 + 16; // px-4, icon, gap, px-4
 const LOGO_HEIGHT = 40; // xl:h-10
 const LOGO_MAX_WIDTH = 192; // max-w-logo-header (12rem)
-const NAME_FONT = { size: 24, weight: 500 }; // the name beside the logo: text-2xl font-medium
+const NAME_SIZE = 24; // text-2xl
 const NAME_GAP = 12; // the ps-3 before the name, which sets it apart from the logo
 /** Headroom for rounding and font rendering differences between browsers. */
 const SAFETY = 8;
@@ -296,7 +297,7 @@ export async function computeNavbarFit(
 ): Promise<NavbarFit | null> {
 	const body = config.theme.fonts.body;
 	if (body.source !== "google") return null;
-	const [alias, nameAlias] = await Promise.all([loadGoogleFont(body.family, LINK_FONT.weight), loadGoogleFont(body.family, NAME_FONT.weight)]);
+	const alias = await loadGoogleFont(body.family, FONT_WEIGHT);
 	if (!alias) {
 		console.warn("[navbar-fit] could not load the body font; using the fixed breakpoints", {
 			family: body.family,
@@ -304,9 +305,9 @@ export async function computeNavbarFit(
 		return null;
 	}
 	const context = createCanvas(1, 1).getContext("2d");
-	context.font = `${LINK_FONT.weight} ${LINK_FONT.size}px "${alias}"`;
+	context.font = `${FONT_WEIGHT} ${LINK_SIZE}px "${alias}"`;
 	const nameContext = createCanvas(1, 1).getContext("2d");
-	nameContext.font = `${NAME_FONT.weight} ${NAME_FONT.size}px "${nameAlias ?? alias}"`;
+	nameContext.font = `${FONT_WEIGHT} ${NAME_SIZE}px "${alias}"`;
 	const [t, ui, logo] = await Promise.all([
 		getTranslations({ locale, namespace: "nav" }),
 		getTranslations({ locale, namespace: "ui" }),

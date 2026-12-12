@@ -11,7 +11,7 @@ import { LibraryConfigProvider } from "@/context/LibraryConfigProvider";
 import { Link, useRouter } from "@/i18n/routing";
 import type { PlatformLocale } from "@/i18n/runtime";
 
-const navigation = vi.hoisted(() => ({ push: vi.fn() }));
+const navigation = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn(), prefetch: vi.fn() }));
 vi.mock("next/navigation", () => ({
 	useRouter: () => navigation,
 	usePathname: () => "/lib",
@@ -29,6 +29,18 @@ function NavigationControls() {
 	</>;
 }
 
+function HomeControls() {
+	const router = useRouter();
+	return <>
+		<Link href="/">Logo</Link>
+		<Link href="/?ref=menu#intro">Home</Link>
+		<Link href="/about">About</Link>
+		<button onClick={() => router.prefetch("/")}>Prefetch</button>
+		<button onClick={() => router.push({ pathname: "/", query: { ref: "menu" } })}>Open</button>
+		<button onClick={() => router.replace("/#intro", { scroll: false })}>Return</button>
+	</>;
+}
+
 describe("runtime library navigation", () => {
 	let container: HTMLDivElement;
 	let root: Root;
@@ -40,6 +52,30 @@ describe("runtime library navigation", () => {
 	afterEach(async () => {
 		await act(async () => root.unmount());
 		container.remove();
+	});
+
+	it.each([
+		{ homePage: false, base: "/fr/lib", anchor: "/fr/lib#intro" },
+		{ homePage: true, base: "/fr", anchor: "/fr/#intro" },
+	])("links straight to the localized start page with homePage=$homePage", async ({ homePage, base, anchor }) => {
+		const config = projectPublicLibraryConfig(libraryConfigSchema.parse({
+			...minimalLibraryConfig,
+			features: { homePage },
+			localization: { locales: ["en-GB", "fr"], defaultLocale: "en-GB" },
+		}));
+		await act(async () => root.render(
+			<LibraryConfigProvider config={config}>
+				<NextIntlClientProvider locale="fr" messages={{}} timeZone="UTC">
+					<HomeControls />
+				</NextIntlClientProvider>
+			</LibraryConfigProvider>,
+		));
+		expect(Array.from(container.querySelectorAll("a"), (link) => link.getAttribute("href")))
+			.toEqual([base, `${base}?ref=menu#intro`, "/fr/about"]);
+		for (const button of container.querySelectorAll("button")) await act(async () => button.click());
+		expect(navigation.prefetch).toHaveBeenLastCalledWith(base);
+		expect(navigation.push).toHaveBeenLastCalledWith(`${base}?ref=menu`);
+		expect(navigation.replace).toHaveBeenLastCalledWith(anchor, { scroll: false });
 	});
 
 	it.each<[PlatformLocale, PlatformLocale, string]>([

@@ -9,3 +9,8 @@ export function isLibraryFeatureEnabled(
 ) {
 	return features[feature];
 }
+
+/** The destination of the library root, including when the listing is its home. */
+export function libraryStartPath(features: LibraryFeatures) {
+	return isLibraryFeatureEnabled(features, "homePage") ? "/" : "/lib";
+}

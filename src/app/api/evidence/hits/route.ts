@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { connection, NextRequest, NextResponse } from "next/server";
 import { EVIDENCE_DATA, labelOfRecord } from "@/components/pages/evidence/data";
-import { hasEvidenceMap } from "@/components/pages/evidence/server-data";
+import { evidenceMetadata, hasEvidenceMap } from "@/components/pages/evidence/server-data";
 import { getPublicItemKeys, getPublicItemsByKeys } from "@/lib/search";
 import { readPublicRequest } from "@/lib/public-query";
 
@@ -16,10 +16,10 @@ let points: Promise<{ count: number; byKey: Map<string, number> }> | null = null
 function mapPoints() {
 	points ??= (async () => {
 		const dir = path.join(process.cwd(), "public", EVIDENCE_DATA);
-		const [keys, meta] = await Promise.all([readFile(path.join(dir, "keys.txt"), "utf8"), readFile(path.join(dir, "meta.json"), "utf8").then(JSON.parse)]);
+		const [keys, meta] = await Promise.all([readFile(path.join(dir, "keys.txt"), "utf8"), evidenceMetadata()]);
 		const byKey = new Map<string, number>();
 		for (let i = 0; i < keys.length / 8; i++) byKey.set(keys.slice(i * 8, i * 8 + 8), i);
-		return { count: meta.points as number, byKey };
+		return { count: meta.points, byKey };
 	})();
 	return points;
 }
