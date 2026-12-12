@@ -1,27 +1,59 @@
-import { and, asc, eq, or, sql } from "drizzle-orm";
+import { and, asc, eq, exists, or, sql } from "drizzle-orm";
 import type { Database } from "@/db/database-schema";
 import type { LibraryServerConfig } from "@/config/library-config/schema";
 import { publicationIdentifier, publicationSyncState } from "@/db/schema/publication";
-import type { BibliographicDoiInput } from "./bibliographic-doi";
+import { DOI_ATTACHMENT_TAG, type BibliographicDoiAttachment, type BibliographicDoiInput } from "./bibliographic-doi";
 import { buildPublicationIdentifierSummary, resolvePublicDoi } from "./publication-identifier-summary";
 import type { PublicationIdentifierSummary } from "./publication-display-adapter";
 import { item } from "@/db/schema/tables/item";
 import { itemToTag } from "@/db/schema/tables/itemToTag";
+import { itemTags } from "@/lib/item-tags";
 import { matchesItemKeys, publicItemVisibility } from "@/lib/public-item-visibility";
-import type { BibliographicDoiAttachment } from "./bibliographic-doi";
+
+type DoiRecord = BibliographicDoiInput & { key: string };
+
+/** Resolve the DOI shown on a public record, including its tagged files and
+ * confirmed deposits. Callers supply only parents they have checked for visibility. */
+export async function readPublicDois(
+	database: Pick<Database, "select">,
+	records: readonly DoiRecord[],
+	publication: LibraryServerConfig["services"]["publication"],
+	hiddenTags: readonly string[],
+) {
+	const [identifiers, attachments] = await Promise.all([
+		readPublicIdentifiers(database, records, publication),
+		readPublicDoiAttachments(database, records.map(record => record.key)),
+	]);
+	return new Map(records.map(({ key, DOI, extra }) => {
+		const publicationIdentifiers = identifiers.get(key);
+		return [key, {
+			publicationIdentifiers,
+			DOI: resolvePublicDoi({ DOI, extra, attachments: attachments.get(key), publicationIdentifiers }, hiddenTags),
+		}];
+	}));
+}
 
 /** Read only the published attachment metadata used to identify a DOI. */
-export async function readPublicDoiAttachments(database: Pick<Database, "select">, keys: readonly string[], hiddenTags: readonly string[]) {
+async function readPublicDoiAttachments(database: Pick<Database, "select">, keys: readonly string[]) {
 	const byParent = new Map<string, BibliographicDoiAttachment[]>();
 	if (!keys.length) return byParent;
-	const rows = await database.select({ parent: item.parentItem, url: item.url, tag: itemToTag.tagName })
-		.from(item).innerJoin(itemToTag, eq(itemToTag.itemKey, item.key))
-		.where(and(matchesItemKeys(item.parentItem, keys), publicItemVisibility(database, hiddenTags), eq(sql`lower(trim(${itemToTag.tagName}))`, "_r:doi")))
-		.prepare(`public_doi_attachments_${hiddenTags.length}`).execute();
+	const rows = await database.select({ parent: item.parentItem, url: item.url, tags: itemTags(item.key) })
+		.from(item)
+		.where(and(
+			matchesItemKeys(item.parentItem, keys),
+			publicItemVisibility(database, []),
+			// Only narrow the candidates here. resolveBibliographicDoi owns the exact
+			// tag match, including whitespace that PostgreSQL trim() leaves in place.
+			exists(database.select({ key: itemToTag.itemKey }).from(itemToTag).where(and(
+				eq(itemToTag.itemKey, item.key),
+				sql`strpos(lower(${itemToTag.tagName}), ${DOI_ATTACHMENT_TAG}) > 0`,
+			))),
+		))
+		.prepare("public_doi_attachments").execute();
 	for (const row of rows) {
 		if (!row.parent) continue;
 		const attachments = byParent.get(row.parent) ?? [];
-		attachments.push({ url: row.url, tags: [row.tag] });
+		attachments.push({ url: row.url, tags: row.tags });
 		byParent.set(row.parent, attachments);
 	}
 	return byParent;
@@ -30,7 +62,7 @@ export async function readPublicDoiAttachments(database: Pick<Database, "select"
 /** Batch-read current provider identifiers for records already checked for public access. */
 export async function readPublicIdentifiers(
 	database: Pick<Database, "select">,
-	records: readonly (BibliographicDoiInput & { key: string })[],
+	records: readonly DoiRecord[],
 	publication: LibraryServerConfig["services"]["publication"],
 ) {
 	const summaries = new Map<string, PublicationIdentifierSummary>();
@@ -99,8 +131,10 @@ export async function readPublicIdentifiers(
 	for (const record of records) {
 		const key = record.key;
 		const state = zenodoStateByItem.get(key);
+		const identifiers = identifiersByItem.get(key);
+		if (!identifiers && !state) continue;
 		const summary = buildPublicationIdentifierSummary({
-			identifiers: identifiersByItem.get(key) ?? [],
+			identifiers: identifiers ?? [],
 			bibliographicDoi: resolvePublicDoi(record),
 			zenodoState: state
 				? { ...state, environment: publication.zenodo.environment }

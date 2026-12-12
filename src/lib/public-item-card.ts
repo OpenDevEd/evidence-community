@@ -1,12 +1,11 @@
 import type { LibraryServerConfig } from "@/config/library-config/schema";
-import { readPublicDoiAttachments, readPublicIdentifiers } from "@/lib/publication/public-identifiers";
-import { resolvePublicDoi } from "@/lib/publication/publication-identifier-summary";
+import { readPublicDois } from "@/lib/publication/public-identifiers";
 import { matchesItemKeys, publicItemVisibility, publicParentVisibility } from "@/lib/public-item-visibility";
 import { and, eq, isNotNull, isNull, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import type { Database } from "@/db/database-schema";
 import { item } from "@/db/schema/tables/item";
-import { itemToTag } from "@/db/schema/tables/itemToTag";
+import { itemTags } from "@/lib/item-tags";
 import { publicFrontPdf } from "@/lib/attachment-visibility";
 import { publicTagRules } from "@/lib/tags";
 
@@ -21,7 +20,7 @@ function cardFiles(database: Reader, hiddenTags: readonly string[], file: CardFi
 		key: child.key, deleted: child.deleted, itemType: child.itemType, contentType: child.contentType,
 		linkMode: child.linkMode, url: child.url, PDFCoverPageImage: child.PDFCoverPageImage,
 		PDFCoverPageWidth: child.PDFCoverPageWidth, PDFCoverPageHeight: child.PDFCoverPageHeight,
-		tags: sql<string[]>`array(select ${itemToTag.tagName} from ${itemToTag} where ${itemToTag.itemKey} = ${child.key})`.as("tags"),
+		tags: itemTags(child.key),
 	}).from(child).where(and(
 		eq(child.parentItem, item.key),
 		file === "pdf" ? and(isNull(item.parentItem), eq(sql`lower(${child.contentType})`, "application/pdf")) :
@@ -64,11 +63,8 @@ export async function getPublicItemCards(
 		...cardFiles(database, rules.hidden, file),
 	}).from(item).where(and(matchesItemKeys(item.key, keys), publicParentVisibility(database, rules.hidden))).prepare(`card_files_${file}_${rules.hidden.length}`).execute();
 	if (!records.length) return [];
-	const [identifiers, doiAttachments] = await Promise.all([
-		readPublicIdentifiers(database, records, config.services.publication),
-		readPublicDoiAttachments(database, records.map(record => record.key), rules.hidden),
-	]);
-	return records.map(({ extra, sourceConnectionKey, licence, fileAccess, attachmentsData, ...card }) => {
+	const dois = await readPublicDois(database, records, config.services.publication, rules.hidden);
+	return records.map(({ extra: _extra, sourceConnectionKey, licence, fileAccess, attachmentsData, ...card }) => {
 		const pdf = publicFrontPdf({ sourceConnectionKey, licence, fileAccess, attachmentsData }, rules);
 		return {
 			...card,
@@ -79,7 +75,7 @@ export async function getPublicItemCards(
 				PDFCoverPageWidth: pdf.PDFCoverPageWidth,
 				PDFCoverPageHeight: pdf.PDFCoverPageHeight,
 			}),
-			DOI: resolvePublicDoi({ ...card, extra, attachments: doiAttachments.get(card.key), publicationIdentifiers: identifiers.get(card.key) }),
+			DOI: dois.get(card.key)!.DOI,
 		};
 	});
 }

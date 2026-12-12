@@ -3,6 +3,7 @@ import { normalizeDoi } from "@/lib/doi";
 export type BibliographicDoiAttachment = {
 	url?: string | null;
 	tags?: readonly string[] | null;
+	deleted?: number | null;
 };
 
 export type BibliographicDoiInput = {
@@ -40,7 +41,7 @@ export type BibliographicDoiResolution =
 			conflicts: readonly BibliographicDoiConflict[];
 	  };
 
-const DOI_ATTACHMENT_TAG = "_r:doi";
+export const DOI_ATTACHMENT_TAG = "_r:doi";
 const ZENODO_DOI_PATTERN = /^10\.(?:5281|5072)\/zenodo\.\d+$/iu;
 
 export function isZenodoDoi(doi: string) {

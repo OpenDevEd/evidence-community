@@ -25,8 +25,8 @@ it("finds a named institution's ROR and country, a cited record's DOI in its tag
 			`INSERT INTO "item" ("key", "sourceConnectionKey", "sourceRecordKey", "itemType", "parentItem", "revision", "title", "url", "deleted")
 			 VALUES ('CITEDATT', 'native', 'CITEDATT', 'Attachment', 'CITEDAAA', 1, 'DOI', 'https://doi.org/10.1000/cited.1', 0)`,
 		);
-		await client.query(`INSERT INTO "tag" ("name") VALUES ('_r:doi')`);
-		await client.query(`INSERT INTO "itemToTag" ("itemKey", "tagName") VALUES ('CITEDATT', '_r:doi')`);
+		await client.query(`INSERT INTO "tag" ("name") VALUES (E'\\t_R:DOI ')`);
+		await client.query(`INSERT INTO "itemToTag" ("itemKey", "tagName") VALUES ('CITEDATT', E'\\t_R:DOI ')`);
 		await client.query(`INSERT INTO "itemLink" ("fromKey", "toKey", "kind", "origin") VALUES ('PUBEXTAA', 'CITEDAAA', 'cites', 'manual'), ('MINTEDAA', 'PUBEXTAA', 'related', 'manual')`);
 		await client.query(
 			`INSERT INTO "publicationTarget" ("itemKey", "provider", "environment", "identifierPolicy", "requestedBy") VALUES ('MINTEDAA', 'zenodo', 'sandbox', 'mint-zenodo', 'test')`,

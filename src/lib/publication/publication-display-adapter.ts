@@ -5,6 +5,7 @@ import {
 import { normalizeDoi } from "@/lib/doi";
 
 import {
+	DOI_ATTACHMENT_TAG,
 	isZenodoDoi,
 	resolveBibliographicDoi,
 	type BibliographicDoiInput,
@@ -49,7 +50,7 @@ export function isIdentifierAttachment(attachment: {
 	return Boolean(
 		attachment.tags?.some((tag) => {
 			const normalized = tag.trim().toLowerCase();
-			return normalized === "_r:doi" || ZENODO_RECORD_TAGS.has(normalized);
+			return normalized === DOI_ATTACHMENT_TAG || ZENODO_RECORD_TAGS.has(normalized);
 		}),
 	);
 }
@@ -146,7 +147,7 @@ function parseImportedZenodoIdentifiers(
 		const tags = new Set(
 			(attachment.tags ?? []).map((tag) => tag.trim().toLowerCase()),
 		);
-		if (tags.has("_r:doi")) {
+		if (tags.has(DOI_ATTACHMENT_TAG)) {
 			const doi = normalizeDoi(attachment.url);
 			if (doi && isZenodoDoi(doi)) {
 				identifiers.versionDoi ??= doi;
