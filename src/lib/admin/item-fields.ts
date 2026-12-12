@@ -1,5 +1,6 @@
 import { isCanonicalRecordKey } from "@opendeved/evidence-library-core";
 import { describeZoteroItemTypeFields } from "@opendeved/evidence-library-core/zotero-schema";
+import { EXCLUDED_ITEM_TYPES } from "@/constants/items";
 import {
 	ADMIN_ANNOTATION_TYPES,
 	utf8ByteLength,
@@ -30,11 +31,10 @@ export const ADMIN_SHARED_PAYLOAD_FIELDS = new Set([
 export const ITEM_LINK_PAYLOAD_KINDS = ["cites", "related"] as const;
 export const MAX_ITEM_LINKS_PER_KIND = 500;
 
-const PARENT_CAPABLE_ITEM_TYPES = new Set(["annotation", "attachment", "note"]);
 // Attachments, notes and annotations always belong to a record. None of
 // them is a record of its own: not creatable from the New item list, and
 // not listed in the public library on its own.
-export const PARENT_REQUIRED_ITEM_TYPES = new Set(["annotation", "attachment", "note"]);
+const PARENT_REQUIRED_ITEM_TYPES = new Set(EXCLUDED_ITEM_TYPES.map((type) => type.toLowerCase()));
 
 export function adminSharedPayloadFieldsForZoteroItemType(definition: {
 	creatorTypes: readonly unknown[];
@@ -43,7 +43,7 @@ export function adminSharedPayloadFieldsForZoteroItemType(definition: {
 	const fields = new Set(ADMIN_SHARED_PAYLOAD_FIELDS);
 	if (!isTopLevelAdminItemType(definition.itemType)) { fields.delete("countryFocus"); fields.delete("openAccess"); fields.delete("studyType"); fields.delete("licence"); fields.delete("fileAccess"); fields.delete("topics"); }
 	if (definition.creatorTypes.length === 0) fields.delete("creators");
-	if (!PARENT_CAPABLE_ITEM_TYPES.has(definition.itemType.toLowerCase())) {
+	if (!PARENT_REQUIRED_ITEM_TYPES.has(definition.itemType.toLowerCase())) {
 		fields.delete("parentItem");
 	}
 	return fields;

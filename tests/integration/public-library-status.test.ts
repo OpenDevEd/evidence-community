@@ -3,21 +3,23 @@ import { withIsolatedPublicationDatabase } from "../helpers/isolated-publication
 import { libraryConfigSchema } from "@/config/library-config/schema";
 import { maximalLibraryConfig } from "../fixtures/library-config";
 import { buildPublicLibraryKeysQuery, buildSitemapKeysQuery, countSitemapRecords, readPublicLibraryStatus, readSitemapKeys } from "@/lib/library-export-records";
+import { publicRecordCounter } from "@/lib/source-ingestion/source-status";
 
 vi.mock("server-only", () => ({}));
 
 it("counts exported publications and their latest update, excluding hidden and unpublished records", async () => {
 	const config = libraryConfigSchema.parse(maximalLibraryConfig);
-	config.content.tags.hidden = ["hidden"];
+	config.content.tags.hidden = ["HIDDEN"];
 	await withIsolatedPublicationDatabase(async (database, client) => {
 		expect(await readPublicLibraryStatus(database, config)).toEqual({ totalItems: 0, latestPublicationUpdatedAt: null });
 		const rows = [
-			["PUBAAAAA", "Report", null, 0, "2026-09-09T09:00:00Z"],
+			["PUBAAAAA", "Report", null, null, "2026-09-09T09:00:00Z"],
 			["PUBBBBBB", "Report", null, 0, "2026-09-10T15:30:00Z"],
 			["DELETEDD", "Report", null, 1, "2026-09-11T12:00:00Z"],
 			["CHILDDDD", "Attachment", "PUBAAAAA", 0, "2026-09-11T12:00:00Z"],
 			["NTEEEEEE", "Note", null, 0, "2026-09-11T12:00:00Z"],
 			["HIDDENNN", "Report", null, 0, "2026-09-11T12:00:00Z"],
+			["SCREENED", "Report", null, 0, "2026-09-11T12:00:00Z"],
 		];
 		for (const [key, itemType, parentItem, deleted, updatedAt] of rows) {
 			await client.query('INSERT INTO "itemIdentity" ("key", "sourceConnectionKey", "sourceRecordKey") VALUES ($1, \'native\', $1)', [key]);
@@ -25,7 +27,11 @@ it("counts exported publications and their latest update, excluding hidden and u
 		}
 		await client.query('INSERT INTO "tag" ("name") VALUES (\'Hidden\')');
 		await client.query('INSERT INTO "itemToTag" ("itemKey", "tagName") VALUES (\'HIDDENNN\', \'Hidden\')');
-		expect(await readPublicLibraryStatus(database, config)).toEqual({ totalItems: 2, latestPublicationUpdatedAt: new Date("2026-09-10T15:30:00Z") });
+		await client.query(`INSERT INTO "itemReading" ("itemKey", "studyType", "typeConfidence", "typedBy", "pooled", "region", "effects", "input", "contentHash", "questionSet", "model", "screenedOut")
+			VALUES ('SCREENED', 'review', 0.9, 'metadata', 0.6, 'UK', 0.2, 'abstract', 'test', 1, 'fixture', true)`);
+		const status = await readPublicLibraryStatus(database, config);
+		expect(status).toEqual({ totalItems: 2, latestPublicationUpdatedAt: new Date("2026-09-10T15:30:00Z") });
+		expect(await publicRecordCounter(database, { hiddenTags: config.content.tags.hidden })()).toBe(status.totalItems);
 		expect((await buildPublicLibraryKeysQuery(database, config, 250)).map(record => record.key)).toEqual(["PUBAAAAA", "PUBBBBBB"]);
 		// The sitemaps list only public records with an abstract: one that is blank once its markup is taken out counts as none.
 		await client.query('UPDATE "item" SET "abstractNote" = \'What the study found.\' WHERE "key" IN (\'PUBAAAAA\', \'HIDDENNN\')');

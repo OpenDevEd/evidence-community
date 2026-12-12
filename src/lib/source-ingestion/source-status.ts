@@ -18,20 +18,15 @@ import {
 	isNotNull,
 	isNull,
 	ne,
-	notExists,
-	notInArray,
-	or,
 	sql,
 } from "drizzle-orm";
 
 import type { Database } from "@/db/database-schema";
-import { itemReading } from "@/db/schema/readings";
 import { countScreeningGrades, readScreeningProgress, screeningStatuses, type ScreeningCounts, type ScreeningStatus } from "@/lib/readings/screening";
 import { itemFilePublication } from "@/db/schema/source";
 import { item } from "@/db/schema/tables/item";
-import { itemToTag } from "@/db/schema/tables/itemToTag";
 import { NATIVE_SOURCE_CONNECTION_KEY } from "@/lib/admin/constants";
-import { PARENT_REQUIRED_ITEM_TYPES } from "@/lib/admin/item-fields";
+import { publicParentVisibility } from "@/lib/public-item-visibility";
 
 import { SourceCredentialNotFoundError } from "./credentials";
 import { OpenAlexApiError } from "./openalex/client";
@@ -413,7 +408,7 @@ export async function readSourceStatuses(
 	},
 ): Promise<SourceStatus[]> {
 	const now = options.now ?? new Date();
-	const hiddenTags = options.hiddenTags.map((name) => name.toLowerCase());
+	const { hiddenTags } = options;
 	const screens = options.screening !== false;
 	const [sources, states, failedRows, issueRows, missedPdfRows, failedStageByKey, screening] =
 		await Promise.all([
@@ -609,40 +604,13 @@ export async function hasSourceActivity(database: Database, now = new Date()) {
 }
 
 /**
- * A record the public library shows, by the search projection's rule. Hidden tags come lowercased. "Not deleted" is
- * written on the column, which the planner has statistics for: as coalesce(deleted, 0) = 0 it expected one record in
- * two hundred to pass, and looked every record's links and readings up one at a time.
- */
-function isPublicRecord(database: Database, hiddenTags: string[]) {
-	return and(
-		or(isNull(item.deleted), eq(item.deleted, 0)),
-		isNull(item.parentItem),
-		notInArray(sql`lower(${item.itemType}::text)`, [...PARENT_REQUIRED_ITEM_TYPES]),
-		notExists(database.select({ itemKey: itemReading.itemKey }).from(itemReading).where(and(eq(itemReading.itemKey, item.key), eq(itemReading.screenedOut, true)))),
-		hiddenTags.length > 0
-			? notExists(
-					database
-						.select({ itemKey: itemToTag.itemKey })
-						.from(itemToTag)
-						.where(
-							and(
-								eq(itemToTag.itemKey, item.key),
-								inArray(sql`lower(${itemToTag.tagName})`, hiddenTags),
-							),
-						),
-				)
-			: undefined,
-	);
-}
-
-/**
  * Records each source has in the public library. Counted only for the sources
  * that show it: this reads every record.
  */
 async function countSearchable(
 	database: Database,
 	sourceKeys: string[],
-	hiddenTags: string[],
+	hiddenTags: readonly string[],
 ): Promise<Record<string, number>> {
 	if (sourceKeys.length === 0) return {};
 	const rows = await database
@@ -657,7 +625,7 @@ async function countSearchable(
 				inArray(itemSourceLink.sourceConnectionKey, sourceKeys),
 				// A record the source withdrew stays public through another source.
 				eq(itemSourceLink.remoteDeleted, false),
-				isPublicRecord(database, hiddenTags),
+				publicParentVisibility(database, hiddenTags),
 			),
 		)
 		.groupBy(itemSourceLink.sourceConnectionKey);
@@ -677,7 +645,7 @@ export function publicRecordCounter(
 	options: { hiddenTags: readonly string[]; now?: () => number },
 ) {
 	const now = options.now ?? Date.now;
-	const hiddenTags = options.hiddenTags.map((name) => name.toLowerCase());
+	const { hiddenTags } = options;
 	let last: { count: number; countedAt: number } | null = null;
 	return async () => {
 		if (!last || now() - last.countedAt >= SEARCHABLE_MAX_AGE_MS) {
@@ -685,7 +653,7 @@ export function publicRecordCounter(
 			const [row] = await database
 				.select({ count: sql<number>`count(*)::int` })
 				.from(item)
-				.where(isPublicRecord(database, hiddenTags));
+				.where(publicParentVisibility(database, hiddenTags));
 			last = { count: row?.count ?? 0, countedAt };
 		}
 		return last.count;

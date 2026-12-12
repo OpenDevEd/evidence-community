@@ -6,33 +6,42 @@ import { itemToTag } from "@/db/schema/tables/itemToTag";
 import { itemReading } from "@/db/schema/readings";
 import { EXCLUDED_ITEM_TYPES } from "@/constants/items";
 
-/**
- * Shared visibility for published parents and their attachments: not deleted, not tagged hidden, and not screened out by
- * the sources that hold it. `row` is the item table, or an alias of it when the visible row is not the outer one (an
- * attachment in a subquery).
- */
-export function publicItemVisibility(database: Pick<Database, "select">, hiddenTags: readonly string[], row: { deleted: AnyColumn; key: AnyColumn } = item) {
+type Reader = Pick<Database, "select">;
+type ItemRow = { deleted: AnyColumn; key: AnyColumn };
+type ParentRow = ItemRow & { itemType: AnyColumn; parentItem: AnyColumn };
+
+function passesTagsAndScreening(database: Reader, hiddenTags: readonly string[], row: ItemRow) {
 	return and(
-		sql`coalesce(${row.deleted}, 0) <> 1`,
 		hiddenTags.length ? notExists(database.select({ key: itemToTag.itemKey }).from(itemToTag).where(and(
 			eq(itemToTag.itemKey, row.key),
 			inArray(sql`lower(${itemToTag.tagName})`, hiddenTags.map(tag => tag.toLowerCase())),
 		))) : undefined,
-		notExists(database.select({ key: itemReading.itemKey }).from(itemReading).where(and(eq(itemReading.itemKey, row.key), eq(itemReading.screenedOut, true)))),
+		// Keep the partial index usable even when PostgreSQL shares the plan across requests.
+		notExists(database.select({ key: itemReading.itemKey }).from(itemReading).where(and(eq(itemReading.itemKey, row.key), sql`${itemReading.screenedOut}`))),
 	);
 }
 
+// Keep these comparisons on the columns. With coalesce PostgreSQL underestimated the number
+// of parents and checked screening one record at a time on a whole-library count.
+const notDeleted = (row: ItemRow) => sql`(${row.deleted} is null or ${row.deleted} <> 1)`;
 
-/** `row` is the item table, or an alias of it. */
-export function publicParentVisibility(
-	database: Pick<Database, "select">,
-	hiddenTags: readonly string[],
-	row: { deleted: AnyColumn; key: AnyColumn; itemType: AnyColumn; parentItem: AnyColumn } = item,
-) {
-	return and(publicItemVisibility(database, hiddenTags, row),
-		notInArray(sql`${row.itemType}::text`, EXCLUDED_ITEM_TYPES),
-		sql`coalesce(${row.parentItem}, '') = ''`,
-	);
+/** Published items including attachments. The row may be an alias in a subquery. */
+export function publicItemVisibility(database: Reader, hiddenTags: readonly string[], row: ItemRow = item) {
+	return and(notDeleted(row), passesTagsAndScreening(database, hiddenTags, row));
+}
+
+/** Apply to live parents. The sitemap selects those parents with its own index predicate. */
+export function passesPublicationFilters(database: Reader, hiddenTags: readonly string[], row: ParentRow = item) {
+	return and(passesTagsAndScreening(database, hiddenTags, row), isRecordType(row.itemType));
+}
+
+/** Attachments, notes and annotations are never records of their own. */
+export function isRecordType(column: AnyColumn) {
+	return notInArray(sql`${column}::text`, EXCLUDED_ITEM_TYPES);
+}
+
+export function publicParentVisibility(database: Reader, hiddenTags: readonly string[], row: ParentRow = item) {
+	return and(notDeleted(row), sql`(${row.parentItem} is null or ${row.parentItem} = '')`, passesPublicationFilters(database, hiddenTags, row));
 }
 
 /** The keys given that name a public record now, each once, in the order given: what the database says, which the search index follows a moment later. */

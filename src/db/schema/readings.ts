@@ -28,7 +28,9 @@ export const itemReading = pgTable("itemReading", {
 	model: text("model").notNull(),
 	readAt: timestamp("readAt", { withTimezone: true }).notNull().defaultNow(),
 	screenedOut: boolean("screenedOut").notNull().default(false),
-});
+}, (table) => [
+	index("itemReading_screened_out_idx").on(table.itemKey).where(sql`${table.screenedOut}`),
+]);
 
 /**
  * A record's grade against one screening source's subject: a score from 0 (not about it) to 3 (about it). It belongs

@@ -6,11 +6,12 @@ import {
 	sourceSyncRun,
 	sourceSyncState,
 } from "@opendeved/evidence-library-core";
-import { and, asc, DrizzleQueryError, eq, gt, inArray, isNull, ne, notInArray, sql } from "drizzle-orm";
+import { and, asc, DrizzleQueryError, eq, gt, inArray, isNull, ne, sql } from "drizzle-orm";
+import type { PgUpdateSetSource } from "drizzle-orm/pg-core";
 
 import type { Database } from "@/db/database-schema";
 import { item } from "@/db/schema/tables/item";
-import { PARENT_REQUIRED_ITEM_TYPES } from "@/lib/admin/item-fields";
+import { isRecordType } from "@/lib/public-item-visibility";
 
 import {
 	isSyncableSourceProvider,
@@ -373,6 +374,47 @@ export async function releaseWorkerLeases(database: Database, workerId: string, 
 	return released;
 }
 
+function runningRun(runId: number) {
+	return and(eq(sourceSyncRun.id, runId), eq(sourceSyncRun.status, "running"));
+}
+
+/** A heartbeat or completion belongs only to the run this worker claimed. */
+async function updateClaimedRun(
+	transaction: Transaction,
+	claimed: ClaimedRun,
+	workerId: string,
+	now: Date,
+	patch: PgUpdateSetSource<typeof sourceSyncState>,
+	end?: { outcome: { status: "succeeded"; result: SourceSyncResult }; lostLease?: never }
+		| { outcome: { status: "failed"; error: string }; lostLease: boolean },
+) {
+	const close = end && {
+		...(await changedRecordsPatch(transaction, claimed.runId)),
+		activeRunId: null,
+		leaseExpiresAt: null,
+		leaseOwner: null,
+	};
+	const [state] = await transaction
+		.update(sourceSyncState)
+		.set({ ...patch, ...close, updatedAt: now })
+		.where(and(
+			eq(sourceSyncState.sourceConnectionKey, claimed.connection.key),
+			eq(sourceSyncState.activeRunId, claimed.runId),
+			eq(sourceSyncState.leaseOwner, workerId),
+		))
+		.returning({ sourceConnectionKey: sourceSyncState.sourceConnectionKey });
+	if (!state && !end?.lostLease) throw new SourceLeaseLostError(claimed.connection.key);
+
+	const [run] = await transaction
+		.update(sourceSyncRun)
+		.set({ heartbeatAt: now, ...(end && { finishedAt: now, ...end.outcome }) })
+		.where(runningRun(claimed.runId))
+		.returning({ id: sourceSyncRun.id });
+	// A failed run may already have been closed as abandoned by another worker.
+	if (!run && end?.outcome.status !== "failed") throw new SourceLeaseLostError(claimed.connection.key);
+	return Boolean(run);
+}
+
 async function heartbeatRun(
 	options: SourceOrchestratorOptions,
 	claimed: ClaimedRun,
@@ -381,37 +423,7 @@ async function heartbeatRun(
 ) {
 	const now = (options.now ?? (() => new Date()))();
 	await options.database.transaction(async (transaction) => {
-		const [state] = await transaction
-			.update(sourceSyncState)
-			.set({
-				leaseExpiresAt: expiryFrom(now, leaseDurationMs),
-				updatedAt: now,
-			})
-			.where(
-				and(
-					eq(
-						sourceSyncState.sourceConnectionKey,
-						claimed.connection.key,
-					),
-					eq(sourceSyncState.activeRunId, claimed.runId),
-					eq(sourceSyncState.leaseOwner, workerId),
-				),
-			)
-			.returning({ sourceConnectionKey: sourceSyncState.sourceConnectionKey });
-		if (!state) {
-			throw new SourceLeaseLostError(claimed.connection.key);
-		}
-		const [run] = await transaction
-			.update(sourceSyncRun)
-			.set({ heartbeatAt: now })
-			.where(
-				and(
-					eq(sourceSyncRun.id, claimed.runId),
-					eq(sourceSyncRun.status, "running"),
-				),
-			)
-			.returning({ id: sourceSyncRun.id });
-		if (!run) throw new SourceLeaseLostError(claimed.connection.key);
+		await updateClaimedRun(transaction, claimed, workerId, now, { leaseExpiresAt: expiryFrom(now, leaseDurationMs) });
 	});
 }
 
@@ -429,8 +441,7 @@ async function countChangedRecords(transaction: Transaction, runId: number) {
 				eq(outbox.sourceSyncRunId, runId),
 				eq(outbox.entityType, "item"),
 				isNull(item.parentItem),
-				// Attachments, notes and annotations are not records of their own.
-				notInArray(sql`lower(${item.itemType}::text)`, [...PARENT_REQUIRED_ITEM_TYPES]),
+				isRecordType(item.itemType),
 			),
 		);
 	return row?.changed ?? 0;
@@ -450,51 +461,13 @@ async function finishRunSucceeded(
 ) {
 	const now = (options.now ?? (() => new Date()))();
 	await options.database.transaction(async (transaction) => {
-		const changedPatch = await changedRecordsPatch(transaction, claimed.runId);
-		const [state] = await transaction
-			.update(sourceSyncState)
-			.set({
-				...changedPatch,
-				activeRunId: null,
-				consecutiveFailures: 0,
-				lastError: null,
-				lastErrorCode: null,
-				lastResult: result,
-				lastSuccessAt: now,
-				leaseExpiresAt: null,
-				leaseOwner: null,
-				updatedAt: now,
-			})
-			.where(
-				and(
-					eq(
-						sourceSyncState.sourceConnectionKey,
-						claimed.connection.key,
-					),
-					eq(sourceSyncState.activeRunId, claimed.runId),
-					eq(sourceSyncState.leaseOwner, workerId),
-				),
-			)
-			.returning({ sourceConnectionKey: sourceSyncState.sourceConnectionKey });
-		if (!state) {
-			throw new SourceLeaseLostError(claimed.connection.key);
-		}
-		const [run] = await transaction
-			.update(sourceSyncRun)
-			.set({
-				finishedAt: now,
-				heartbeatAt: now,
-				result,
-				status: "succeeded",
-			})
-			.where(
-				and(
-					eq(sourceSyncRun.id, claimed.runId),
-					eq(sourceSyncRun.status, "running"),
-				),
-			)
-			.returning({ id: sourceSyncRun.id });
-		if (!run) throw new SourceLeaseLostError(claimed.connection.key);
+		await updateClaimedRun(transaction, claimed, workerId, now, {
+			consecutiveFailures: 0,
+			lastError: null,
+			lastErrorCode: null,
+			lastResult: result,
+			lastSuccessAt: now,
+		}, { outcome: { status: "succeeded", result } });
 	});
 }
 
@@ -508,53 +481,13 @@ async function finishRunFailed(
 	const { code, message } = runFailure(error);
 	// Whether this process closed the run: false when another worker already closed it as abandoned.
 	return options.database.transaction(async (transaction) => {
-		const changedPatch = await changedRecordsPatch(transaction, claimed.runId);
-		const [state] = await transaction
-			.update(sourceSyncState)
-			.set({
-				...changedPatch,
-				activeRunId: null,
-				consecutiveFailures: sql`${sourceSyncState.consecutiveFailures} + 1`,
-				lastError: message,
-				lastErrorCode: code,
-				lastFailureAt: now,
-				lastResult: null,
-				leaseExpiresAt: null,
-				leaseOwner: null,
-				updatedAt: now,
-			})
-			.where(
-				and(
-					eq(
-						sourceSyncState.sourceConnectionKey,
-						claimed.connection.key,
-					),
-					eq(sourceSyncState.activeRunId, claimed.runId),
-					eq(sourceSyncState.leaseOwner, workerId),
-				),
-			)
-			.returning({ sourceConnectionKey: sourceSyncState.sourceConnectionKey });
-
-		const [run] = await transaction
-			.update(sourceSyncRun)
-			.set({
-				error: message,
-				finishedAt: now,
-				heartbeatAt: now,
-				status: "failed",
-			})
-			.where(
-				and(
-					eq(sourceSyncRun.id, claimed.runId),
-					eq(sourceSyncRun.status, "running"),
-				),
-			)
-			.returning({ id: sourceSyncRun.id });
-
-		if (!state && !(error instanceof SourceLeaseLostError)) {
-			throw new SourceLeaseLostError(claimed.connection.key);
-		}
-		return Boolean(run);
+		return updateClaimedRun(transaction, claimed, workerId, now, {
+			consecutiveFailures: sql`${sourceSyncState.consecutiveFailures} + 1`,
+			lastError: message,
+			lastErrorCode: code,
+			lastFailureAt: now,
+			lastResult: null,
+		}, { outcome: { status: "failed", error: message }, lostLease: error instanceof SourceLeaseLostError });
 	});
 }
 
@@ -582,9 +515,7 @@ async function reportRunProgress(
 			stage: pdfs ? "pdfs" : null,
 			...(pdfs ? { pdfsMissed: pdfs.missed } : {}),
 		})
-		.where(
-			and(eq(sourceSyncRun.id, runId), eq(sourceSyncRun.status, "running")),
-		);
+		.where(runningRun(runId));
 }
 
 async function heartbeatLoop(
