@@ -6,6 +6,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { openLibraryConfigProcess } from "../src/config/library-config/process";
 import { createPostgresDatabaseResource } from "../src/db/postgres";
 import { installProcessFetchAbortSignal } from "../src/lib/process-fetch-signal";
+import type { WorkerReportMode } from "../src/lib/worker-state-reporter";
 import { parseSearchIndexCommand } from "../src/lib/search-index/command";
 import { isIndexOnly } from "../src/lib/search-index/index-only";
 import {
@@ -24,6 +25,7 @@ import {
 	SearchOutboxAbortError,
 } from "../src/lib/search-index/consumer";
 import { embedderFingerprint } from "../src/lib/embedder";
+import { throwIfAborted } from "../src/lib/search-index/writer";
 import { createIndexNowNotifier } from "../src/lib/indexnow";
 import { indexHoldsTheRecords, openSearchWriter } from "../src/lib/search-index/engine-setup";
 import { readersEngineOnFailure, settleSearchEngine, switchRetryAt, type SettledEngine } from "../src/lib/search-index/engine-switch";
@@ -98,10 +100,10 @@ async function main() {
 	});
 	const writeWorkerState = async (
 		progress: SearchIndexWorkerProgress,
-		force = false,
+		mode: WorkerReportMode = "immediate",
 	) => {
 		try {
-			await reporter.report(progress, force);
+			await reporter.report(progress, mode);
 		} catch (error) {
 			if (error instanceof SearchIndexWorkerOwnershipLostError) {
 				ownershipLost = true;
@@ -112,7 +114,7 @@ async function main() {
 		}
 	};
 	const heartbeatTimer = setInterval(() => {
-		void writeWorkerState(reporter.current(), true).catch((error) => {
+		void writeWorkerState(reporter.current(), "immediate").catch((error) => {
 			console.error(
 				`Search index worker heartbeat failed: ${error instanceof Error ? error.message : error}`,
 			);
@@ -124,7 +126,7 @@ async function main() {
 		// The index holds an index-only library's records and the database doesn't, so a rebuild would empty it.
 		const leaveTheIndexAlone = async () => {
 			console.log("Search index: this library is index-only, so the worker leaves its index alone");
-			await writeWorkerState({ ...reporter.current(), stage: "idle" }, true);
+			await writeWorkerState({ ...reporter.current(), stage: "idle" });
 			if (command.watch && !abortController.signal.aborted) await once(abortController.signal, "abort");
 		};
 		if (isIndexOnly(config)) return await leaveTheIndexAlone();
@@ -153,7 +155,7 @@ async function main() {
 		try {
 			// The index says so itself, for a configuration that has lost the setting. Elasticsearch failing to answer takes
 			// the same path as failing below, which keeps readers on the engine that works.
-			if (await indexHoldsTheRecords(config)) return await leaveTheIndexAlone();
+			if (await indexHoldsTheRecords(config, abortController.signal)) return await leaveTheIndexAlone();
 			const setup = await ensureSearchIndex(writer, {
 				onMissing: async () => {
 					await setSearchIndexRebuildPending(
@@ -168,7 +170,7 @@ async function main() {
 			// "starting", which only needs the migrations and the library's index
 			// with its settings. The embedder and a rebuild can take many minutes
 			// on a large library; search answers from the existing index meanwhile.
-			await writeWorkerState({ ...reporter.current(), stage: "idle" }, true);
+			await writeWorkerState({ ...reporter.current(), stage: "idle" });
 			const prepared = await engine.prepare(abortController.signal);
 			embedderError = prepared.embedderError;
 			if (embedderError && prepared.indexHasRecords && (rebuildPending || command.rebuild)) {
@@ -196,7 +198,7 @@ async function main() {
 			if (!readersOn) throw error;
 			embedderError = `The switch to ${writer.engine} failed, so readers stay on ${readersOn}, which this worker keeps current: ${error instanceof Error ? `${error.name}: ${error.message}` : String(error)}`;
 			console.error(`Search index: ${embedderError}`);
-			await writeWorkerState({ ...reporter.current(), stage: "idle" }, true);
+			await writeWorkerState({ ...reporter.current(), stage: "idle" });
 			settled = { rebuilt: null, switchedFrom: null, oldIndexRemoved: false, readersOn };
 		}
 		// While a switch waits for its embedder or couldn't start, the worker ends at this time to try it again.
@@ -230,7 +232,6 @@ async function main() {
 				lastError: embedderError,
 				stage: "idle",
 			},
-			true,
 		);
 
 		let backlogRebuildFailed = false;
@@ -245,7 +246,6 @@ async function main() {
 					lastError: reporter.current().lastError ?? null,
 					stage: "projecting",
 				},
-				true,
 			);
 			const rebuilt = await rebuildForOutboxBacklog(
 				databaseResource.database,
@@ -268,12 +268,7 @@ async function main() {
 					try {
 						acknowledged = await rebuildLargeBacklog(plan.rebuild);
 					} catch (error) {
-						if (
-							error instanceof SearchOutboxAbortError &&
-							abortController.signal.aborted
-						) {
-							throw error;
-						}
+						throwIfAborted(abortController.signal);
 						backlogRebuildFailed = true;
 						console.error(
 							`Search index backlog rebuild failed; draining instead: ${error instanceof Error ? `${error.name}: ${error.message}` : error}`,
@@ -301,7 +296,7 @@ async function main() {
 										reporter.current().lastError ?? null,
 									stage: progress.stage,
 								},
-								progress.stage !== reporter.current().stage,
+								progress.stage === reporter.current().stage ? "progress" : "immediate",
 							);
 						} catch (error) {
 							if (error instanceof SearchOutboxAbortError)
@@ -321,8 +316,10 @@ async function main() {
 				});
 				// Records written while the embedder failed get their vectors once it answers again. A failure here
 				// leaves the drain's result standing; the next pass tries again.
-				const embedded = await current.embedMissing(abortController.signal).catch((error: unknown) => {
-					if (error instanceof SearchOutboxAbortError && abortController.signal.aborted) throw error;
+				const embedded = await current.embedMissing(abortController.signal, () =>
+					writeWorkerState(reporter.current(), "immediate"),
+				).catch((error: unknown) => {
+					throwIfAborted(abortController.signal);
 					console.error(`Search index: embedding records without a vector failed: ${error instanceof Error ? `${error.name}: ${error.message}` : error}`);
 					return 0;
 				});
@@ -345,7 +342,7 @@ async function main() {
 						}),
 						stage: "idle",
 					},
-					true,
+					"if-changed",
 				);
 				if (results.length > 0 || !command.watch) {
 					console.log(
@@ -361,12 +358,7 @@ async function main() {
 					);
 				}
 			} catch (error) {
-				if (
-					error instanceof SearchOutboxAbortError &&
-					abortController.signal.aborted
-				) {
-					break;
-				}
+				if (abortController.signal.aborted) break;
 				await writeWorkerState(
 					{
 						currentBatchProgress: null,
@@ -381,7 +373,7 @@ async function main() {
 								: String(error),
 						stage: "retrying",
 					},
-					true,
+					"if-changed",
 				);
 				console.error(error instanceof Error ? error.message : error);
 				if (!command.watch) throw error;
@@ -415,7 +407,6 @@ async function main() {
 							: String(error),
 					stage: "retrying",
 				},
-				true,
 			);
 		}
 		if (!abortController.signal.aborted && !ownershipLost) throw error;
@@ -436,7 +427,6 @@ async function main() {
 						lastError: reporter.current().lastError ?? null,
 						stage: "stopping",
 					},
-					true,
 				);
 				await stopSearchIndexWorker(
 					databaseResource.database,

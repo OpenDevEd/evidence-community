@@ -2,7 +2,7 @@ import { publicParentVisibility } from "@/lib/public-item-visibility";
 import { item } from "@/db/schema/tables/item";
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { and, eq, gt, gte, inArray, isNull, lt, lte, notInArray, sql, type SQL } from "drizzle-orm";
+import { and, eq, gt, gte, inArray, isNull, lt, lte, sql, type SQL } from "drizzle-orm";
 import type { LibraryServerConfig } from "@/config/library-config/schema";
 import type { Database, DatabaseTransaction } from "@/db/database-schema";
 import { notificationEdition, notificationItem, notificationState } from "@/db/schema/notifications";
@@ -36,7 +36,7 @@ const DIGEST_REACH_MS = 32 * 86_400_000;
 function uncovered(db: DatabaseTransaction, config: LibraryServerConfig, after: Date, window: NotificationWindow) {
   return and(
     publicParentVisibility(db, config.content.tags.hidden),
-    eq(notificationItem.eligible, true), notInArray(item.itemType, ["Attachment", "Note"]),
+    eq(notificationItem.eligible, true),
     isNull(window.stream === "digest" ? notificationItem.digestEditionId : notificationItem.hourlyEditionId),
     gt(notificationItem.firstPublishedAt, after), lte(notificationItem.firstPublishedAt, window.end),
   );
@@ -47,7 +47,7 @@ function uncovered(db: DatabaseTransaction, config: LibraryServerConfig, after: 
 function publishedIn(db: DatabaseTransaction, config: LibraryServerConfig, window: Pick<NotificationWindow, "start" | "end">) {
   const day = (date: Date) => date.toLocaleDateString("en-CA", { timeZone: config.notifications.schedule.timezone });
   return and(
-    publicParentVisibility(db, config.content.tags.hidden), notInArray(item.itemType, ["Attachment", "Note"]),
+    publicParentVisibility(db, config.content.tags.hidden),
     sql`${item.date} ~ '^\\d{4}-\\d{2}-\\d{2}'`, gte(item.date, day(window.start)), lt(item.date, day(window.end)),
   );
 }

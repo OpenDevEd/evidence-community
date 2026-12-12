@@ -7,8 +7,8 @@ vi.mock("@/config/library-config/server", () => ({ getLibraryConfig: async () =>
 	services: { search: { engine: "meilisearch" } },
 	citations: { enabled: state.enabled, showUrl: state.showUrl }, identity: { baseUrl: "https://library.example.org" },
 }) }));
-vi.mock("@/db", () => ({ getDatabaseForConfig: async () => ({}) }));
-vi.mock("@/lib/public-item-card", () => ({ getPublicItemCards: async () => {
+vi.mock("@/lib/library-export-records", () => ({ readCitationRecordsByKeys: async (_config: unknown, keys: string[]) => {
+	expect(keys).toEqual(["REPORT01"]);
 	if (state.fail) throw new Error("Database unavailable");
 	return [{ key: "REPORT01", itemType: "Report", title: state.title, date: "2025",
 		creators: [{ name: "UNICEF", creatorType: "author" }] }];

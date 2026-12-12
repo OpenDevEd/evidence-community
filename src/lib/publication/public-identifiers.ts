@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, or, sql } from "drizzle-orm";
+import { and, asc, eq, or, sql } from "drizzle-orm";
 import type { Database } from "@/db/database-schema";
 import type { LibraryServerConfig } from "@/config/library-config/schema";
 import { publicationIdentifier, publicationSyncState } from "@/db/schema/publication";
@@ -7,7 +7,7 @@ import { buildPublicationIdentifierSummary, resolvePublicDoi } from "./publicati
 import type { PublicationIdentifierSummary } from "./publication-display-adapter";
 import { item } from "@/db/schema/tables/item";
 import { itemToTag } from "@/db/schema/tables/itemToTag";
-import { publicItemVisibility } from "@/lib/public-item-visibility";
+import { matchesItemKeys, publicItemVisibility } from "@/lib/public-item-visibility";
 import type { BibliographicDoiAttachment } from "./bibliographic-doi";
 
 /** Read only the published attachment metadata used to identify a DOI. */
@@ -16,7 +16,8 @@ export async function readPublicDoiAttachments(database: Pick<Database, "select"
 	if (!keys.length) return byParent;
 	const rows = await database.select({ parent: item.parentItem, url: item.url, tag: itemToTag.tagName })
 		.from(item).innerJoin(itemToTag, eq(itemToTag.itemKey, item.key))
-		.where(and(inArray(item.parentItem, [...keys]), publicItemVisibility(database, hiddenTags), eq(sql`lower(trim(${itemToTag.tagName}))`, "_r:doi")));
+		.where(and(matchesItemKeys(item.parentItem, keys), publicItemVisibility(database, hiddenTags), eq(sql`lower(trim(${itemToTag.tagName}))`, "_r:doi")))
+		.prepare(`public_doi_attachments_${hiddenTags.length}`).execute();
 	for (const row of rows) {
 		if (!row.parent) continue;
 		const attachments = byParent.get(row.parent) ?? [];
@@ -48,8 +49,8 @@ export async function readPublicIdentifiers(
 			.from(publicationIdentifier)
 			.where(
 				and(
-					inArray(publicationIdentifier.itemKey, activeParentKeys),
-					eq(publicationIdentifier.isCurrent, true),
+					matchesItemKeys(publicationIdentifier.itemKey, activeParentKeys),
+					sql`${publicationIdentifier.isCurrent} = true`,
 					or(
 						and(
 							eq(publicationIdentifier.registrar, "crossref"),
@@ -66,7 +67,7 @@ export async function readPublicIdentifiers(
 				asc(publicationIdentifier.itemKey),
 				asc(publicationIdentifier.registrar),
 				asc(publicationIdentifier.role),
-			),
+			).prepare("public_identifiers").execute(),
 		database
 			.select({
 				itemKey: publicationSyncState.itemKey,
@@ -76,11 +77,11 @@ export async function readPublicIdentifiers(
 			.from(publicationSyncState)
 			.where(
 				and(
-					inArray(publicationSyncState.itemKey, activeParentKeys),
+					matchesItemKeys(publicationSyncState.itemKey, activeParentKeys),
 					eq(publicationSyncState.provider, "zenodo"),
 					eq(publicationSyncState.environment, publication.zenodo.environment),
 				),
-			),
+			).prepare("public_zenodo_state").execute(),
 	]);
 	const identifiersByItem = new Map<
 		string,

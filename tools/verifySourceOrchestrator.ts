@@ -35,6 +35,7 @@ import {
 import { writeSourceIngestionBatch } from "../src/lib/source-ingestion/transactional-writer";
 import { ZoteroApiError } from "../src/lib/source-ingestion/zotero/client";
 import { item } from "../src/db/schema/tables/item";
+import { itemReadingQueue } from "../src/db/schema/readings";
 
 const databaseUrl = process.env.DATABASE_URL_POST;
 if (!databaseUrl) throw new Error("DATABASE_URL_POST is required");
@@ -163,13 +164,15 @@ async function verify() {
 	const database = resource.database;
 	let blockedRunRelease: (() => void) | undefined;
 	let pausedExistingKeys: string[] = [];
+	const progressKeys = database
+		.select({ key: itemIdentity.key })
+		.from(itemIdentity)
+		.where(eq(itemIdentity.sourceConnectionKey, progressKey));
+	const finishReading = () => database.delete(itemReadingQueue).where(inArray(itemReadingQueue.itemKey, progressKeys));
 	// Imported items keep an identity row that blocks deleting their connection.
 	const clearProgressItems = async () => {
-		const keys = database
-			.select({ key: itemIdentity.key })
-			.from(itemIdentity)
-			.where(eq(itemIdentity.sourceConnectionKey, progressKey));
-		await database.delete(item).where(inArray(item.key, keys));
+		await database.delete(item).where(inArray(item.key, progressKeys));
+		await finishReading();
 		await database
 			.delete(itemIdentity)
 			.where(eq(itemIdentity.sourceConnectionKey, progressKey));
@@ -493,6 +496,7 @@ async function verify() {
 			tagged.length === 2,
 			`The import's search work was not tagged with its run: ${tagged.length}`,
 		);
+		await finishReading();
 		assert(await hasSourceActivity(database), "Waiting search work did not count as activity");
 		const searching = await statusOf();
 		assert(
@@ -617,7 +621,10 @@ async function verify() {
 		await database
 			.update(outbox)
 			.set({ processedAt: new Date() })
-			.where(and(isNull(outbox.processedAt), isNull(outbox.deadLetteredAt)));
+			.where(and(eq(outbox.entityType, "item"), inArray(outbox.entityKey, progressKeys), isNull(outbox.processedAt), isNull(outbox.deadLetteredAt)));
+		// The partial import queued reading as well as search work. Only the expired lease should remain.
+		assert(await hasSourceActivity(database), "Queued reading did not count as activity");
+		await finishReading();
 		assert(!(await hasSourceActivity(database)), "A dead worker's lease counted as activity");
 		await database
 			.update(sourceSyncState)

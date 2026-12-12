@@ -6,14 +6,11 @@ import { itemSourceLink, sourceConnection } from "@/db/schema/source";
 import { OPENALEX_WORK_PROVIDERS } from "@/lib/source-providers";
 import { topicAssociationDelivery, topicDeliveryConfiguration } from "@/db/schema/topics";
 import { getPublicItemCards } from "@/lib/public-item-card";
-import { readPublicItems } from "@/lib/search-index/projection";
 import { buildSiteUrl } from "@/lib/site-url";
-import { isVisiblePdfAttachment } from "@/lib/attachment-visibility";
 import { drainAssociationQueue, postOpenScholarAssociation, runAssociationDeliveryCycle, type AssociationJob } from "@/lib/publication/association-queue";
 import { topicAssociationBatchReceiptSchema, topicAssociationRequestSchema } from "./contract";
 
 type PublicCard = Awaited<ReturnType<typeof getPublicItemCards>>[number];
-type PublicRecord = Awaited<ReturnType<typeof readPublicItems>>[number];
 type TopicDelivery = ReturnType<typeof topicAssociationRequestSchema.parse>;
 
 type PublicPdf = {url: string; cover: string | null} | null;
@@ -40,10 +37,7 @@ const addressOf = (value: string | null | undefined, base: string) => {
  * The record's PDF and the picture of its first page, as its public page offers them: the PDF with a picture first. A
  * stored PDF is opened through the site's download route.
  */
-function publicPdfOf(record: PublicRecord | undefined, key: string, config: LibraryServerConfig): PublicPdf {
-  // As the record's page shows them: a stored PDF with its cover, or a PDF link its source published.
-  const pdfs = (record?.attachmentsData ?? []).filter(attachment => attachment.contentType?.toLowerCase() === "application/pdf" && isVisiblePdfAttachment(attachment));
-  const pdf = pdfs.find(attachment => attachment.PDFCoverPageImage) ?? pdfs[0];
+function publicPdfOf({pdf, key}: PublicCard, config: LibraryServerConfig): PublicPdf {
   if (!pdf) return null;
   const base = config.identity.baseUrl;
   const stored = pdf.linkMode?.startsWith("imported") || !pdf.url;
@@ -88,11 +82,11 @@ const weightOf = (delivery: TopicDelivery) => 1 + delivery.topicIds.length;
  * What each record's delivery says now: its topics, its public metadata with its PDF and cover, and its OpenAlex work;
  * or why it can't be sent, for that record alone.
  */
-async function deliveriesOf(tx: Transaction, database: Database, config: LibraryServerConfig, jobs: AssociationJob[]): Promise<(TopicDelivery | Error)[]> {
+async function deliveriesOf(tx: Transaction, config: LibraryServerConfig, jobs: AssociationJob[]): Promise<(TopicDelivery | Error)[]> {
+  if (!jobs.length) return [];
   const keys = jobs.map(job => job.itemKey);
   // Topics off, the record still goes, without its topics (the card leaves them out), so its paper page lists this community.
-  const cards = new Map((await getPublicItemCards(tx, keys, config)).map(card => [card.key, card]));
-  const records = new Map((await readPublicItems(database, [...cards.keys()], config)).map(record => [record.key, record]));
+  const cards = new Map((await getPublicItemCards(tx, keys, config, "pdf")).map(card => [card.key, card]));
   const sources = new Map<string, string>();
   for (const row of await tx.select({itemKey: itemSourceLink.itemKey, id: itemSourceLink.sourceRecordKey}).from(itemSourceLink)
     .innerJoin(sourceConnection, eq(sourceConnection.key, itemSourceLink.sourceConnectionKey))
@@ -108,7 +102,7 @@ async function deliveriesOf(tx: Transaction, database: Database, config: Library
       libraryId, itemKey: job.itemKey, generation: Number(job.generation),
       publishedRevision: Math.max(Number(job.revision), card?.revision ?? 0),
       openalexId: source && /^W[1-9]\d*$/.test(source) ? source : null,
-      ...publicationFields(card, card ? publicPdfOf(records.get(job.itemKey), job.itemKey, config) : null),
+      ...publicationFields(card, card ? publicPdfOf(card, config) : null),
     });
     return parsed.success ? parsed.data : new Error(`Topic delivery is invalid: ${parsed.error.message.slice(0, 1000)}`);
   });
@@ -139,9 +133,13 @@ export async function runTopicAssociationCycle(database: Database, config: Libra
         .where(and(inArray(topicAssociationDelivery.itemKey, jobs.map(job => job.itemKey)), eq(topicAssociationDelivery.leaseToken, leaseToken)))
         .for("update")).map(row => [row.itemKey, row]));
       const unbuilt = jobs.filter(job => current.has(job.itemKey) && !current.get(job.itemKey)!.payload);
-      const made = new Map((await deliveriesOf(tx, database, config, unbuilt)).map((delivery, index) => [unbuilt[index]!.itemKey, delivery]));
-      for (const delivery of made.values()) {
-        if (!(delivery instanceof Error)) await tx.update(topicAssociationDelivery).set({payload: delivery}).where(eq(topicAssociationDelivery.itemKey, delivery.itemKey));
+      const made = new Map((await deliveriesOf(tx, config, unbuilt)).map((delivery, index) => [unbuilt[index]!.itemKey, delivery]));
+      const ready = [...made.values()].flatMap(delivery => delivery instanceof Error ? [] : [{delivery}]);
+      for (const batch of batchesOf(ready)) {
+        const values = batch.map(({delivery}) => sql`(${delivery.itemKey}, ${JSON.stringify(delivery)}::jsonb)`);
+        await tx.execute(sql`UPDATE "topicAssociationDelivery" AS target SET payload = frozen.body
+          FROM (VALUES ${sql.join(values, sql`, `)}) AS frozen(key, body)
+          WHERE target."itemKey" = frozen.key AND target."leaseToken" = ${leaseToken}`);
       }
       return jobs.map(job => {
         const row = current.get(job.itemKey);

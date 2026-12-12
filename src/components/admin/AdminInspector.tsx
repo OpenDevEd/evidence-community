@@ -28,7 +28,7 @@ import type { AdminPublicationView } from "@/lib/publication/admin-publication-v
 import { RecordDoiPanel } from "./PublishingChoicePanel";
 import { LicenceInput } from "./LicenceInput";
 import { FileAccessInput } from "./FileAccessInput";
-import { fileAccessOf, fileAccessSchema, licenceComplete, licenceLabel, recordLicenceSchema, type FileAccess, type RecordLicence } from "@/lib/licences";
+import { fileAccessOf, licenceComplete, licenceLabel, readFileAccess, readRecordLicence, type FileAccess, type RecordLicence } from "@/lib/licences";
 
 import { HugeiconsIcon } from "@/components/icons/Hugeicon";
 import OpenScholar from "@/components/icons/OpenScholar";
@@ -659,9 +659,6 @@ function zenodoVersionDoi(view: AdminPublicationView | null | undefined) {
 	const doi = view?.providers.zenodo.exact.identifiers.find((identifier) => identifier.role === "version" && identifier.lifecycle === "verified")?.doi;
 	return doi ? { value: doi, url: `https://doi.org/${doi}` } : null;
 }
-
-/** The draft's licence, or none when it holds none or one that can't be read. */
-const recordLicence = (value: unknown) => recordLicenceSchema.safeParse(value).data ?? null;
 
 /** Says why sending a record on is held while it is to get a DOI without a licence. The span keeps the held button hoverable. */
 function LicenceHold({ missing, children }: { missing: boolean; children: ReactNode }) {
@@ -1890,12 +1887,12 @@ export function AdminInspector({
 	const licenceField: RecordLicenceField | null =
 		detail.kind === "created" && !detail.parentItem
 			? {
-					value: recordLicence(payload.licence),
+					value: readRecordLicence(payload.licence),
 					change: diff.licence,
 					defaultLicence,
 					needed: doiChosen,
 					onChange: (licence) => patchPayload({ licence }),
-					fileAccess: { value: fileAccessSchema.safeParse(payload.fileAccess).data ?? null, change: diff.fileAccess, onChange: (fileAccess) => patchPayload({ fileAccess }) },
+					fileAccess: { value: readFileAccess(payload.fileAccess), change: diff.fileAccess, onChange: (fileAccess) => patchPayload({ fileAccess }) },
 				}
 			: null;
 	// It holds sending the draft on, never opening one: a record needs its draft to get its licence.

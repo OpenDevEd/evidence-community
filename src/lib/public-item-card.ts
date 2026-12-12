@@ -1,73 +1,89 @@
-import { CITATION_RECORD_COLUMNS } from "@/lib/citation-record-columns";
 import type { LibraryServerConfig } from "@/config/library-config/schema";
 import { readPublicDoiAttachments, readPublicIdentifiers } from "@/lib/publication/public-identifiers";
 import { resolvePublicDoi } from "@/lib/publication/publication-identifier-summary";
-import { publicItemVisibility, publicParentVisibility } from "@/lib/public-item-visibility";
-import { and, asc, inArray, isNotNull } from "drizzle-orm";
+import { matchesItemKeys, publicItemVisibility, publicParentVisibility } from "@/lib/public-item-visibility";
+import { and, eq, isNotNull, isNull, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import type { Database } from "@/db/database-schema";
 import { item } from "@/db/schema/tables/item";
-import { readItemTags } from "@/lib/item-tags";
+import { itemToTag } from "@/db/schema/tables/itemToTag";
+import { publicFrontPdf } from "@/lib/attachment-visibility";
+import { publicTagRules } from "@/lib/tags";
 
-/** Public card metadata in one batch; drafts and PDF text never leave this read. */
-export async function getPublicItemCards(
-	database: Pick<Database, "query" | "select">,
-	keys: readonly string[],
-	config: LibraryServerConfig,
-	includeCitationFields = false,
-) {
-	if (!keys.length) return [];
-	const hiddenTags = config.content.tags.hidden;
-	const records = await database.query.item.findMany({
-		where: and(inArray(item.key, [...keys]), publicParentVisibility(database, hiddenTags)),
-		columns: {
-			...(includeCitationFields ? Object.fromEntries(CITATION_RECORD_COLUMNS.map(column => [column, true as const])) : {}),
-			key: true,
-			topics: true,
-			revision: true,
-			title: true,
-			itemType: true,
-			creators: true,
-			date: true,
-			DOI: true,
-			extra: true,
-			abstractNote: true,
-			PDFCoverPageImage: true,
-			PDFCoverPageWidth: true,
-			PDFCoverPageHeight: true,
-			numPages: true,
-			deleted: true,
-			parentItem: true,
-		},
-	});
-	const publicKeys = records.map(record => record.key);
-	if (!publicKeys.length) return [];
-	const [identifiers, doiAttachments, covers, tags] = await Promise.all([
-		readPublicIdentifiers(database, records, config.services.publication),
-		readPublicDoiAttachments(database, publicKeys, hiddenTags),
-		database.select({
-			parentItem: item.parentItem,
-			PDFCoverPageImage: item.PDFCoverPageImage,
-			PDFCoverPageWidth: item.PDFCoverPageWidth,
-			PDFCoverPageHeight: item.PDFCoverPageHeight,
-		}).from(item).where(and(
-			inArray(item.parentItem, publicKeys), isNotNull(item.PDFCoverPageImage),
-			publicItemVisibility(database, hiddenTags),
-		)).orderBy(asc(item.key)),
-		readItemTags(database, includeCitationFields ? publicKeys : []),
-	]);
-	const coverByParent = new Map<string, Omit<(typeof covers)[number], "parentItem">>();
-	for (const { parentItem, ...cover } of covers) {
-		if (parentItem && !coverByParent.has(parentItem)) coverByParent.set(parentItem, cover);
-	}
-	return records.map(({ deleted: _deleted, parentItem: _parent, extra, ...card }) => ({
-		...card,
-		topics: config.topics.enabled ? card.topics : [],
-		...(includeCitationFields ? { extra, tags: tags.get(card.key) ?? [] } : {}),
-		...(!card.PDFCoverPageImage ? coverByParent.get(card.key) : undefined),
-		DOI: resolvePublicDoi({ ...card, extra, attachments: doiAttachments.get(card.key), publicationIdentifiers: identifiers.get(card.key) }),
+type Reader = Pick<Database, "select">;
+type CardFile = "cover" | "pdf";
+
+/** Read just the candidate files in the parent's snapshot. Keep the list in key
+ * order so the public page and its card choose the same front PDF. */
+function cardFiles(database: Reader, hiddenTags: readonly string[], file: CardFile) {
+	const child = alias(item, "cardFile");
+	const files = database.select({
+		key: child.key, deleted: child.deleted, itemType: child.itemType, contentType: child.contentType,
+		linkMode: child.linkMode, url: child.url, PDFCoverPageImage: child.PDFCoverPageImage,
+		PDFCoverPageWidth: child.PDFCoverPageWidth, PDFCoverPageHeight: child.PDFCoverPageHeight,
+		tags: sql<string[]>`array(select ${itemToTag.tagName} from ${itemToTag} where ${itemToTag.itemKey} = ${child.key})`.as("tags"),
+	}).from(child).where(and(
+		eq(child.parentItem, item.key),
+		file === "pdf" ? and(isNull(item.parentItem), eq(sql`lower(${child.contentType})`, "application/pdf")) :
+			and(isNull(item.PDFCoverPageImage), isNotNull(child.PDFCoverPageImage), publicItemVisibility(database, hiddenTags, child)),
+	));
+	return {
+		sourceConnectionKey: item.sourceConnectionKey, licence: item.licence, fileAccess: item.fileAccess,
+		attachmentsData: sql<Awaited<typeof files> | null>`(select json_agg(f order by f."key") from (${files}) f)`,
+	};
+}
+
+/** Home shelves only need a first page. Skip citation data and provider lookups. */
+export async function getPublicItemCovers(database: Reader, keys: readonly string[], config: LibraryServerConfig): Promise<Record<string, string>> {
+	if (!keys.length) return {};
+	const rules = publicTagRules(config);
+	const rows = await database.select({
+		key: item.key, ...cardFiles(database, rules.hidden, "cover"),
+	}).from(item).where(and(matchesItemKeys(item.key, keys), publicParentVisibility(database, rules.hidden)))
+		.prepare(`shelf_covers_${rules.hidden.length}`).execute();
+	return Object.fromEntries(rows.flatMap(row => {
+		const cover = publicFrontPdf(row, rules)?.PDFCoverPageImage;
+		return cover ? [[row.key, cover]] : [];
 	}));
 }
 
-export async function getPublicItemCard(database: Pick<Database, "query" | "select">, key: string, config: LibraryServerConfig) {
+/** Public card metadata in one batch. Drafts and PDF text never leave this read. */
+export async function getPublicItemCards(
+	database: Reader,
+	keys: readonly string[],
+	config: LibraryServerConfig,
+	file: CardFile = "cover",
+) {
+	if (!keys.length) return [];
+	const rules = publicTagRules(config);
+	const records = await database.select({
+		key: item.key, topics: item.topics, revision: item.revision, title: item.title, itemType: item.itemType,
+		creators: item.creators, date: item.date, DOI: item.DOI, extra: item.extra, abstractNote: item.abstractNote,
+		PDFCoverPageImage: item.PDFCoverPageImage, PDFCoverPageWidth: item.PDFCoverPageWidth,
+		PDFCoverPageHeight: item.PDFCoverPageHeight, numPages: item.numPages,
+		...cardFiles(database, rules.hidden, file),
+	}).from(item).where(and(matchesItemKeys(item.key, keys), publicParentVisibility(database, rules.hidden))).prepare(`card_files_${file}_${rules.hidden.length}`).execute();
+	if (!records.length) return [];
+	const [identifiers, doiAttachments] = await Promise.all([
+		readPublicIdentifiers(database, records, config.services.publication),
+		readPublicDoiAttachments(database, records.map(record => record.key), rules.hidden),
+	]);
+	return records.map(({ extra, sourceConnectionKey, licence, fileAccess, attachmentsData, ...card }) => {
+		const pdf = publicFrontPdf({ sourceConnectionKey, licence, fileAccess, attachmentsData }, rules);
+		return {
+			...card,
+			topics: config.topics.enabled ? card.topics : [],
+			...(file === "pdf" && { pdf }),
+			...(file === "cover" && pdf && {
+				PDFCoverPageImage: pdf.PDFCoverPageImage,
+				PDFCoverPageWidth: pdf.PDFCoverPageWidth,
+				PDFCoverPageHeight: pdf.PDFCoverPageHeight,
+			}),
+			DOI: resolvePublicDoi({ ...card, extra, attachments: doiAttachments.get(card.key), publicationIdentifiers: identifiers.get(card.key) }),
+		};
+	});
+}
+
+export async function getPublicItemCard(database: Reader, key: string, config: LibraryServerConfig) {
 	return (await getPublicItemCards(database, [key], config))[0] ?? null;
 }

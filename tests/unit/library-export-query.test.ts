@@ -47,27 +47,7 @@ describe("whole-library citation query", () => {
 		expect(compiled.sql).not.toMatch(/offset/iu);
 	});
 
-	it("leaves out deleted records, child records and notes", () => {
-		expect(compiled.sql).toContain(`coalesce("item"."deleted", 0) <> 1`);
-		expect(compiled.sql).toContain(`coalesce("item"."parentItem", '') = ''`);
-		expect(compiled.sql).toContain(`"item"."itemType"::text not in`);
-		for (const itemType of ["Note", "Attachment", "Annotation"]) {
-			expect(compiled.params).toContain(itemType);
-		}
-	});
-
-	// Hidden records must never reach a citation file or the feed. Tag
-	// matching ignores letter case, as it does everywhere else in the runtime.
-	it("leaves out records carrying a hidden tag, whatever the letter case", () => {
-		expect(compiled.sql).toMatch(/not exists/iu);
-		expect(compiled.sql).toContain(`lower("itemToTag"."tagName") in`);
-		expect(compiled.sql).toContain(
-			`"itemToTag"."itemKey" = "item"."key"`,
-		);
-		expect(compiled.params).toContain("hide-me");
-		expect(compiled.params).toContain("embargo");
-	});
-
+	// Public visibility is exercised against PostgreSQL in public-library-status.test.ts.
 	it("asks for no hidden-tag check when the library has no hidden tags", () => {
 		const withoutHiddenTags = buildPublicLibraryKeysQuery(
 			database,
@@ -93,12 +73,6 @@ describe("Atom feed query", () => {
 	it("takes the newest additions first", () => {
 		expect(compiled.sql).toContain(`"item"."dateAdded" DESC NULLS LAST`);
 		expect(compiled.params).toContain(50);
-	});
-
-	it("uses the same public-record rules as the citation files", () => {
-		expect(compiled.sql).toContain(`coalesce("item"."deleted", 0) <> 1`);
-		expect(compiled.sql).toMatch(/not exists/iu);
-		expect(compiled.params).toContain("hide");
 	});
 
 	it("reads nothing heavier than the feed needs", () => {

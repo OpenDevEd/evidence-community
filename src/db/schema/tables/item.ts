@@ -42,11 +42,11 @@ type Creator = {
 };
 
 /**
- * An abstract with words in it: empty once markup, entities for spaces and white space are taken out, as
- * `abstractPlainText` reads it. The sitemap query and the index that serves it (migration 0108) share this text.
+ * Live parents with words in their abstract after stripping markup and spaces.
+ * Keep the coalesces here: the sitemap scan must match the partial index in migration 0108.
  */
-export function abstractHasText(abstractNote: AnyPgColumn) {
-	return sql`regexp_replace(coalesce(${abstractNote}, ''), '<[^>]*>|&nbsp;|&#160;|[[:space:]]|\u00a0', '', 'g') <> ''`;
+export function sitemapCandidate(row: { deleted: AnyPgColumn; parentItem: AnyPgColumn; abstractNote: AnyPgColumn }) {
+	return sql`coalesce(${row.deleted}, 0) <> 1 AND coalesce(${row.parentItem}, '') = '' AND regexp_replace(coalesce(${row.abstractNote}, ''), '<[^>]*>|&nbsp;|&#160;|[[:space:]]|\u00a0', '', 'g') <> ''`;
 }
 
 export const item = pgTable(
@@ -209,6 +209,6 @@ export const item = pgTable(
 		index("item_source_connection_idx").on(table.sourceConnectionKey),
 		index("item_parent_idx").on(table.parentItem),
 		// The records the sitemaps list, in key order: public top-level records with an abstract.
-		index("item_sitemap_key_idx").on(table.key).where(sql`coalesce(${table.deleted}, 0) <> 1 AND coalesce(${table.parentItem}, '') = '' AND ${abstractHasText(table.abstractNote)}`),
+		index("item_sitemap_key_idx").on(table.key).where(sitemapCandidate(table)),
 	],
 );

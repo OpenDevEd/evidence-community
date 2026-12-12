@@ -73,20 +73,19 @@ async function signInThroughOpenScholar(baseUrl: string) {
 }
 
 /**
- * A library session for admin calls. `EVIDENCE_LIBRARY_ADMIN_SESSION_COOKIE`
- * reuses one taken from a browser; a local library is signed in through its
- * own database; a deployed one through a development Clerk test user.
+ * An isolated library only knows sessions created in its own database.
+ * A deployed one can reuse a browser cookie or sign in a Clerk test user.
  */
 export async function createAdminTestSession(
 	baseUrl: string,
 	local?: ReaderTestSessionTarget & { clerkUserId: string },
 ): Promise<AdminTestSession> {
-	const existing = process.env.EVIDENCE_LIBRARY_ADMIN_SESSION_COOKIE;
-	if (existing) return sessionFromHeader(existing);
 	if (local) {
 		const { cookies } = await mintReaderSessionCookies(local, local.clerkUserId, { name: "Acceptance admin" });
 		return { cookieHeader: cookieHeader(cookies), cookies: cookies.map(({ name, value }) => ({ name, value })) };
 	}
+	const existing = process.env.EVIDENCE_LIBRARY_ADMIN_SESSION_COOKIE;
+	if (existing) return sessionFromHeader(existing);
 	return signInThroughOpenScholar(baseUrl);
 }
 

@@ -527,6 +527,30 @@ async function verifyWorkerCycle(database: Database, client: Client) {
 		failedJobs: 0,
 		progress,
 	});
+	// A failed ownership check must leave the jobs available to the next worker.
+	const refused: string[] = [];
+	await assert.rejects(runPublicationWorkerCycle(database, config, memoryStorage(fileBytes), {
+		workerId: "replaced",
+		now: () => now,
+		crossrefProvider: successfulCrossrefProvider(),
+		zenodoProvider: successfulZenodoProvider(),
+		onStage: async (stage) => {
+			refused.push(stage);
+			throw new PublicationWorkerOwnershipLostError();
+		},
+	}), PublicationWorkerOwnershipLostError);
+	assert.deepEqual(refused, ["crossref"]);
+	const stopped = new AbortController();
+	await assert.rejects(runPublicationWorkerCycle(database, config, memoryStorage(fileBytes), {
+		workerId: "stopping",
+		now: () => now,
+		signal: stopped.signal,
+		crossrefProvider: successfulCrossrefProvider(),
+		zenodoProvider: successfulZenodoProvider(),
+		onStage: async () => stopped.abort(new Error("stopped before claim")),
+	}), /stopped before claim/);
+	const attempts = await client.query(`SELECT attempts FROM "publicationSyncJob" WHERE "itemKey" = 'PUBWRKAA'`);
+	assert(attempts.rows.length === 2 && attempts.rows.every(({ attempts }) => attempts === 0), "A stopped or replaced worker leased a publication job");
 	let releaseCrossref!: () => void;
 	const release = new Promise<void>((resolve) => {
 		releaseCrossref = resolve;
@@ -574,8 +598,20 @@ async function verifyWorkerCycle(database: Database, client: Client) {
 		`The worker did not finish both providers in order: ${JSON.stringify(cycle)}`,
 	);
 	assert(
-		stages.join(",") === "crossref,zenodo,idle",
+		stages.join(",") === "crossref,zenodo",
 		`The worker reported the wrong stages: ${stages.join(",")}`,
+	);
+	const emptyStages: string[] = [];
+	const empty = await runPublicationWorkerCycle(database, config, memoryStorage(fileBytes), {
+		workerId: "publication-cycle",
+		now: () => now,
+		crossrefProvider: successfulCrossrefProvider(),
+		zenodoProvider: successfulZenodoProvider(),
+		onStage: async (stage) => { emptyStages.push(stage); },
+	});
+	assert(
+		empty.outcomes.length === 0 && empty.errors.length === 0 && emptyStages.length === 0,
+		`An empty poll announced work: ${emptyStages.join(",")}`,
 	);
 	const rows = await client.query<{
 		processedJobs: string;
@@ -683,6 +719,33 @@ async function verifyIsolatedDatabase() {
 }
 
 describe("publication worker against an isolated database", () => {
+	it("returns an interrupted job without recording a provider failure", async () => {
+		await withIsolatedPublicationDatabase(async (database, client) => {
+			const bytes = await seedRecord(client);
+			await activateCrossrefPublication(database, "PUBWRKAA", config);
+			const stop = new AbortController();
+			const now = new Date("2030-08-13T14:00:00.000Z");
+			await assert.rejects(runPublicationWorkerCycle(database, config, memoryStorage(bytes), {
+				workerId: "stopping",
+				now: () => now,
+				signal: stop.signal,
+				crossrefProvider: {
+					...successfulCrossrefProvider(),
+					submitPublication: async () => {
+						stop.abort(new Error("stopped in flight"));
+						throw stop.signal.reason;
+					},
+				},
+				zenodoProvider: successfulZenodoProvider(),
+			}), /stopped in flight/);
+			const [job] = await database.select().from(schema.publicationSyncJob);
+			assert(job && !job.leaseOwner && !job.processedAt && !job.deadLetteredAt);
+			assert(job.nextAttemptAt > now);
+			const [state] = await database.select().from(schema.publicationSyncState);
+			assert(!state?.consecutiveFailures, "Shutdown spent a provider retry");
+		});
+	});
+
 	it("runs one leased process and settles Crossref before Zenodo", async () => {
 		await verifyIsolatedDatabase();
 	}, 120_000);

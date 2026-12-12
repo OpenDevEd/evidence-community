@@ -1,5 +1,5 @@
 import { CITATION_RECORD_COLUMNS } from "@/lib/citation-record-columns";
-import { publicParentVisibility } from "@/lib/public-item-visibility";
+import { passesPublicationFilters, publicParentVisibility } from "@/lib/public-item-visibility";
 import { readPublicDoiAttachments, readPublicIdentifiers } from "@/lib/publication/public-identifiers";
 import { resolvePublicDoi } from "@/lib/publication/publication-identifier-summary";
 import {
@@ -13,7 +13,7 @@ import {
 } from "drizzle-orm";
 
 import { getDatabaseForConfig, type Database } from "@/db";
-import { abstractHasText, item } from "@/db/schema/tables/item";
+import { item, sitemapCandidate } from "@/db/schema/tables/item";
 import { readItemTags } from "@/lib/item-tags";
 import type { LibraryServerConfig } from "@/config/library-config/schema";
 import type { Item } from "@/app/api/item/types";
@@ -73,7 +73,7 @@ export function buildPublicLibraryKeysQuery(
  * `item_sitemap_key_idx` holds exactly these records in key order.
  */
 function sitemapRecordCondition(database: Pick<Database, "select">, config: LibraryServerConfig) {
-	return and(publicRecordCondition(database, config), abstractHasText(item.abstractNote));
+	return and(sitemapCandidate(item), passesPublicationFilters(database, config.content.tags.hidden));
 }
 
 /** One sitemap's records, in key order, from `offset` on. Read it through `readSitemapKeys`. */

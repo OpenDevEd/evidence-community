@@ -12,13 +12,14 @@ import { staleWhileRevalidate } from "@/lib/stale-while-revalidate";
 import { getComprehensiveStats, peekComprehensiveStats } from "@/app/[locale]/statistics/queries/get-comprehensive-stats";
 import { getDatabaseForConfig, type Database } from "@/db";
 import { item } from "@/db/schema/tables/item";
-import { and, count, desc, eq, gte, inArray, isNotNull } from "drizzle-orm";
+import { and, count, desc, eq, gte, inArray } from "drizzle-orm";
 import { sourceConnection, sourceRecordAlias } from "@/db/schema/source";
 import { openAlexConnectionConfigSchema } from "@/lib/source-ingestion/openalex/schema";
 import { queryTerms } from "@/lib/source-ingestion/openalex/query-terms";
 import { itemReview } from "@/db/schema/review";
 import { listDigestEditions } from "@/lib/notifications/public";
-import { publicItemVisibility, publicParentVisibility } from "@/lib/public-item-visibility";
+import { publicParentVisibility } from "@/lib/public-item-visibility";
+import { getPublicItemCovers } from "@/lib/public-item-card";
 import { normalizeDoi } from "@/lib/doi";
 import { listReviewedPublications } from "@/lib/admin/reviewed-publication-catalog";
 
@@ -126,11 +127,12 @@ function figuresFrom(stats: Stats | null, now: Date): Omit<HomeData, "countries"
 export async function loadHomeData(locale: string, config: LibraryServerConfig): Promise<HomeData> {
 	// The key and the home settings come from the same snapshot, so a publish in between cannot mix them.
 	return staleWhileRevalidate(`home:${config.revision}:${locale}`, 60_000, (previous) =>
-		countHomeData(new Date(), locale, config.home, previous),
+		countHomeData(new Date(), locale, config, previous),
 	);
 }
 
-async function countHomeData(now: Date, locale: string, home: LibraryHomeConfig | undefined, previous: HomeData | undefined): Promise<HomeData> {
+async function countHomeData(now: Date, locale: string, config: LibraryServerConfig, previous: HomeData | undefined): Promise<HomeData> {
+	const { home } = config;
 	// A part that fails shows empty. When an earlier copy exists, the whole earlier copy stays instead, so a passing
 	// failure does not empty the page for the next minute.
 	let failed = false;
@@ -153,11 +155,10 @@ async function countHomeData(now: Date, locale: string, home: LibraryHomeConfig 
 		pipelineFigures(home, now).catch(soft("source figures", null)),
 	]);
 	const shelf = withPdf?.items ?? [];
-	const config = await getLibraryConfig();
 	const figures = { ...figuresFrom(stats, now), ...topicsAndPlaces(stats, facets, collections) };
 	const listed = [...cited.map((row) => row.key), ...(journey ? [journey.key] : [])];
 	const [covers, copies, examples] = await Promise.all([
-		coversOf([...shelf.map((row) => row.key), ...listed]).catch(soft("covers", {} as Record<string, string>)),
+		coversOf(config, [...shelf.map((row) => row.key), ...listed]).catch(soft("covers", {} as Record<string, string>)),
 		getPublicItemsByKeys(listed).catch(soft("most cited and followed publications", [])),
 		rowExamples(firstFilters(listedRows(figures, config, now.toISOString()))).catch(soft("explorer publications", {})),
 	]);
@@ -255,15 +256,9 @@ async function pipelineFigures(home: LibraryHomeConfig | undefined, now: Date): 
 }
 
 /** First pages of the given publications' PDFs, from their attachments. */
-async function coversOf(keys: string[]): Promise<Record<string, string>> {
+async function coversOf(config: LibraryServerConfig, keys: string[]): Promise<Record<string, string>> {
 	if (keys.length === 0) return {};
-	const config = await getLibraryConfig();
-	const db = await getDatabaseForConfig(config);
-	const rows = await db
-		.select({ parent: item.parentItem, cover: item.PDFCoverPageImage })
-		.from(item)
-		.where(and(inArray(item.parentItem, keys), publicItemVisibility(db, config.content.tags.hidden), isNotNull(item.PDFCoverPageImage)));
-	return Object.fromEntries(rows.flatMap((row) => (row.parent && row.cover ? [[row.parent, row.cover]] : [])));
+	return getPublicItemCovers(await getDatabaseForConfig(config), keys, config);
 }
 
 /** The first three publications of the "Most cited" sort that anything cites. */

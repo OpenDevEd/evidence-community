@@ -144,6 +144,7 @@ describe("publication worker", () => {
 			{ provider: "crossref", jobId: 1, status: "succeeded" },
 			{ provider: "zenodo", jobId: 2, status: "succeeded" },
 		]);
-		expect(stages).toEqual(["reconciling", "crossref", "zenodo", "idle"]);
+		// Only a real provider queue announces a claim (covered in verifyPublicationWorker).
+		expect(stages).toEqual(["reconciling"]);
 	});
 });

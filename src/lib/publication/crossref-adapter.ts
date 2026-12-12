@@ -29,14 +29,17 @@ import { currentManagedDoi, providerState, targetFor, publicationPlanData } from
 import { loadPublicationRecordExtras, type PublicationExtrasConfig } from "./record-extras";
 import {
 	assertPublicationJobLease,
-	claimNextPublicationJob,
+	type PublicationClaim,
+	publicationBatch,
+	type PublicationJobOptions,
 	deferPublicationJob,
+	deferInterruptedJob,
+	publicationFailure,
 	settlePublicationJob,
 	type PublicationJobResult,
 	enqueueItemSearchReprojection,
 	enqueuePublicationJobsForItem,
 	PublicationJobLeaseLostError,
-	withPublicationJobHeartbeat,
 } from "./queue";
 
 type PublicationConfig = PublicationExtrasConfig;
@@ -164,14 +167,9 @@ export async function buildCrossrefPlan(
 async function auditCrossrefPublishedState(
 	database: Database,
 	config: PublicationConfig,
-	input: {
-		job: NonNullable<Awaited<ReturnType<typeof claimNextPublicationJob>>>;
-		workerId: string;
+	input: PublicationClaim & {
 		built: Awaited<ReturnType<typeof buildCrossrefPlan>>;
 		provider?: CrossrefDepositor;
-		heartbeatIntervalMs?: number;
-		signal?: AbortSignal;
-		now: () => Date;
 	},
 ) {
 	const lastSuccess = input.built.previousState?.crossref?.lastSuccess;
@@ -207,16 +205,7 @@ async function auditCrossrefPublishedState(
 		relation && typeof relation === "object" && !Array.isArray(relation)
 			? (relation as unknown as CrossrefRelation)
 			: undefined;
-	const verification = await withPublicationJobHeartbeat(
-		database,
-		{
-			jobId: input.job.id,
-			workerId: input.workerId,
-			leaseSeconds: config.services.publication.worker.leaseSeconds,
-			heartbeatIntervalMs: input.heartbeatIntervalMs,
-			now: input.now,
-			signal: input.signal,
-		},
+	const verification = await input.withHeartbeat(
 		(signal) => {
 			const provider =
 				input.provider ??
@@ -502,70 +491,28 @@ const CROSSREF_PENDING_MAX_AGE_MS = 24 * 60 * 60 * 1_000;
 export async function runCrossrefPublicationJobsOnce(
 	database: Database,
 	config: PublicationConfig,
-	options: {
-		heartbeatIntervalMs?: number;
-		provider?: CrossrefDepositor;
-		signal?: AbortSignal;
-		workerId?: string;
-		now?: () => Date;
-	} = {},
+	options: PublicationJobOptions<CrossrefDepositor> = {},
 ) {
-	const workerId = options.workerId ?? `crossref-once-${process.pid}`;
-	const now = options.now ?? (() => new Date());
 	const workerConfig = config.services.publication.worker;
 	const outcomes: Array<{ jobId: number; status: string }> = [];
-	for (
-		let processed = 0;
-		processed < workerConfig.batchSize;
-		processed += 1
-	) {
-		const job = await claimNextPublicationJob(database, {
-			provider: "crossref",
-			environment: config.services.publication.crossref.environment,
-			workerId,
-			leaseSeconds: workerConfig.leaseSeconds,
-			claimedAt: now(),
-		});
-		if (!job) break;
+	for await (const claim of publicationBatch(database, {
+		provider: "crossref",
+		environment: config.services.publication.crossref.environment,
+		worker: workerConfig,
+		options,
+	})) {
+		const { job, workerId, now, withHeartbeat } = claim;
 		try {
-			const built = await withPublicationJobHeartbeat(
-				database,
-				{
-					jobId: job.id,
-					workerId,
-					leaseSeconds: workerConfig.leaseSeconds,
-					heartbeatIntervalMs: options.heartbeatIntervalMs,
-					now,
-					signal: options.signal,
-				},
+			const built = await withHeartbeat(
 				// Planning reads what the deposit carries from OpenAlex and the topic catalog, which can outlast a lease.
 				() => buildCrossrefPlan(database, job.itemKey, config, now()),
 			);
 			if (job.reason === "provider_audit") {
-				const audit = await auditCrossrefPublishedState(
-					database,
-					config,
-					{
-						job,
-						workerId,
-						built,
-						...(options.provider
-							? { provider: options.provider }
-							: {}),
-						...(options.heartbeatIntervalMs
-							? {
-									heartbeatIntervalMs:
-										options.heartbeatIntervalMs,
-								}
-							: {}),
-						...(options.signal ? { signal: options.signal } : {}),
-						now,
-					},
-				);
-				outcomes.push({
-					jobId: job.id,
-					status: audit.status === "drifted" ? "drifted" : "audited",
-				});
+				outcomes.push(await auditCrossrefPublishedState(database, config, {
+					...claim,
+					built,
+					provider: options.provider,
+				}));
 				continue;
 			}
 			if (
@@ -616,16 +563,7 @@ export async function runCrossrefPublicationJobsOnce(
 					: built.plan;
 			let results: readonly PublicationSyncOperationResult[] = [];
 			if (crossrefPlan.status === "write_required") {
-				results = await withPublicationJobHeartbeat(
-					database,
-					{
-						jobId: job.id,
-						workerId,
-						leaseSeconds: workerConfig.leaseSeconds,
-						heartbeatIntervalMs: options.heartbeatIntervalMs,
-						now,
-						signal: options.signal,
-					},
+				results = await withHeartbeat(
 					(signal) =>
 						executeLivePublicationSyncPlan({
 							plan: crossrefPlan,
@@ -684,18 +622,11 @@ export async function runCrossrefPublicationJobsOnce(
 				? isPermanentCrossrefFailure(failure.failureClass) ||
 					failure.consecutiveCount >= workerConfig.retryLimit
 				: false;
-			const jobResult = failure
-				? {
-						status: "deferred" as const,
-						delayMs: Math.min(
-							60_000 *
-								2 ** Math.max(failure.consecutiveCount - 1, 0),
-							3_600_000,
-						),
-						error: failure.summary,
-						deadLetter,
-					}
-				: pending
+			const result = failure
+				? publicationFailure(settlement.statePatch, failure, deadLetter, operationFailure ? options.signal : undefined)
+				: {
+					patch: settlement.statePatch,
+					jobResult: pending
 					? {
 							status: "deferred" as const,
 							delayMs: 60_000,
@@ -709,18 +640,18 @@ export async function runCrossrefPublicationJobsOnce(
 								environment: config.services.publication.crossref.environment,
 								verified: true,
 							},
-						};
+						},
+				};
 			await settleCrossrefState(database, {
 				environment: config.services.publication.crossref.environment,
 				jobId: job.id,
 				workerId,
 				itemKey: job.itemKey,
 				canonicalRevision: job.canonicalRevision,
-				patch: settlement.statePatch,
+				...result,
 				previousState: built.previousState,
 				settledAt,
 				verified: !failure && !pending,
-				jobResult,
 			});
 			if (failure) {
 				outcomes.push({
@@ -737,6 +668,7 @@ export async function runCrossrefPublicationJobsOnce(
 				outcomes.push({ jobId: job.id, status: "lease_lost" });
 				continue;
 			}
+			if (options.signal?.aborted) return deferInterruptedJob(database, job.id, workerId, now(), options.signal);
 			const failedAt = now();
 			const summary =
 				error instanceof Error

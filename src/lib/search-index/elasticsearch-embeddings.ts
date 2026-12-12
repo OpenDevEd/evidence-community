@@ -30,7 +30,7 @@ export type ElasticsearchEmbeddings = {
 	 * Embeds records written without a vector, starting no new page after `MISSING_TIME_MS`; returns how many it wrote.
 	 * Each pass goes on from where the last one stopped, past a page the embedder failed, until it reaches the last record.
 	 */
-	embedMissing(signal?: AbortSignal): Promise<number>;
+	embedMissing(signal?: AbortSignal, beforePage?: () => Promise<void>): Promise<number>;
 	/** The embedder's last failure, until it answers again. */
 	lastError(): string | null;
 };
@@ -207,13 +207,16 @@ export function elasticsearchEmbeddings(search: SearchService, embedder: Embedde
 				return vectors ? { ...document, ...embedded(hashes[position]!, fresh.get(position)) } : { ...document };
 			});
 		},
-		async embedMissing(signal) {
+		async embedMissing(signal, beforePage) {
 			// While the embedder is left alone, a page read now would only be thrown away.
 			if (Date.now() < pausedUntil) return 0;
 			const stopAt = Date.now() + MISSING_TIME_MS;
 			let written = 0;
 			while (Date.now() < stopAt) {
 				const hits = (await readMissing(search, embedder, missingAfter, signal)).hits.hits;
+				// A replacement worker may have taken over since the last heartbeat.
+				// Fence each nonempty page before sending a paid request.
+				if (hits.length) await beforePage?.();
 				// At the last record, the next pass starts again from the first, failed pages included.
 				const last = hits.length < missingPage(embedder);
 				const texts = hits.map((hit) => embeddingText(hit._source ?? {}));

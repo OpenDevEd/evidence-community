@@ -527,6 +527,9 @@ export const recordLicenceSchema = z.discriminatedUnion("kind", [
 ]);
 export type RecordLicence = z.infer<typeof recordLicenceSchema>;
 
+// Most imported records have neither setting. Absence is valid and needs no schema error.
+export const readRecordLicence = (value: unknown) => value == null ? null : recordLicenceSchema.safeParse(value).data ?? null;
+
 /** Whether a licence can go out with a DOI: one of Zenodo's, or another with both its title and a web link. */
 export function licenceComplete(licence: RecordLicence | null | undefined): licence is RecordLicence {
 	if (!licence) return false;
@@ -535,7 +538,7 @@ export function licenceComplete(licence: RecordLicence | null | undefined): lice
 
 /** A record's saved licence as its DOI carries it: only a whole one, so a half-written custom licence never shows. */
 export const completeRecordLicence = (value: unknown) => {
-	const licence = recordLicenceSchema.safeParse(value).data;
+	const licence = readRecordLicence(value);
 	return licence && licenceComplete(licence) ? licence : null;
 };
 
@@ -600,6 +603,7 @@ export const fileAccessSchema = z.discriminatedUnion("mode", [
 	z.object({ mode: z.literal("embargo"), until: calendarDay }).strict(),
 ]);
 export type FileAccess = z.infer<typeof fileAccessSchema>;
+export const readFileAccess = (value: unknown) => value == null ? null : fileAccessSchema.safeParse(value).data ?? null;
 
 /** What a licence lets its files be: an open one anything but readers-only, one that isn't open private or readers-only. */
 export const fileAccessModes = (licence: RecordLicence): readonly FileAccess["mode"][] => (licenceOpen(licence) ? ["open", "private", "embargo"] : ["readers", "private"]);

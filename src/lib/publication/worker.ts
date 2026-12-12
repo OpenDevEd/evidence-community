@@ -5,16 +5,18 @@ import { and, desc, eq, gte } from "drizzle-orm";
 
 import type { LibraryServerConfig } from "@/config/library-config/schema";
 import type { Database } from "@/db/database-schema";
-import { publicationSyncRun } from "@/db/schema/publication";
+import { publicationSyncRun, type PublicationProvider } from "@/db/schema/publication";
 import type { EvidenceFileStorage } from "@/lib/admin/file-storage";
 
 import { runCrossrefPublicationJobsOnce } from "./crossref-adapter";
 import { runNightlyPublicationReconciliation } from "./reconciler";
 import { runZenodoPublicationJobsOnce } from "./zenodo-adapter";
 import type { ZenodoPublicationProvider } from "./zenodo-adapter";
-import type { PublicationWorkerStage } from "./worker-contract";
 
 type PublicationConfig = Pick<LibraryServerConfig, "identity" | "services">;
+type WorkStage = "reconciling" | PublicationProvider;
+
+class StageReportError extends Error {}
 
 type PublicationWorkerOperations = {
 	nightlyDue?: typeof publicationNightlyRunIsDue;
@@ -27,11 +29,11 @@ type PublicationWorkerOperations = {
 export type PublicationWorkerCycleResult = {
 	nightly: "busy" | "failed" | "not_due" | "succeeded";
 	errors: readonly {
-		stage: "reconciling" | "crossref" | "zenodo";
+		stage: WorkStage;
 		message: string;
 	}[];
 	outcomes: readonly {
-		provider: "crossref" | "zenodo";
+		provider: PublicationProvider;
 		jobId: number;
 		status: string;
 	}[];
@@ -105,7 +107,7 @@ export async function runPublicationWorkerCycle(
 		heartbeatIntervalMs?: number;
 		crossrefProvider?: CrossrefDepositor;
 		zenodoProvider?: ZenodoPublicationProvider;
-		onStage?: (stage: PublicationWorkerStage) => Promise<void>;
+		onStage?: (stage: WorkStage) => Promise<void>;
 		operations?: PublicationWorkerOperations;
 	} = { workerId: `publication-worker-${process.pid}` },
 ): Promise<PublicationWorkerCycleResult> {
@@ -142,11 +144,25 @@ export async function runPublicationWorkerCycle(
 	}
 
 	const outcomes: PublicationWorkerCycleResult["outcomes"][number][] = [];
+	// A state write failure belongs to the outer poll retry. Only provider
+	// errors should delay the next delivery for a minute or longer.
+	const beforeClaim = async (provider: PublicationProvider) => {
+		try {
+			await options.onStage?.(provider);
+		} catch (cause) {
+			throw new StageReportError("Cannot record publication progress", { cause });
+		}
+	};
+	const providerError = (stage: PublicationProvider, error: unknown) => {
+		if (error instanceof StageReportError) throw error.cause;
+		throwIfAborted(options.signal, error);
+		errors.push({ stage, message: errorMessage(error) });
+	};
 	options.signal?.throwIfAborted();
 	if (config.services.publication.crossref.enabled) {
-		await options.onStage?.("crossref");
 		try {
 			const crossref = await runCrossref(database, config, {
+				beforeClaim,
 				workerId: `${options.workerId}:crossref`,
 				now,
 				signal: options.signal,
@@ -157,13 +173,11 @@ export async function runPublicationWorkerCycle(
 				...crossref.map((outcome) => ({ provider: "crossref" as const, ...outcome })),
 			);
 		} catch (error) {
-			throwIfAborted(options.signal, error);
-			errors.push({ stage: "crossref", message: errorMessage(error) });
+			providerError("crossref", error);
 		}
 	}
 	options.signal?.throwIfAborted();
 	if (config.services.publication.zenodo.enabled) {
-		await options.onStage?.("zenodo");
 		try {
 			const zenodo = await runZenodo(
 				database,
@@ -171,6 +185,7 @@ export async function runPublicationWorkerCycle(
 				storage,
 				{
 					workerId: `${options.workerId}:zenodo`,
+					beforeClaim,
 					now,
 					signal: options.signal,
 					heartbeatIntervalMs: options.heartbeatIntervalMs,
@@ -181,11 +196,9 @@ export async function runPublicationWorkerCycle(
 				...zenodo.map((outcome) => ({ provider: "zenodo" as const, ...outcome })),
 			);
 		} catch (error) {
-			throwIfAborted(options.signal, error);
-			errors.push({ stage: "zenodo", message: errorMessage(error) });
+			providerError("zenodo", error);
 		}
 	}
 	options.signal?.throwIfAborted();
-	await options.onStage?.("idle");
 	return { nightly, outcomes, errors };
 }

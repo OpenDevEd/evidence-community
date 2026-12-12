@@ -55,14 +55,14 @@ const connection = { host: "http://search", key: "key", index: "library" };
 const both = { services: { search: { engine: "meilisearch", elasticsearch: connection, meilisearch: connection } } };
 const meilisearchOnly = { services: { search: { engine: "meilisearch", meilisearch: connection } } };
 
-function settle(input: { config?: object; live: "elasticsearch" | "meilisearch" | null; rebuild?: boolean; embedderBlocksRebuild?: boolean }) {
+function settle(input: { config?: object; live: "elasticsearch" | "meilisearch" | null; rebuild?: boolean; embedderBlocksRebuild?: boolean; signal?: AbortSignal }) {
 	return settleSearchEngine({
 		config: (input.config ?? both) as never,
 		database: {} as never,
 		embedderBlocksRebuild: input.embedderBlocksRebuild ?? false,
 		live: input.live,
 		rebuild: input.rebuild ?? false,
-		signal: new AbortController().signal,
+		signal: input.signal ?? new AbortController().signal,
 		taskTimeoutMs: 1_000,
 		writer: { engine: "meilisearch" } as never,
 	});
@@ -73,6 +73,18 @@ beforeEach(() => {
 });
 
 describe("switching a library to another engine", () => {
+	it.each([
+		{ step: "checking the old engine", live: null, deleting: false },
+		{ step: "looking for a leftover index", live: "meilisearch" as const, deleting: false },
+		{ step: "removing a leftover index", live: "meilisearch" as const, deleting: true },
+	])("honours a stop while $step", async ({ live, deleting }) => {
+		world.unreachable = deleting ? "" : "elasticsearch";
+		world.leftovers.elasticsearch = deleting;
+		world.removeFails = deleting;
+		await expect(settle({ live, signal: AbortSignal.abort() })).rejects.toBeInstanceOf(SearchOutboxAbortError);
+		expect(world.steps).toEqual(deleting ? ["wait 10000"] : []);
+	});
+
 	it("builds the new index, then moves readers, then deletes the old index once their cache expired", async () => {
 		world.records.elasticsearch = true;
 		expect(await settle({ live: "elasticsearch" })).toMatchObject({ switchedFrom: "elasticsearch", oldIndexRemoved: true, readersOn: "meilisearch" });
