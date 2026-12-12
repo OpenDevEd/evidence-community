@@ -6341,7 +6341,8 @@ test("opens a source's status from the address and undoes a dismissed issue", as
 		});
 	});
 
-	await openAdmin(page, `/admin?source=${importedSource.key}`);
+	// beforeEach signs in. The dialog hides the toolbar that openAdmin waits for.
+	await page.goto(`/admin?source=${importedSource.key}`, { waitUntil: "domcontentloaded" });
 	const dialog = page.getByRole("dialog");
 	await expect(dialog.getByRole("heading", { name: importedSource.label })).toBeVisible();
 	await expect(dialog.getByText("records searchable")).toBeVisible();
