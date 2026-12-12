@@ -1,15 +1,16 @@
 import { setTimeout as delay } from "node:timers/promises";
 
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 
 import type { LibraryServerConfig } from "@/config/library-config/schema";
 import type { Database } from "@/db/database-schema";
 import { item } from "@/db/schema/tables/item";
 import { itemOpenAccessLookup } from "@/db/schema/tables/itemOpenAccessLookup";
 import { chunkValues } from "@/lib/chunk-values";
+import { matchesItemKeys, publicParentVisibility } from "@/lib/public-item-visibility";
+import { readPublicDois } from "@/lib/publication/public-identifiers";
 import { enqueueItemSearchReprojections } from "@/lib/publication/queue";
 import { hasCurrentOpenAlexWork } from "@/lib/search-index/open-access";
-import { readPublicItems } from "@/lib/search-index/projection";
 import {
 	OPENALEX_MAX_IDS_PER_FILTER,
 	OpenAlexClient,
@@ -40,16 +41,38 @@ type DueRecord = {
  */
 async function dueRecords(database: Database, recheckBefore: Date) {
 	const { rows } = await database.execute<DueRecord>(sql`
-		SELECT i.key, i.revision::int AS revision, l.doi AS "askedDoi", l."isOpenAccess" AS answer, l."checkedAt" AS "checkedAt"
-		FROM item i
-		LEFT JOIN "itemOpenAccessLookup" l ON l."itemKey" = i.key
-		WHERE i.deleted = 0 AND i."parentItem" IS NULL AND i."openAccess" IS NULL
-			AND NOT ${hasCurrentOpenAlexWork(sql`i.key`)}
-			AND (l."itemKey" IS NULL OR l."itemRevision" <> i.revision OR l."checkedAt" < ${recheckBefore}
-				OR EXISTS (SELECT 1 FROM "publicationIdentifier" p WHERE p."itemKey" = i.key AND p."updatedAt" > l."lookedAt"))
-		ORDER BY l."checkedAt" NULLS FIRST, i.key
+		WITH due AS (
+			SELECT i.key, i.revision::int AS revision, l.doi AS "askedDoi", l."isOpenAccess" AS answer, l."checkedAt"
+			FROM item i
+			LEFT JOIN "itemOpenAccessLookup" l ON l."itemKey" = i.key
+			LEFT JOIN (
+				SELECT "itemKey", max("updatedAt") AS latest FROM "publicationIdentifier" GROUP BY "itemKey"
+			) p ON p."itemKey" = i.key
+			WHERE i.deleted = 0 AND i."parentItem" IS NULL AND i."openAccess" IS NULL
+				AND NOT ${hasCurrentOpenAlexWork(sql`i.key`)}
+				AND (l."itemKey" IS NULL OR l."itemRevision" <> i.revision OR l."checkedAt" < ${recheckBefore}
+					OR p.latest > l."lookedAt")
+			-- Keep the limit outside this join. Otherwise PostgreSQL 17 can plan for
+			-- 1,000 quick matches and probe snapshots for every record in an idle library.
+			OFFSET 0
+		)
+		SELECT * FROM due
+		ORDER BY "checkedAt" NULLS FIRST, key
 		LIMIT ${ROUND_SIZE}`);
 	return rows.map((row) => ({ ...row, checkedAt: row.checkedAt && new Date(row.checkedAt) }));
+}
+
+/** Recheck visibility and resolve the DOI in one snapshot. No need to
+ * build a search document or read the full text of these records. */
+function shownDois(database: Database, keys: string[], config: LibraryServerConfig) {
+	const hidden = config.content.tags.hidden;
+	return database.transaction(async tx => {
+		const records = await tx.select({ key: item.key, DOI: item.DOI, extra: item.extra })
+			.from(item)
+			.where(and(matchesItemKeys(item.key, keys), isNull(item.parentItem), publicParentVisibility(tx, hidden)))
+			.prepare(`lookup_dois_${hidden.length}`).execute();
+		return readPublicDois(tx, records, config.services.publication, hidden);
+	}, { isolationLevel: "repeatable read", accessMode: "read only" });
 }
 
 /** The DOI as OpenAlex's filter can carry it, or null. */
@@ -72,11 +95,9 @@ export async function lookUpOpenAccess({
 	const counts = { records: due.length, requests: 0, open: 0, closed: 0, changed: 0 };
 	for (const part of chunkValues(due, OPENALEX_MAX_IDS_PER_FILTER)) {
 		// The DOI a reader sees, which can come from Extra, a DOI attachment or the library's own deposit.
-		const shown = new Map(
-			(await readPublicItems(database, part.map(({ key }) => key), config)).map((record) => [record.key, record.DOI ?? null]),
-		);
+		const shown = await shownDois(database, part.map(({ key }) => key), config);
 		const looks = part.map((record) => {
-			const doi = shown.get(record.key) ?? null;
+			const doi = shown.get(record.key)?.DOI ?? null;
 			// A record that changed but still shows the DOI answered lately keeps that answer.
 			const fresh = record.askedDoi === doi && record.checkedAt !== null && record.checkedAt >= recheckBefore;
 			return { record, doi, fresh, ask: fresh ? null : askable(doi) };

@@ -1,7 +1,6 @@
 import { CITATION_RECORD_COLUMNS } from "@/lib/citation-record-columns";
 import { passesPublicationFilters, publicParentVisibility } from "@/lib/public-item-visibility";
-import { readPublicDoiAttachments, readPublicIdentifiers } from "@/lib/publication/public-identifiers";
-import { resolvePublicDoi } from "@/lib/publication/publication-identifier-summary";
+import { readPublicDois } from "@/lib/publication/public-identifiers";
 import {
 	and,
 	asc,
@@ -146,23 +145,15 @@ async function hydrateCitationRecords(
 	records: Record<string, unknown>[],
 ): Promise<Item[]> {
 
-	const [tags, identifiers, doiAttachments] = await Promise.all([
-		readItemTags(database, records.map(record => String(record.key))),
-		readPublicIdentifiers(
-			database,
-			records.map((record) => ({ ...record, key: String(record.key) })),
-			config.services.publication,
-		),
-		readPublicDoiAttachments(database, records.map(record => String(record.key)), config.content.tags.hidden),
+	const keyed = records.map(record => ({ ...record, key: String(record.key) }));
+	const [tags, dois] = await Promise.all([
+		readItemTags(database, keyed.map(record => record.key)),
+		readPublicDois(database, keyed, config.services.publication, config.content.tags.hidden),
 	]);
-	return records.map((record) => ({
+	return keyed.map(record => ({
 		...record,
-		tags: tags.get(String(record.key)) ?? [],
-		publicationIdentifiers: identifiers.get(String(record.key)),
-		DOI: resolvePublicDoi({
-			...record, attachments: doiAttachments.get(String(record.key)),
-			publicationIdentifiers: identifiers.get(String(record.key)),
-		}),
+		tags: tags.get(record.key) ?? [],
+		...dois.get(record.key),
 	})) as Item[];
 }
 

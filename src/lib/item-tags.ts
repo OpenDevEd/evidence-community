@@ -1,6 +1,11 @@
-import { inArray } from "drizzle-orm";
+import { inArray, sql, type AnyColumn } from "drizzle-orm";
 import type { Database } from "@/db/database-schema";
 import { itemToTag } from "@/db/schema/tables/itemToTag";
+
+/** Fetch tags alongside a file, including when it has none. */
+export function itemTags(key: AnyColumn) {
+	return sql<string[]>`array(select ${itemToTag.tagName} from ${itemToTag} where ${itemToTag.itemKey} = ${key})`.as("tags");
+}
 
 export async function readItemTags(database: Pick<Database, "select">, keys: readonly string[]) {
 	const tagsByKey = new Map<string, string[]>();

@@ -8,8 +8,7 @@ import { itemLink } from "@/db/schema/tables/itemLink";
 import { resolveCountryFocus } from "@/lib/country-focus";
 import { readStudyReading } from "@/lib/readings/reading";
 import { resolveTopicNodes } from "@/lib/topics/catalog";
-import { readPublicDoiAttachments, readPublicIdentifiers } from "./public-identifiers";
-import { resolvePublicDoi } from "./publication-identifier-summary";
+import { readPublicDois } from "./public-identifiers";
 import type { PublicationRepositorySnapshot } from "./repository";
 
 /**
@@ -87,15 +86,8 @@ async function linkedDois(
 	links: readonly { kind: "cites" | "related"; key: string; DOI: string | null; extra: string | null }[],
 	config: PublicationExtrasConfig,
 ): Promise<PublicationRecordExtras["links"]> {
-	const keys = [...new Set(links.map((link) => link.key))];
-	const attachments = await readPublicDoiAttachments(database, keys, config.content?.tags.hidden ?? []);
-	const records = links.map((link) => ({ key: link.key, DOI: link.DOI, extra: link.extra, attachments: attachments.get(link.key) ?? [] }));
-	const identifiers = await readPublicIdentifiers(database, records, config.services.publication);
-	return records.map((record, index) => ({
-		kind: links[index]!.kind,
-		key: record.key,
-		doi: resolvePublicDoi({ ...record, publicationIdentifiers: identifiers.get(record.key) ?? null }),
-	}));
+	const dois = await readPublicDois(database, links, config.services.publication, config.content?.tags.hidden ?? []);
+	return links.map(({ key, kind }) => ({ kind, key, doi: dois.get(key)!.DOI }));
 }
 
 type NamedInstitution = { key: string; id?: string; country?: string };

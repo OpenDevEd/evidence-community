@@ -537,22 +537,12 @@ async function buildSearchProjectionPlanForKeys(
 				.filter((entry) => entry.fullTextPDF.length > 0);
 			const publicationIdentifiers = identifiersByItem.get(parent.key);
 			const doi = resolvePublicDoi({
-				...parent,
+				DOI: parent.DOI, extra: parent.extra,
 				publicationIdentifiers,
-				attachments: parentChildren
-					.filter(
-						(child) =>
-							child.deleted !== 1 &&
-							!hasAnyTag(
-								tagsByItem.get(child.key),
-								hiddenTags,
-							),
-					)
-					.map((child) => ({
-						url: child.url,
-						tags: tagsByItem.get(child.key),
-					})),
-			});
+				attachments: parentChildren.map(child => ({
+					url: child.url, deleted: child.deleted, tags: tagsByItem.get(child.key),
+				})),
+			}, hiddenTags);
 
 			return {
 				...cleanRow(parent),

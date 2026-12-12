@@ -1,4 +1,5 @@
 import { normalizeDoi } from "@/lib/doi";
+import { hasAnyTag } from "@/lib/tags";
 import {
 	isZenodoDoi,
 	resolveBibliographicDoi,
@@ -100,11 +101,15 @@ export function resolvePublicDoi(
 	input: BibliographicDoiInput & {
 		publicationIdentifiers?: PublicationIdentifierSummary | null;
 	},
+	hiddenTags: readonly string[] = [],
 ) {
 	const summary = input.publicationIdentifiers;
 	const version = normalizeDoi(summary?.zenodo?.versionDoi);
 	const concept = normalizeDoi(summary?.zenodo?.conceptDoi);
-	const resolution = resolveBibliographicDoi(input, {
+	// The index already has the children. Narrow reads supply just DOI candidates.
+	// In both cases the same files may contribute to the record's DOI.
+	const attachments = input.attachments?.filter(file => file.deleted !== 1 && !hasAnyTag(file.tags, hiddenTags));
+	const resolution = resolveBibliographicDoi({ DOI: input.DOI, extra: input.extra, attachments }, {
 		ignoredDois: [version, concept].filter((doi): doi is string => doi !== null),
 	});
 	if (resolution.status === "conflict") return null;

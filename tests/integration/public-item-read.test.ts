@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { withIsolatedPublicationDatabase } from "../helpers/isolated-publication-database";
-import { libraryConfigSchema } from "@/config/library-config/schema";
+import { libraryConfigSchema, type LibraryServerConfig } from "@/config/library-config/schema";
+import type { Client } from "pg";
+import type { Database } from "@/db/database-schema";
 import { maximalLibraryConfig } from "../fixtures/library-config";
 
 vi.mock("server-only", () => ({}));
@@ -24,6 +26,8 @@ import { exportCitationItems } from "@/lib/citation-export";
 import { publicKeys } from "@/lib/public-item-visibility";
 import { getPublicItemCard, getPublicItemCards, getPublicItemCovers } from "@/lib/public-item-card";
 import { readPublicIdentifiers } from "@/lib/publication/public-identifiers";
+import { lookUpOpenAccess } from "@/lib/open-access-lookup";
+import { OpenAlexClient } from "@/lib/source-ingestion/openalex/client";
 import { publicationTestConfig } from "../fixtures/publication-config";
 import { getPublicItemLinksForKeys } from "@/lib/links/item-links";
 import { generateFullSearchProjectionPlans, readPublicItems } from "@/lib/search-index/projection";
@@ -49,34 +53,76 @@ function read(key: string) {
 	return GET(new NextRequest(`https://library.example.org/api/item/${key}`), { params: Promise.resolve({ key }) });
 }
 
+async function openAccessRound(database: Database, config: LibraryServerConfig) {
+	const client = new OpenAlexClient({ apiKey: "test-key" });
+	const lookup = vi.spyOn(client, "openAccessByDoi").mockResolvedValue(new Map());
+	const records = await lookUpOpenAccess({ database, client, config });
+	return { records, dois: lookup.mock.calls.flatMap(([dois]) => dois).sort() };
+}
+
+async function screenOut(client: Client, key: string) {
+	await client.query(`INSERT INTO "itemReading" ("itemKey", "studyType", "typeConfidence", "typedBy", "pooled", "region", "effects", "input", "contentHash", "questionSet", "model", "screenedOut")
+		VALUES ($1, 'review', 0.9, 'metadata', 0.6, 'UK', 0.2, 'abstract', 'test', 1, 'fixture', true)`, [key]);
+}
+
+async function seedPublicRecord(client: Client) {
+	const rows = [
+		["PUBAAAAA", "Report", null, 0, "Published title"],
+		["CHILDDDD", "Attachment", "PUBAAAAA", 0, "Published PDF"],
+		["SECRETAA", "Attachment", "PUBAAAAA", 0, "Hidden PDF"],
+		["DELETEDD", "Attachment", "PUBAAAAA", 1, "Removed PDF"],
+		["HIDDENNN", "Report", null, 0, "Hidden publication"],
+	];
+	for (const [key, itemType, parentItem, deleted, title] of rows) {
+		await client.query('INSERT INTO "itemIdentity" ("key", "sourceConnectionKey", "sourceRecordKey") VALUES ($1, \'native\', $1)', [key]);
+		await client.query('INSERT INTO "item" ("key", "sourceConnectionKey", "sourceRecordKey", "itemType", "parentItem", "deleted", "title", "fullTextPDF") VALUES ($1, \'native\', $1, $2, $3, $4, $5, $6)', [key, itemType, parentItem, deleted, title, parentItem ? `${title} text` : null]);
+	}
+	// Only a note with a publish tag is public; a working note's text must never be sent.
+	await client.query(`INSERT INTO "itemIdentity" ("key", "sourceConnectionKey", "sourceRecordKey") VALUES ('NTEPUBAA', 'native', 'NTEPUBAA'), ('NTEPRIVA', 'native', 'NTEPRIVA')`);
+	await client.query(`INSERT INTO "item" ("key", "sourceConnectionKey", "sourceRecordKey", "itemType", "parentItem", "deleted", "note") VALUES ('NTEPUBAA', 'native', 'NTEPUBAA', 'Note', 'PUBAAAAA', 0, '<p>Shown note</p>'), ('NTEPRIVA', 'native', 'NTEPRIVA', 'Note', 'PUBAAAAA', 0, '<p>Private note</p>')`);
+	await client.query('INSERT INTO "tag" ("name") VALUES (\'Hidden\'), (\'Education\'), (\'publish-record\'), (\'_cites\')');
+	await client.query('INSERT INTO "itemToTag" ("itemKey", "tagName") VALUES (\'NTEPUBAA\', \'publish-record\'), (\'NTEPRIVA\', \'_cites\')');
+	await client.query('INSERT INTO "itemToTag" ("itemKey", "tagName") VALUES (\'HIDDENNN\', \'Hidden\'), (\'SECRETAA\', \'Hidden\'), (\'PUBAAAAA\', \'Education\')');
+	await client.query(`UPDATE item SET extra = 'Research summary' WHERE key = 'PUBAAAAA'`);
+	await client.query(`UPDATE item SET "DOI" = '10.5555/secret' WHERE key = 'HIDDENNN'`);
+	await client.query(`INSERT INTO tag (name) VALUES ('_r:doi')`);
+	await client.query(`INSERT INTO "itemToTag" ("itemKey", "tagName") VALUES ('CHILDDDD', '_r:doi'), ('SECRETAA', '_r:doi'), ('DELETEDD', '_r:doi')`);
+	await client.query(`UPDATE item SET url = 'https://doi.org/10.5555/' || lower(key) WHERE "parentItem" = 'PUBAAAAA'`);
+	await client.query('INSERT INTO "itemLink" ("fromKey", "toKey", "kind", "origin") VALUES (\'PUBAAAAA\', \'HIDDENNN\', \'related\', \'manual\')');
+}
+
+it("looks up only the DOI readers see, skipping hidden records, hidden attachments and conflicts", async () => {
+	await withIsolatedPublicationDatabase(async (database, client) => {
+		await seedPublicRecord(client);
+		// A mixed-case tag surrounded by whitespace still identifies a DOI.
+		await client.query(`INSERT INTO tag (name) VALUES (E'\\t_R:DOI ')`);
+		await client.query(`UPDATE "itemToTag" SET "tagName" = E'\\t_R:DOI ' WHERE "itemKey" = 'CHILDDDD' AND "tagName" = '_r:doi'`);
+		const [record] = await readPublicItems(database, ["PUBAAAAA"], config);
+		expect(record.DOI).toBe("10.5555/childddd");
+		vi.mocked(getDatabaseForConfig).mockResolvedValue(database);
+		const [exported] = await readCitationRecordsByKeys(config, ["PUBAAAAA"]);
+		expect(exported.DOI).toBe(record.DOI);
+		expect((await getPublicItemCard(database, "PUBAAAAA", config))?.DOI).toBe(record.DOI);
+		expect(await openAccessRound(database, config)).toEqual({ records: 2, dois: [record.DOI] });
+
+		await client.query(`UPDATE item SET "DOI" = '10.5555/conflict', revision = revision + 1 WHERE key = 'PUBAAAAA'`);
+		expect((await readPublicItems(database, ["PUBAAAAA"], config))[0].DOI).toBeNull();
+		expect(await openAccessRound(database, config)).toEqual({ records: 1, dois: [] });
+
+		await client.query(`UPDATE item SET "DOI" = NULL, revision = revision + 1 WHERE key = 'PUBAAAAA'`);
+		await screenOut(client, "PUBAAAAA");
+		expect(await readPublicItems(database, ["PUBAAAAA"], config)).toEqual([]);
+		expect(await openAccessRound(database, config)).toEqual({ records: 1, dois: [] });
+	});
+});
+
 it("reads committed publications before indexing, and immediately respects edits, removal and hidden records", async () => {
 	await withIsolatedPublicationDatabase(async (database, client) => {
 		vi.mocked(getDatabaseForConfig).mockResolvedValue(database);
 		vi.mocked(getLibraryConfig).mockResolvedValue(config);
 		const draft = await createNativeItemDraft(database, { itemType: "Report", title: "Private working draft" });
 		expect((await read(draft.itemKey)).status).toBe(404);
-		const rows = [
-			["PUBAAAAA", "Report", null, 0, "Published title"],
-			["CHILDDDD", "Attachment", "PUBAAAAA", 0, "Published PDF"],
-			["SECRETAA", "Attachment", "PUBAAAAA", 0, "Hidden PDF"],
-			["DELETEDD", "Attachment", "PUBAAAAA", 1, "Removed PDF"],
-			["HIDDENNN", "Report", null, 0, "Hidden publication"],
-		];
-		for (const [key, itemType, parentItem, deleted, title] of rows) {
-			await client.query('INSERT INTO "itemIdentity" ("key", "sourceConnectionKey", "sourceRecordKey") VALUES ($1, \'native\', $1)', [key]);
-			await client.query('INSERT INTO "item" ("key", "sourceConnectionKey", "sourceRecordKey", "itemType", "parentItem", "deleted", "title", "fullTextPDF") VALUES ($1, \'native\', $1, $2, $3, $4, $5, $6)', [key, itemType, parentItem, deleted, title, parentItem ? `${title} text` : null]);
-		}
-		// Only a note with a publish tag is public; a working note's text must never be sent.
-		await client.query(`INSERT INTO "itemIdentity" ("key", "sourceConnectionKey", "sourceRecordKey") VALUES ('NTEPUBAA', 'native', 'NTEPUBAA'), ('NTEPRIVA', 'native', 'NTEPRIVA')`);
-		await client.query(`INSERT INTO "item" ("key", "sourceConnectionKey", "sourceRecordKey", "itemType", "parentItem", "deleted", "note") VALUES ('NTEPUBAA', 'native', 'NTEPUBAA', 'Note', 'PUBAAAAA', 0, '<p>Shown note</p>'), ('NTEPRIVA', 'native', 'NTEPRIVA', 'Note', 'PUBAAAAA', 0, '<p>Private note</p>')`);
-		await client.query('INSERT INTO "tag" ("name") VALUES (\'Hidden\'), (\'Education\'), (\'publish-record\'), (\'_cites\')');
-		await client.query('INSERT INTO "itemToTag" ("itemKey", "tagName") VALUES (\'NTEPUBAA\', \'publish-record\'), (\'NTEPRIVA\', \'_cites\')');
-		await client.query('INSERT INTO "itemToTag" ("itemKey", "tagName") VALUES (\'HIDDENNN\', \'Hidden\'), (\'SECRETAA\', \'Hidden\'), (\'PUBAAAAA\', \'Education\')');
-		await client.query(`UPDATE item SET extra = 'Research summary' WHERE key = 'PUBAAAAA'`);
-		await client.query(`INSERT INTO tag (name) VALUES ('_r:doi')`);
-		await client.query(`INSERT INTO "itemToTag" ("itemKey", "tagName") VALUES ('CHILDDDD', '_r:doi'), ('SECRETAA', '_r:doi'), ('DELETEDD', '_r:doi')`);
-		await client.query(`UPDATE item SET url = 'https://doi.org/10.5555/' || lower(key) WHERE "parentItem" = 'PUBAAAAA'`);
-		await client.query('INSERT INTO "itemLink" ("fromKey", "toKey", "kind", "origin") VALUES (\'PUBAAAAA\', \'HIDDENNN\', \'related\', \'manual\')');
+		await seedPublicRecord(client);
 		const root = await createNativeCollection(database, { name: "Root", parentCollection: null });
 		const child = await createNativeCollection(database, { name: "Child", parentCollection: root.key });
 		await createNativeCollection(database, { name: "Unrelated", parentCollection: null });
@@ -202,6 +248,7 @@ it("uses current registered identifiers across public records, citations, cards 
 		expect(reserved.DOI).toBeNull();
 		expect(reserved.publicationIdentifiers).toBeUndefined();
 		expect(await citation("RESERVAA")).not.toContain("private-reservation");
+		expect(await openAccessRound(database, config)).toEqual({ records: 3, dois: [doi, "10.5555/external"] });
 		// Editor activation copies an allocated DOI onto the approved record.
 		// Keep its reserved label until the provider confirms registration.
 		await client.query('UPDATE item SET "DOI" = \'10.5555/private-reservation\' WHERE key = \'RESERVAA\'');
@@ -273,8 +320,7 @@ it("indexes whether a record has a readable PDF, stored or linked, even without 
 		await client.query(`INSERT INTO "itemToTag" ("itemKey", "tagName") VALUES ('FILEZZZZ', '_r:supplement')`);
 		expect(await getPublicItemCovers(database, ["LINKEDAA"], config)).toEqual({});
 		expect((await getPublicItemCard(database, "LINKEDAA", config))?.PDFCoverPageImage).toBeNull();
-		await client.query(`INSERT INTO "itemReading" ("itemKey", "studyType", "typeConfidence", "typedBy", "pooled", "region", "effects", "input", "contentHash", "questionSet", "model", "screenedOut")
-			VALUES ('LINKEDAA', 'review', 0.9, 'metadata', 0.6, 'UK', 0.2, 'abstract', 'test', 1, 'fixture', true)`);
+		await screenOut(client, "LINKEDAA");
 		const visibleFiles = structuredClone(config);
 		visibleFiles.content.tags.hidden = [];
 		expect(await getPublicItemCovers(database, ["LINKEDAA"], visibleFiles)).toEqual({});
