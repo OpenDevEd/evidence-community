@@ -4,12 +4,11 @@ import { and, eq, like, sql } from "drizzle-orm";
 import type { DatabaseTransaction } from "@/db/database-schema";
 import { collection } from "@/db/schema/tables/collection";
 import { item } from "@/db/schema/tables/item";
-import { itemLink } from "@/db/schema/tables/itemLink";
 import { itemToCollection } from "@/db/schema/tables/itemToCollection";
 import { itemToTag } from "@/db/schema/tables/itemToTag";
 import { EXCLUDED_ITEM_TYPES } from "@/constants/items";
-import { chunkValues } from "@/lib/chunk-values";
-import { sourceItemLinkOrigin } from "@/lib/links/item-links";
+import { sourcePairId, type SourcePair } from "@/lib/links/source-pairs";
+import { replaceSourceLinks } from "@/lib/links/item-links";
 
 /*
  * Zotero has no citation field. OpenDevEd's libraries record citations two ways, set up by the Kerko-era tools and
@@ -49,8 +48,6 @@ function alsoKnownAs(extra: string | null) {
 	});
 }
 
-type Pair = { fromKey: string; toKey: string };
-
 /**
  * The citations the two conventions describe, as library keys. Only publications still in the library count at
  * either end, and a record never cites itself.
@@ -64,12 +61,13 @@ function zoteroCitationPairs(input: {
 	publications: ReadonlySet<string>;
 	notes: { parentKey: string; note: string | null }[];
 	references: { citing: string[]; cited: string[] }[];
-}): Pair[] {
-	const pairs = new Map<string, Pair>();
+}): SourcePair[] {
+	const pairs = new Map<string, SourcePair>();
 	const add = (fromKey: string, toKey: string | undefined) => {
 		if (!toKey || fromKey === toKey) return;
 		if (!input.publications.has(fromKey) || !input.publications.has(toKey)) return;
-		pairs.set(`${fromKey}\u0000${toKey}`, { fromKey, toKey });
+		const pair = { fromKey, toKey };
+		pairs.set(sourcePairId(pair), pair);
 	};
 	for (const { parentKey, note } of input.notes) {
 		for (const record of citedZoteroRecords(note, input.personalLibrary)) add(parentKey, input.keyByZoteroRecord.get(record));
@@ -92,14 +90,13 @@ export async function replaceZoteroCitationLinks(
 	tx: DatabaseTransaction,
 	connection: { key: string; scopeKind: string; externalScopeKey: string | null },
 ) {
-	const origin = sourceItemLinkOrigin(connection.key);
 	// Records the source still has: a record it deleted may live on here when an editor linked it to their own.
 	const fromThisSource = and(
 		eq(itemSourceLink.itemKey, item.key),
 		eq(itemSourceLink.sourceConnectionKey, connection.key),
 		eq(itemSourceLink.remoteDeleted, false),
 	);
-	const [records, aliases, notes, referenceMembers, existing] = await Promise.all([
+	const [records, aliases, notes, referenceMembers] = await Promise.all([
 		tx
 			.select({ key: item.key, zoteroKey: itemSourceLink.sourceRecordKey, parentItem: item.parentItem, deleted: item.deleted, itemType: item.itemType })
 			.from(item)
@@ -128,10 +125,6 @@ export async function replaceZoteroCitationLinks(
 				sql`${itemToCollection.collectionKey} in (${collection.key}, ${collection.parentCollection})`,
 			)
 			.where(and(eq(collection.name, REFERENCES_COLLECTION_NAME), sql`coalesce(${collection.deleted}, 0) = 0`)),
-		tx
-			.select({ fromKey: itemLink.fromKey, toKey: itemLink.toKey })
-			.from(itemLink)
-			.where(and(eq(itemLink.origin, origin), eq(itemLink.kind, "cites"))),
 	]);
 
 	const byFolder = new Map<string, { citing: string[]; cited: string[] }>();
@@ -158,28 +151,5 @@ export async function replaceZoteroCitationLinks(
 		references: [...byFolder.values()],
 	});
 
-	const id = (pair: Pair) => `${pair.fromKey}\u0000${pair.toKey}`;
-	const wantedIds = new Set(wanted.map(id));
-	const existingIds = new Set(existing.map(id));
-	const removed = existing.filter((pair) => !wantedIds.has(id(pair)));
-	const added = wanted.filter((pair) => !existingIds.has(id(pair)));
-	for (const chunk of chunkValues(removed, 1_000)) {
-		await tx
-			.delete(itemLink)
-			.where(
-				and(
-					eq(itemLink.origin, origin),
-					eq(itemLink.kind, "cites"),
-					sql`(${itemLink.fromKey}, ${itemLink.toKey}) in (${sql.join(
-						chunk.map((pair) => sql`(${pair.fromKey}, ${pair.toKey})`),
-						sql`, `,
-					)})`,
-				),
-			);
-	}
-	for (const chunk of chunkValues(added, 1_000)) {
-		await tx.insert(itemLink).values(chunk.map((pair) => ({ ...pair, kind: "cites" as const, origin })));
-	}
-	const changedItemKeys = new Set([...removed, ...added].flatMap((pair) => [pair.fromKey, pair.toKey]));
-	return { changedItemKeys: [...changedItemKeys].sort() };
+	return replaceSourceLinks(tx, { sourceConnectionKey: connection.key, kind: "cites", fromKeys: "all", links: wanted });
 }

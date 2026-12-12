@@ -2,7 +2,8 @@ import { expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
+import { itemLink } from "@/db/schema/tables/itemLink";
 import { item } from "@/db/schema/tables/item";
 import { outbox } from "@opendeved/evidence-library-core";
 import { publicationTarget } from "@/db/schema/publication";
@@ -250,6 +251,27 @@ it("runs a complete reconciliation when the last full scan is more than a week o
 		expect((await itemsByRecord(db)).get("W2")?.deleted).toBe(1);
 	});
 }, 120_000);
+
+it("keeps existing citations and removes obsolete ones when a paper's references change", async () => {
+	await withIsolatedPublicationDatabase(async (db) => {
+		await addSource(db, "oa");
+		const others = [work(2), work(3), work(4)];
+		await run(db, "oa", async () => page([work(1, [2, 3]), ...others]));
+		const papers = await itemsByRecord(db);
+		const key = (id: number) => papers.get(`W${id}`)!.key;
+		const created = async () => {
+			const [link] = await db.select({ createdAt: itemLink.createdAt }).from(itemLink)
+				.where(and(eq(itemLink.fromKey, key(1)), eq(itemLink.toKey, key(2))));
+			return link!.createdAt;
+		};
+		const original = await created();
+
+		await run(db, "oa", async () => page([{ ...work(1, [2, 4]), updated_date: "2026-09-25T10:00:00Z" }, ...others]));
+		expect((await getPublicItemLinks(db, key(1))).cites.sort()).toEqual([key(2), key(4)].sort());
+		expect((await getPublicItemLinks(db, key(3))).citedBy).toEqual([]);
+		expect(await created()).toEqual(original);
+	});
+});
 
 it("resolves a citation when its target later arrives through another OpenAlex query", async () => {
 	await withIsolatedPublicationDatabase(async (db) => {

@@ -246,8 +246,8 @@ async function verify() {
 			links: [{ fromKey: B, toKey: A }],
 		});
 		assert(
-			secondMirror.inserted === 1 &&
-				secondMirror.removed === 3 &&
+			secondMirror.inserted === 0 &&
+				secondMirror.removed === 2 &&
 				secondMirror.changedItemKeys.join() === [A, B, D].join(),
 			`Second mirror keeps B→A and reports only the pairs that changed (got ${JSON.stringify(secondMirror)})`,
 		);

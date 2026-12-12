@@ -3,6 +3,7 @@ import type { Database, DatabaseTransaction } from "@/db/database-schema";
 import { itemSourceLink, sourceConnection, sourceRecordAlias } from "@/db/schema/source";
 import { OPENALEX_WORK_PROVIDERS } from "@/lib/source-providers";
 import { sourceReference } from "@/db/schema/topics";
+import { replaceSourcePairs } from "@/lib/links/source-pairs";
 import { replaceSourceLinks } from "@/lib/links/item-links";
 import type { SourceItemUpsert } from "../batch-schema";
 
@@ -53,11 +54,11 @@ async function resolveCites(tx: DatabaseTransaction, sourceConnectionKey: string
 /** A newly imported target resolves references saved by any overlapping query. */
 export async function updateOpenAlexReferences(tx: DatabaseTransaction, sourceKey: string, records: SourceItemUpsert[], keys: Map<string, string>) {
   const roots = records.filter(record => !record.parentSourceRecordKey);
-  const changedKeys = roots.map(record => keys.get(record.sourceRecordKey)!);
-  if (changedKeys.length) await tx.delete(sourceReference).where(and(eq(sourceReference.sourceConnectionKey, sourceKey), inArray(sourceReference.itemKey, changedKeys)));
-  const rows = roots.flatMap(record => [...new Set(record.referencedSourceRecordKeys)].map(targetRecordKey => ({sourceConnectionKey: sourceKey, itemKey: keys.get(record.sourceRecordKey)!, targetRecordKey})));
-  for (let offset = 0; offset < rows.length; offset += 1000) await tx.insert(sourceReference).values(rows.slice(offset, offset + 1000)).onConflictDoNothing();
   if (!roots.length) return [];
+  const changedKeys = roots.map(record => keys.get(record.sourceRecordKey)!);
+  await replaceSourcePairs(tx, { sourceConnectionKey: sourceKey }, changedKeys,
+    roots.flatMap(record => record.referencedSourceRecordKeys.map(toKey => ({ fromKey: keys.get(record.sourceRecordKey)!, toKey }))),
+  );
   // The works that cite these, and these works' own references in any source: two reads, each through an index. Asked
   // for as one "either", neither index answers it and every reference in the library is read for each page.
   const pairs = {sourceKey: sourceReference.sourceConnectionKey, itemKey: sourceReference.itemKey};
@@ -66,7 +67,11 @@ export async function updateOpenAlexReferences(tx: DatabaseTransaction, sourceKe
     ...await tx.selectDistinct(pairs).from(sourceReference).where(and(inArray(sourceReference.sourceConnectionKey, everySource(tx)), inArray(sourceReference.itemKey, changedKeys))),
   ];
   const groups = new Map<string, Set<string>>([[sourceKey, new Set(changedKeys)]]);
-  for (const row of affected) groups.set(row.sourceKey, new Set([...(groups.get(row.sourceKey) ?? []), row.itemKey]));
+  for (const row of affected) {
+    const group = groups.get(row.sourceKey) ?? new Set<string>();
+    group.add(row.itemKey);
+    groups.set(row.sourceKey, group);
+  }
   const changes = new Set<string>();
   for (const [sourceConnectionKey, fromKeys] of groups) {
     // Resolve bounded groups so a heavily cited work cannot make one huge SQL parameter list.
