@@ -21,6 +21,7 @@ import { GET, getItem } from "@/app/api/item/[key]/route";
 import { GET as readCitation } from "@/app/api/item/[key]/citation/route";
 import { readCitationRecordsByKeys, readPublicLibraryKeys } from "@/lib/library-export-records";
 import { exportCitationItems } from "@/lib/citation-export";
+import { publicKeys } from "@/lib/public-item-visibility";
 import { getPublicItemCard, getPublicItemCards } from "@/lib/public-item-card";
 import { publicationTestConfig } from "../fixtures/publication-config";
 import { getPublicItemLinksForKeys } from "@/lib/links/item-links";
@@ -121,7 +122,13 @@ it("reads committed publications before indexing, and immediately respects edits
 		expect((await getPublicItemCard(database, "PUBAAAAA", config))?.DOI).toBeNull();
 		expect((await readCitationRecordsByKeys(config, await readPublicLibraryKeys(config, 10)))[0].DOI).toBeNull();
 		await client.query(`UPDATE item SET "DOI" = null WHERE key = 'PUBAAAAA'`);
+		// A reused single-key query must see a different hidden tag even when the number of tags stays the same.
+		const changed = structuredClone(config);
+		changed.content.tags.hidden = ["education"];
+		expect(await publicKeys(config, database, ["PUBAAAAA"])).toEqual(["PUBAAAAA"]);
+		expect(await publicKeys(changed, database, ["PUBAAAAA"])).toEqual([]);
 		for (const key of ["HIDDENNN", "CHILDDDD", "DELETEDD", "MISSINGG"]) {
+			expect(await publicKeys(config, database, [key])).toEqual([]);
 			const missing = await read(key);
 			expect(missing.status).toBe(404);
 			expect((await missing.json()).item).toBeNull();
@@ -132,6 +139,7 @@ it("reads committed publications before indexing, and immediately respects edits
 		expect(await citation("PUBAAAAA")).toContain("Revised title");
 		await client.query('UPDATE "item" SET "deleted" = 1 WHERE "key" = \'PUBAAAAA\'');
 		expect((await read("PUBAAAAA")).status).toBe(404);
+		expect(await publicKeys(config, database, ["PUBAAAAA"])).toEqual([]);
 		expect(await citation("PUBAAAAA")).toBeNull();
 	});
 }, 120_000);

@@ -34,10 +34,14 @@ vi.mock("@/config/library-config/server", () => ({
 }));
 vi.mock("@/app/api/cache", () => ({
 	getCachedItem: vi.fn(),
-	getCachedItemSmall: vi.fn(async () => mocks.item),
+	getCachedItemSmall: vi.fn(async () => {
+		if (mocks.engine === "meilisearch") throw new Error("Unexpected full record read");
+		return mocks.item;
+	}),
 }));
-vi.mock("@/app/api/item/[key]/route", () => ({ getItem: vi.fn() }));
-vi.mock("@/lib/search-engines", () => ({ getSearchEngine: vi.fn(async () => ({ name: mocks.engine, search: mocks.engineSearch })) }));
+vi.mock("@/db", () => ({ getDatabaseForConfig: vi.fn() }));
+vi.mock("@/lib/public-item-visibility", () => ({ publicKeys: async (_config: unknown, _db: unknown, keys: string[]) => keys.filter(key => key === mocks.item?.item.key) }));
+vi.mock("@/lib/search-engines", () => ({ readerEngineName: async () => mocks.engine, getElasticsearchEngine: async () => ({ search: mocks.engineSearch }) }));
 vi.mock("@/lib/meilisearch", () => ({
 	getMeilisearchForConfig: vi.fn(async () => ({
 		index: { searchSimilarDocuments: mocks.search },
@@ -180,12 +184,14 @@ describe("Similar Resources route", () => {
 		expect(mocks.search).not.toHaveBeenCalled();
 	});
 
-	it("answers 404 for an unknown record", async () => {
+	it.each(["meilisearch", "elasticsearch"])("answers 404 for an unknown record on %s", async (engine) => {
+		mocks.engine = engine;
 		mocks.item = null;
 
 		const response = await request("NOPE0000");
 
 		expect(response.status).toBe(404);
+		expect(mocks.engineSearch).not.toHaveBeenCalled();
 		expect(mocks.search).not.toHaveBeenCalled();
 	});
 });

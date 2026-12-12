@@ -16,7 +16,7 @@ import { requireOpenScholarBearer } from "@/lib/admin/openscholar-bearer";
 import { buildPublicLibraryKeysQuery, readPublicLibraryStatus } from "@/lib/library-export-records";
 import { LibraryExportError } from "@/lib/library-export-request";
 import { readSearchKeys } from "@/lib/library-export-selection";
-import { publicParentVisibility } from "@/lib/public-item-visibility";
+import { publicKeys, publicParentVisibility } from "@/lib/public-item-visibility";
 import { readCollectionFor, readerIdOfClerkUser, readReaderListKeys } from "@/lib/readers/data";
 import { publicFields, publicRecordFilters, searchRecords } from "@/lib/search";
 import { fieldIn } from "@/lib/search-engine";
@@ -169,16 +169,6 @@ type Range = { first: number; until: number };
 async function resolveLibrary(config: LibraryServerConfig, database: Database, { first, until }: Range): Promise<Resolved> {
 	const [keys, status] = await Promise.all([buildPublicLibraryKeysQuery(database, config, until - first + 1, first - 1), readPublicLibraryStatus(database, config)]);
 	return { keys: keys.map((row) => row.key), total: Number(status?.totalItems ?? 0), truncated: false };
-}
-
-/** The keys given that name a public record now, each once, in the order given: what the database says, which the search index follows a moment later. */
-export async function publicKeys(config: LibraryServerConfig, database: Pick<Database, "select">, keys: string[], { lock = false } = {}) {
-	const unique = [...new Set(keys)];
-	const query = database.select({ key: item.key }).from(item).where(and(publicParentVisibility(database, config.content.tags.hidden), inArray(item.key, unique)));
-	// Locked, a record read as public can't be deleted before the caller's transaction ends.
-	const rows = await (lock ? query.for("share", { of: item }) : query);
-	const live = new Set(rows.map((row) => row.key));
-	return unique.filter((key) => live.has(key));
 }
 
 /** A list of records as given, without the ones that aren't public. */
