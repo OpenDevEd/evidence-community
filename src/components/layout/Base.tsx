@@ -1,8 +1,9 @@
 import Providers from "@/context/Providers";
 import { AskAboutHost } from "@/components/features/ai/AskAboutHost";
 import { FiltersProvider } from "@/context/FiltersProvider";
-import { getMessages, getTranslations } from "next-intl/server";
+import { getTranslations } from "next-intl/server";
 import { NextIntlClientProvider } from "next-intl";
+import { LocaleMessages } from "@/i18n/LocaleMessages";
 import { getLangDir } from "rtl-detect";
 import { getCachedStatus } from "@/app/api/cache";
 import MainWrapper from "./MainWrapper";
@@ -43,9 +44,8 @@ async function BaseContent({
 	storedConsent: string | null;
 }>) {
 	const config = await getLibraryConfig();
-	const [status, messages, t, signedIn, evidenceMap] = await Promise.all([
+	const [status, t, signedIn, evidenceMap] = await Promise.all([
 		getCachedStatus(),
-		getMessages(),
 		getTranslations({ locale, namespace: "ui" }),
 		getSignedInOpenScholarUser(await headers(), config),
 		hasEvidenceMap(),
@@ -55,36 +55,38 @@ async function BaseContent({
 	const team = await teamStandingOf(config, signedIn);
 
 	return (
-		<NextIntlClientProvider messages={messages}>
-			<Providers
-				status={status}
-				gapmaps={gapmaps}
-				storedConsent={storedConsent}
-				reader={reader}
-				readerAdmin={team.admin}
-				readerJoin={team.join}
-			>
-				{/* Single shared filter state for the whole app — lives above the
-				    navbar AND the page so collections/params stay resident across
-				    navigation (no chip flash, no duplicate fetches). */}
-				<FiltersProvider>
-					{/* What the evidence map knows about each record, in the one library that has the map. */}
-					<EvidenceRecords enabled={evidenceMap}>
-					{/* The chat a public page opens about a publication, from a card or a link's preview. */}
-					<AskAboutHost>
-					<MainWrapper>
-						<SiteChrome
-							skipNavigationLabel={t("skipNavAriaLabel")}
-							skipToContentLabel={t("skipToContent")}
-							skipToFooterLabel={t("skipToFooter")}
-						>
-							{children}
-						</SiteChrome>
-					</MainWrapper>
-					</AskAboutHost>
-					</EvidenceRecords>
-				</FiltersProvider>
-			</Providers>
+		<NextIntlClientProvider messages={null}>
+			<LocaleMessages>
+				<Providers
+					status={status}
+					gapmaps={gapmaps}
+					storedConsent={storedConsent}
+					reader={reader}
+					readerAdmin={team.admin}
+					readerJoin={team.join}
+				>
+					{/* Single shared filter state for the whole app — lives above the
+					    navbar AND the page so collections/params stay resident across
+					    navigation (no chip flash, no duplicate fetches). */}
+					<FiltersProvider>
+						{/* What the evidence map knows about each record, in the one library that has the map. */}
+						<EvidenceRecords enabled={evidenceMap}>
+							{/* The chat a public page opens about a publication, from a card or a link's preview. */}
+							<AskAboutHost>
+								<MainWrapper>
+									<SiteChrome
+										skipNavigationLabel={t("skipNavAriaLabel")}
+										skipToContentLabel={t("skipToContent")}
+										skipToFooterLabel={t("skipToFooter")}
+									>
+										{children}
+									</SiteChrome>
+								</MainWrapper>
+							</AskAboutHost>
+						</EvidenceRecords>
+					</FiltersProvider>
+				</Providers>
+			</LocaleMessages>
 		</NextIntlClientProvider>
 	);
 }

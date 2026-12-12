@@ -13,10 +13,9 @@ import {
 import { Item } from "@/app/api/item/types";
 import { Button } from "@/components/nextui/Button";
 import { Skeleton } from "@/components/nextui/Skeleton";
-import { Link, usePathname } from "@/i18n/routing";
+import { Link, usePathname, useRouter } from "@/i18n/routing";
 import { useResourceHref } from "@/hooks/useResourceHref";
 import { useTranslations } from "next-intl";
-import { useRouter } from "next/navigation";
 import { Card } from "@/components/nextui/Card";
 import { DownloadButton } from "@/components/features/newlib/DownloadModal";
 import CopyButton from "@/components/features/newlib/CopyButton";

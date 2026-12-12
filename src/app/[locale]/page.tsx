@@ -3,7 +3,7 @@ import { tonesFrom } from "@/components/pages/home-tones";
 import { getWorldMap } from "@/components/pages/home-map-shapes";
 import { contentFrom, defaultContent } from "@/components/pages/home-content";
 import { loadHomeData } from "@/components/pages/home-data";
-import { isLibraryFeatureEnabled } from "@/config/library-config/features";
+import { libraryStartPath } from "@/config/library-config/features";
 import { getLibraryConfig } from "@/config/library-config/server";
 import { redirect } from "@/i18n/routing";
 import type { Metadata } from "next";
@@ -42,7 +42,8 @@ export default async function Home({ params }: Props) {
 	await connection();
 	const config = await getLibraryConfig();
 	// The proxy already sends a bare `/` to the listing; this covers the address with a locale in front, which reaches the page.
-	if (!isLibraryFeatureEnabled(config.features, "homePage")) redirect({ href: "/lib", locale: (await params).locale });
+	const start = libraryStartPath(config.features);
+	if (start !== "/") redirect({ href: start, locale: (await params).locale });
 	const { locale } = await params;
 	const t = await getTranslations({ locale, namespace: "homePage" });
 	const about = config.home

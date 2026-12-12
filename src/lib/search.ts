@@ -1,5 +1,6 @@
 import { publicTagRules, recordPublishTags, type PublicTagRules } from "./tags";
 import { getCachedCollections } from "@/app/api/cache";
+import type { FacetsGetResponse } from "@/app/api/facets/types";
 import { Collection } from "@/app/api/collections/types";
 import { ListItem } from "@/app/api/item/types";
 import {
@@ -115,17 +116,6 @@ type SearchItemsResult = SearchCountOnlyResult & {
 	/** Where the next and previous pages continue from, past the pages readers reach by number. */
 	cursors: { previous: string | null; next: string | null };
 };
-
-type SearchFacetsResult = {
-	facetDistribution: FacetDistribution;
-	/**
-	 * How many results each facet's counts are out of: `*` for the filtered results, and for a facet counted without
-	 * its own filter (topics, years, item types), the results without that filter.
-	 */
-	totals: FacetTotals;
-};
-
-type FacetTotals = Record<string, number>;
 
 /**
  * Fields never sent: PDF full text, which is searched but not shown; a record's vector and what made it, which only
@@ -515,7 +505,15 @@ export async function getPublicItemsByKeys(keys: string[]): Promise<ListItem[]> 
 
 export async function getPublicFacets(
 	searchParams: Partial<inferParserType<typeof searchParamsLoader>>,
-): Promise<SearchFacetsResult> {
+): Promise<FacetsGetResponse> {
+	return JSON.parse(await getPublicFacetsJson(searchParams));
+}
+
+// Keep the wire representation. The API answers most requests directly from
+// the cache, without rebuilding thousands of facet entries to encode them again.
+export async function getPublicFacetsJson(
+	searchParams: Partial<inferParserType<typeof searchParamsLoader>>,
+) {
 	const libraryConfig = await getLibraryConfig();
 	return readFacets(libraryConfig.revision, libraryConfig, searchParams);
 }
@@ -530,7 +528,7 @@ async function readFacets(
 	_configRevision: string,
 	libraryConfig: LibraryServerConfig,
 	searchParams: Partial<inferParserType<typeof searchParamsLoader>>,
-): Promise<SearchFacetsResult> {
+): Promise<string> {
 	"use cache";
 	cacheLife({ revalidate: 60 });
 	// Cleared with every public record when an editor clears the public cache.
@@ -579,7 +577,7 @@ async function readFacets(
 			count([facet], [...resolveSearchRequest({ ...searchParams, ...without }, libraryConfig, topicNodes).finalFilters, ...also]),
 		),
 	]);
-	const totals: FacetTotals = { "*": searchResults.total };
+	const totals: FacetsGetResponse["totals"] = { "*": searchResults.total };
 	if (topicResults) totals.topicAncestors = topicResults.total;
 	ownFilters.forEach(({ facet, as }, index) => {
 		totals[as ?? facet] = ownResults[index].total;
@@ -597,14 +595,14 @@ async function readFacets(
 		}),
 	);
 
-	return {
+	return JSON.stringify({
 		facetDistribution: publicFacetDistribution(
 			distribution,
 			facets,
 			{ country, author_country: authorCountry },
 		),
 		totals,
-	};
+	} satisfies FacetsGetResponse);
 }
 
 /** Facet counts with each country facet's raw values kept beside its regions. */
