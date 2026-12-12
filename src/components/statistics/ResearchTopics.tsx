@@ -12,6 +12,7 @@ import { Card } from "@/components/nextui/Card";
 import { SectionCard } from "./SectionCard";
 import { DistributionBarChart } from "./DistributionBarChart";
 import { TopicStats, TopicOverview, TopicYearStats } from "./types";
+import { topicsForYear } from "./topics-for-year";
 
 type TopicKind = "collections" | "topics";
 
@@ -348,98 +349,10 @@ export function ResearchTopics({ topicStats, topicOverview, topicsByYear, kind =
 		return years;
 	}, [topicsByYear]);
 
-	// Helper function to calculate H-Index from citation counts
-	const calculateHIndex = (citationCounts: number[]): number => {
-		if (!citationCounts || citationCounts.length === 0) return 0;
-		
-		const sortedCitations = [...citationCounts].sort((a, b) => b - a);
-		let hIndex = 0;
-		
-		for (let i = 0; i < sortedCitations.length; i++) {
-			const citations = sortedCitations[i];
-			const rank = i + 1;
-			
-			if (citations >= rank) {
-				hIndex = rank;
-			} else {
-				break;
-			}
-		}
-		
-		return hIndex;
-	};
-
-	// Aggregate topics by year when year filter is applied
-	const yearFilteredTopics = useMemo(() => {
-		if (!topicsByYear || selectedYear === "all") {
-			return topicStats;
-		}
-
-		// Group topics by fullPath for the selected year, collecting citation counts
-		const yearTopicsMap = new Map<string, {
-			id: string;
-			topic: string;
-			fullPath: string;
-			itemCount: number;
-			totalCitations: number;
-			level: number;
-			parentTopic?: string;
-			citationCounts: number[];
-		}>();
-
-		topicsByYear
-			.filter(t => t.year === selectedYear)
-			.forEach(yearTopic => {
-				const existing = yearTopicsMap.get(yearTopic.id);
-				if (existing) {
-					existing.itemCount += yearTopic.itemCount;
-					existing.totalCitations += yearTopic.totalCitations;
-					// Add individual citation counts for H-index calculation
-					for (let i = 0; i < yearTopic.itemCount; i++) {
-						existing.citationCounts.push(Math.floor(yearTopic.totalCitations / yearTopic.itemCount));
-					}
-				} else {
-					// Initialize citation counts array for H-index calculation
-					const citationCounts: number[] = [];
-					for (let i = 0; i < yearTopic.itemCount; i++) {
-						citationCounts.push(Math.floor(yearTopic.totalCitations / yearTopic.itemCount));
-					}
-					
-					yearTopicsMap.set(yearTopic.id, {
-						id: yearTopic.id,
-						topic: yearTopic.topic,
-						fullPath: yearTopic.fullPath,
-						itemCount: yearTopic.itemCount,
-						totalCitations: yearTopic.totalCitations,
-						level: yearTopic.level,
-						parentTopic: yearTopic.parentTopic,
-						citationCounts
-					});
-				}
-			});
-
-		// Convert to TopicStats format with calculated fields
-		return Array.from(yearTopicsMap.values()).map(data => {
-			const avgCitations = data.itemCount > 0 ? data.totalCitations / data.itemCount : 0;
-			
-			// Find original topic data to preserve children and isLeaf information
-			const originalTopic = topicStats.find(t => t.id === data.id);
-			
-			return {
-				id: data.id,
-				topic: data.topic,
-				level: data.level,
-				parentTopic: data.parentTopic,
-				fullPath: data.fullPath,
-				itemCount: data.itemCount,
-				totalCitations: data.totalCitations,
-				avgCitationsPerItem: Number(avgCitations.toFixed(2)),
-				hIndex: calculateHIndex(data.citationCounts),
-				isLeaf: originalTopic?.isLeaf ?? true,
-				children: originalTopic?.children ?? []
-			} as TopicStats;
-		}).sort((a, b) => b.itemCount - a.itemCount);
-	}, [topicStats, topicsByYear, selectedYear]);
+	const yearFilteredTopics = useMemo(
+		() => topicsForYear(topicStats, topicsByYear, selectedYear),
+		[topicStats, topicsByYear, selectedYear],
+	);
 
 	// Topic filtering and sorting
 	const filteredTopics = useMemo(() => {

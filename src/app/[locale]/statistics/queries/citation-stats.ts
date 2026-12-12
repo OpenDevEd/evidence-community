@@ -1,9 +1,7 @@
-import type { Database } from "@/db";
-import { item } from "@/db/schema/tables/item";
-import { eq, and, sql } from "drizzle-orm";
-import { calculateHIndex } from "./utils";
-import { visibleItem } from "./utils";
-import { citationCountForItem, type CitationMeasure } from "./citation-measure";
+import { desc, sql } from "drizzle-orm";
+import { CitationTotals } from "./citation-totals";
+import { percentage } from "./percentage";
+import { counted, type CountedLibrary } from "./citation-measure";
 
 export type CitationStats = {
 	totalItems: number;
@@ -22,139 +20,53 @@ export type CreatorStats = {
 	maxCreatorsPerItem: number;
 };
 
-export async function getCitationStats(
-	db: Database,
-	measure: CitationMeasure,
-	hiddenTags: readonly string[],
-): Promise<CitationStats> {
-	const citationCount = citationCountForItem(measure, hiddenTags);
-	const citationStatsResult = await db
+/** Overall and yearly figures come from the same publication counts. Publications
+ * without a year count in the total but never appear as a year of their own. */
+export async function getCitationStats({ tx }: CountedLibrary, uniqueCreators: number) {
+	const rows = await tx
 		.select({
-			totalItems: sql<number>`count(*)`,
-			itemsWithCitations: sql<number>`count(case when ${citationCount} > 0 then 1 end)`,
-			totalCitations: sql<number>`coalesce(sum(${citationCount}), 0)`,
-			avgCitations: sql<number>`coalesce(avg(${citationCount}), 0)`,
-			maxCitations: sql<number>`coalesce(max(${citationCount}), 0)`,
+			year: counted.year,
+			totalCreators: sql<number>`coalesce(sum(${counted.creators}), 0)`.mapWith(Number),
+			avgCreatorsPerItem: sql<number>`coalesce(avg(${counted.creators}), 0)`.mapWith(Number),
+			maxCreatorsPerItem: sql<number>`coalesce(max(${counted.creators}), 0)`,
+			count: sql<number>`count(*)::int`,
+			cited: sql<number>`count(*) filter (where ${counted.citations} > 0)::int`,
+			total: sql<number>`coalesce(sum(${counted.citations}), 0)`.mapWith(Number),
+			average: sql<number>`coalesce(avg(${counted.citations}), 0)`.mapWith(Number),
+			max: sql<number>`coalesce(max(${counted.citations}), 0)`,
 		})
-		.from(item)
-		.where(
-			and(
-				visibleItem(db, hiddenTags),
-			),
-		);
+		.from(counted)
+		.groupBy(sql`ROLLUP (${counted.year})`)
+		.having(sql`grouping(${counted.year}) = 1 OR ${counted.year} IS NOT NULL`)
+		.orderBy(desc(counted.year));
 
-	// Get all citation counts for global H-Index calculation
-	const globalCitationCountsResult = await db
-		.select({
-			citationCount,
-		})
-		.from(item)
-		.where(
-			and(
-				visibleItem(db, hiddenTags),
-			),
-		);
+	// DESC puts the overall (null) row first, including for an empty library.
+	const [all, ...years] = rows;
+	const totals = new CitationTotals();
+	const histogram = await tx.select({ citations: counted.citations, items: sql<number>`count(*)::int` })
+		.from(counted).where(sql`${counted.citations} > 0`).groupBy(counted.citations);
+	for (const { citations, items } of histogram) totals.add(citations, items);
 
-	const globalCitationCounts = globalCitationCountsResult.map((row) =>
-		Number(row.citationCount || 0),
-	);
-	const globalHIndex = calculateHIndex(globalCitationCounts);
-	
-	const totalItems = Number(citationStatsResult[0]?.totalItems || 0);
-	const citationStats = {
-		totalItems,
-		itemsWithCitations: Number(
-			citationStatsResult[0]?.itemsWithCitations || 0,
-		),
-		totalCitations: Number(citationStatsResult[0]?.totalCitations || 0),
-		avgCitationsPerItem: Number(citationStatsResult[0]?.avgCitations || 0),
-		maxCitations: Number(citationStatsResult[0]?.maxCitations || 0),
-		citationPercentage:
-			totalItems > 0
-				? Number(
-						(
-							(Number(
-								citationStatsResult[0]?.itemsWithCitations || 0,
-							) /
-								totalItems) *
-							100
-						).toFixed(2),
-					)
-				: 0,
-		hIndex: globalHIndex,
+	return {
+		creatorStats: {
+			totalCreators: all.totalCreators,
+			avgCreatorsPerItem: all.avgCreatorsPerItem,
+			maxCreatorsPerItem: all.maxCreatorsPerItem,
+			uniqueCreators,
+		} satisfies CreatorStats,
+		citationStats: {
+			totalItems: all.count,
+			itemsWithCitations: all.cited,
+			totalCitations: all.total,
+			avgCitationsPerItem: all.average,
+			maxCitations: all.max,
+			citationPercentage: percentage(all.cited, all.count),
+			hIndex: totals.hIndex,
+		} satisfies CitationStats,
+		availableYears: years.filter(({ count }) => count >= 10).slice(0, 20).map(({ year }) => String(year)),
+		yearDistribution: years.slice(0, 20).map(({ year, count }) => ({ year: String(year), count })),
+		citationsByYear: years.filter(({ year }) => year !== null && year >= 2000).map(({ year, count, total, average }) => ({
+			year: String(year), itemCount: count, totalCitations: total, avgCitationsPerItem: Number(average.toFixed(2)),
+		})),
 	};
-	
-	return citationStats;
-}
-
-export async function getCreatorStats(db: Database, hiddenTags: readonly string[]): Promise<CreatorStats> {
-	const creatorStatsResult = await db
-		.select({
-			totalCreators: sql<number>`sum(
-				case 
-					when ${item.creators} is not null 
-					then jsonb_array_length(${item.creators})
-					else 0 
-				end
-			)`,
-			avgCreators: sql<number>`avg(
-				case 
-					when ${item.creators} is not null 
-					then jsonb_array_length(${item.creators})
-					else 0 
-				end
-			)`,
-			maxCreators: sql<number>`max(
-				case 
-					when ${item.creators} is not null 
-					then jsonb_array_length(${item.creators})
-					else 0 
-				end
-			)`,
-		})
-		.from(item)
-		.where(
-			and(
-				visibleItem(db, hiddenTags),
-			),
-		);
-
-	// Calculate global unique authors count
-	const globalUniqueAuthorsResult = await db
-		.select({
-			uniqueAuthors: sql<number>`count(distinct author_name)`,
-		})
-		.from(
-			sql`(
-			SELECT DISTINCT
-				coalesce(
-					nullif(trim(
-						coalesce(creator_data->>'firstName', '') || 
-						case when creator_data->>'firstName' is not null and creator_data->>'lastName' is not null then ' ' else '' end ||
-						coalesce(creator_data->>'lastName', '')
-					), ''),
-					nullif(trim(creator_data->>'name'), ''),
-					'Unknown Author'
-				) as author_name
-			FROM ${item},
-			LATERAL jsonb_array_elements(${item.creators}) as creator_data
-			WHERE ${visibleItem(db, hiddenTags)}
-			AND ${item.creators} IS NOT NULL
-			AND jsonb_array_length(${item.creators}) > 0
-		) as all_authors`,
-		)
-		.where(
-			sql`author_name IS NOT NULL AND author_name != '' AND author_name != 'Unknown Author'`,
-		);
-
-	const creatorStats = {
-		totalCreators: Number(creatorStatsResult[0]?.totalCreators || 0),
-		uniqueCreators: Number(
-			globalUniqueAuthorsResult[0]?.uniqueAuthors || 0,
-		),
-		avgCreatorsPerItem: Number(creatorStatsResult[0]?.avgCreators || 0),
-		maxCreatorsPerItem: Number(creatorStatsResult[0]?.maxCreators || 0),
-	};
-	
-	return creatorStats;
 }

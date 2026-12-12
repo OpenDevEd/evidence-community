@@ -1,10 +1,10 @@
-import type { Database } from "@/db";
+import { getCollaborationStats } from "./collaboration-stats";
 import { item } from "@/db/schema/tables/item";
-import { eq, and, sql, desc } from "drizzle-orm";
-import { calculateHIndex, yearOf } from "./utils";
-import { visibleItem } from "./utils";
+import { sql, desc } from "drizzle-orm";
+import { calculateHIndex } from "./citation-totals";
+import { percentage } from "./percentage";
 import { COUNTRIES } from "@/constants/misc";
-import { citationCountForItem, type CitationMeasure } from "./citation-measure";
+import { counted, type CountedLibrary } from "./citation-measure";
 import {
 	affiliationCountryJoin,
 	institutionCountryCode,
@@ -59,270 +59,125 @@ export type AuthorCollaborationStats = {
 	collaborationRate: number;
 };
 
-export async function getAuthorCountries(
-	db: Database,
-	measure: CitationMeasure,
-	hiddenTags: readonly string[],
-): Promise<AuthorCountryStats[]> {
-	const citationCount = citationCountForItem(measure, hiddenTags);
-	const authorCountriesResult = await db
+/** Expand the creator list and match affiliations once per publication. A missing
+ * institution list contributes a row to author details. An explicit empty list
+ * contributes only to productivity, as before. Unknown authors can still name a country. */
+async function readAuthors({ tx }: CountedLibrary) {
+	await tx.execute(sql`CREATE TEMP TABLE counted_creator ON COMMIT DROP AS
+		SELECT
+			nullif(coalesce(
+				nullif(trim(concat_ws(' ', creator_data->>'firstName', creator_data->>'lastName')), ''),
+				nullif(trim(creator_data->>'name'), '')
+			), 'Unknown Author') AS author_name,
+			creator_data->>'firstName' AS first_name,
+			creator_data->>'lastName' AS last_name,
+			creator_data->>'creatorType' AS creator_type,
+			creator_data->'institutions' IS DISTINCT FROM '[]'::jsonb AS has_details,
+			${counted.key} COLLATE "C" AS item_key,
+			${counted.year} AS item_year,
+			${counted.citations} AS item_citations,
+			${counted.creators} - 1 AS collaborators,
+			institution_data->>'display_name' AS institution_name,
+			${institutionCountryCode} AS country_code
+		FROM ${counted}
+		JOIN ${item} ON ${item.key} = ${counted.key}
+		CROSS JOIN LATERAL jsonb_array_elements(${item.creators}) AS creator_data
+		LEFT JOIN LATERAL jsonb_array_elements(
+			CASE WHEN jsonb_typeof(creator_data->'institutions') = 'array'
+				THEN creator_data->'institutions' END
+		) AS institution_data ON TRUE
+		${affiliationCountryJoin}
+		WHERE ${counted.creators} > 0`);
+}
+
+async function getAuthorCountries({ tx }: CountedLibrary): Promise<AuthorCountryStats[]> {
+	// Exact grouping needs only byte equality here and in productivity.
+	// Keep the library's collation for the ranked list of author names.
+	const rows = await tx
 		.select({
 			countryCode: sql<string>`country_code`,
-			authorCount: sql<number>`count(distinct author_name)`,
-			itemCount: sql<number>`count(distinct item_key)`,
+			authorCount: sql<number>`count(distinct author_name)::int`,
+			itemCount: sql<number>`count(distinct item_key)::int`,
 			citationCounts: sql<number[]>`array_agg(item_citations)`,
 		})
-		.from(
-			sql`(
-			SELECT DISTINCT
-				${institutionCountryCode} as country_code,
-				coalesce(
-					nullif(trim(
-						coalesce(creator_data->>'firstName', '') || 
-						case when creator_data->>'firstName' is not null and creator_data->>'lastName' is not null then ' ' else '' end ||
-						coalesce(creator_data->>'lastName', '')
-					), ''),
-					nullif(trim(creator_data->>'name'), ''),
-					'Unknown Author'
-				) as author_name,
-				${item.key} as item_key,
-				${citationCount} as item_citations
-			FROM ${item},
-			LATERAL jsonb_array_elements(${item.creators}) as creator_data,
-			LATERAL jsonb_array_elements(creator_data->'institutions') as institution_data
-			${affiliationCountryJoin}
-			WHERE ${visibleItem(db, hiddenTags)}
-			AND ${item.creators} IS NOT NULL
-			AND jsonb_array_length(${item.creators}) > 0
-			AND creator_data ? 'institutions'
-			AND jsonb_typeof(creator_data->'institutions') = 'array'
-			AND jsonb_array_length(creator_data->'institutions') > 0
-			AND ${institutionCountryCode} IS NOT NULL
-		) as country_author_items`,
-		)
-		.where(
-			sql`country_code IS NOT NULL AND country_code != '' AND author_name IS NOT NULL AND author_name != '' AND author_name != 'Unknown Author'`,
-		)
+		.from(sql`(
+			SELECT DISTINCT country_code, author_name COLLATE "C" AS author_name, item_key, item_citations
+			FROM pg_temp.counted_creator WHERE country_code <> '' AND author_name IS NOT NULL
+		) AS country_author_items`)
 		.groupBy(sql`country_code`)
 		.orderBy(desc(sql`count(distinct item_key)`))
 		.limit(50);
 
-	const authorCountries = authorCountriesResult.map((stat) => ({
-		countryCode: stat.countryCode || "",
-		countryName:
-			COUNTRIES[stat.countryCode as keyof typeof COUNTRIES] ||
-			stat.countryCode ||
-			"",
-		authorCount: Number(stat.authorCount),
-		itemCount: Number(stat.itemCount),
-		hIndex: calculateHIndex(
-			stat.citationCounts?.map((c) => Number(c)) || [],
-		),
+	return rows.map(({ countryCode, authorCount, itemCount, citationCounts }) => ({
+		countryCode, authorCount, itemCount,
+		countryName: COUNTRIES[countryCode as keyof typeof COUNTRIES] || countryCode,
+		hIndex: calculateHIndex(citationCounts),
 	}));
-	
-	return authorCountries;
 }
 
-export async function getAuthorProductivityStats(
-	db: Database,
-	hiddenTags: readonly string[],
-): Promise<AuthorProductivityStats> {
-	const globalAuthorProductivityResult = await db
-		.select({
-			totalAuthors: sql<number>`count(distinct author_name)`,
-			authorsWithMultiple: sql<number>`count(distinct case when item_count > 1 then author_name end)`,
-			avgItemsPerAuthor: sql<number>`avg(item_count)`,
-			maxItemsPerAuthor: sql<number>`max(item_count)`,
-			singleAuthorCount: sql<number>`count(distinct case when item_count = 1 then author_name end)`,
-			twoToFiveCount: sql<number>`count(distinct case when item_count between 2 and 5 then author_name end)`,
-			sixToTenCount: sql<number>`count(distinct case when item_count between 6 and 10 then author_name end)`,
-			elevenToTwentyCount: sql<number>`count(distinct case when item_count between 11 and 20 then author_name end)`,
-			twentyOneToFiftyCount: sql<number>`count(distinct case when item_count between 21 and 50 then author_name end)`,
-			fiftyPlusCount: sql<number>`count(distinct case when item_count > 50 then author_name end)`,
-		})
-		.from(
-			sql`(
-			SELECT 
-				coalesce(
-					nullif(trim(
-						coalesce(creator_data->>'firstName', '') || 
-						case when creator_data->>'firstName' is not null and creator_data->>'lastName' is not null then ' ' else '' end ||
-						coalesce(creator_data->>'lastName', '')
-					), ''),
-					nullif(trim(creator_data->>'name'), ''),
-					'Unknown Author'
-				) as author_name,
-				count(distinct ${item.key}) as item_count
-			FROM ${item},
-			LATERAL jsonb_array_elements(${item.creators}) as creator_data
-			WHERE ${visibleItem(db, hiddenTags)}
-			AND ${item.creators} IS NOT NULL
-			AND jsonb_array_length(${item.creators}) > 0
-			GROUP BY author_name
-		) as author_productivity`,
-		)
-		.where(
-			sql`author_name IS NOT NULL AND author_name != '' AND author_name != 'Unknown Author'`,
-		);
+async function getAuthorship({ tx }: CountedLibrary) {
+	const [summary] = await tx.select({
+		total: sql<number>`count(*)::int`,
+		average: sql<number>`avg(items)`.mapWith(Number),
+		max: sql<number>`max(items)`.mapWith(Number),
+		single: sql<number>`count(*) filter (where items = 1)::int`,
+		twoToFive: sql<number>`count(*) filter (where items between 2 and 5)::int`,
+		sixToTen: sql<number>`count(*) filter (where items between 6 and 10)::int`,
+		elevenToTwenty: sql<number>`count(*) filter (where items between 11 and 20)::int`,
+		twentyOneToFifty: sql<number>`count(*) filter (where items between 21 and 50)::int`,
+		fiftyPlus: sql<number>`count(*) filter (where items > 50)::int`,
+		solo: sql<number>`count(*) filter (where collaborators = 0)::int`,
+		collaborative: sql<number>`count(*) filter (where collaborators > 0)::int`,
+		avgCollaborators: sql<number>`avg(collaborators)`.mapWith(Number),
+		maxCollaborators: sql<number>`max(collaborators)`,
+	}).from(sql`(
+		SELECT count(distinct item_key) AS items, max(collaborators) AS collaborators
+		FROM pg_temp.counted_creator WHERE author_name IS NOT NULL GROUP BY author_name COLLATE "C"
+	) AS authors`);
 
-	const globalProductivity = globalAuthorProductivityResult[0];
-	
-	// Build productivity distribution from actual counts
-	const productivityDistribution = [
-		{
-			range: "1 item",
-			count: Number(globalProductivity?.singleAuthorCount || 0),
-			percentage: Number(
-				(
-					(Number(globalProductivity?.singleAuthorCount || 0) /
-						Number(globalProductivity?.totalAuthors || 1)) *
-					100
-				).toFixed(1),
-			),
-		},
-		{
-			range: "2-5 items",
-			count: Number(globalProductivity?.twoToFiveCount || 0),
-			percentage: Number(
-				(
-					(Number(globalProductivity?.twoToFiveCount || 0) /
-						Number(globalProductivity?.totalAuthors || 1)) *
-					100
-				).toFixed(1),
-			),
-		},
-		{
-			range: "6-10 items",
-			count: Number(globalProductivity?.sixToTenCount || 0),
-			percentage: Number(
-				(
-					(Number(globalProductivity?.sixToTenCount || 0) /
-						Number(globalProductivity?.totalAuthors || 1)) *
-					100
-				).toFixed(1),
-			),
-		},
-		{
-			range: "11-20 items",
-			count: Number(globalProductivity?.elevenToTwentyCount || 0),
-			percentage: Number(
-				(
-					(Number(globalProductivity?.elevenToTwentyCount || 0) /
-						Number(globalProductivity?.totalAuthors || 1)) *
-					100
-				).toFixed(1),
-			),
-		},
-		{
-			range: "21-50 items",
-			count: Number(globalProductivity?.twentyOneToFiftyCount || 0),
-			percentage: Number(
-				(
-					(Number(globalProductivity?.twentyOneToFiftyCount || 0) /
-						Number(globalProductivity?.totalAuthors || 1)) *
-					100
-				).toFixed(1),
-			),
-		},
-		{
-			range: "50+ items",
-			count: Number(globalProductivity?.fiftyPlusCount || 0),
-			percentage: Number(
-				(
-					(Number(globalProductivity?.fiftyPlusCount || 0) /
-						Number(globalProductivity?.totalAuthors || 1)) *
-					100
-				).toFixed(1),
-			),
-		},
-	];
-
-	const authorProductivityStats: AuthorProductivityStats = {
-		totalAuthors: Number(globalProductivity?.totalAuthors || 0),
-		authorsWithMultipleWorks: Number(
-			globalProductivity?.authorsWithMultiple || 0,
-		),
-		avgItemsPerAuthor: Number(
-			Number(globalProductivity?.avgItemsPerAuthor || 0).toFixed(2),
-		),
-		maxItemsPerAuthor: Number(globalProductivity?.maxItemsPerAuthor || 0),
-		productivityDistribution,
+	const range = (range: string, count: number) => ({
+		range,
+		count,
+		percentage: percentage(count, summary.total, 1),
+	});
+	return {
+		authorProductivityStats: {
+			totalAuthors: summary.total,
+			authorsWithMultipleWorks: summary.total - summary.single,
+			avgItemsPerAuthor: Number((summary.average || 0).toFixed(2)),
+			maxItemsPerAuthor: summary.max || 0,
+			productivityDistribution: [
+				range("1 item", summary.single),
+				range("2-5 items", summary.twoToFive),
+				range("6-10 items", summary.sixToTen),
+				range("11-20 items", summary.elevenToTwenty),
+				range("21-50 items", summary.twentyOneToFifty),
+				range("50+ items", summary.fiftyPlus),
+			],
+		} satisfies AuthorProductivityStats,
+		authorCollaborationStats: {
+			soloAuthors: summary.solo,
+			collaborativeAuthors: summary.collaborative,
+			avgCollaboratorsPerAuthor: Number((summary.avgCollaborators || 0).toFixed(2)),
+			maxCollaboratorsPerAuthor: summary.maxCollaborators || 0,
+			collaborationRate: percentage(summary.collaborative, summary.total),
+		} satisfies AuthorCollaborationStats,
 	};
-	
-	return authorProductivityStats;
 }
 
-export async function getAuthorCollaborationStats(
-	db: Database,
-	hiddenTags: readonly string[],
-): Promise<AuthorCollaborationStats> {
-	const globalCollaborationResult = await db
-		.select({
-			soloAuthors: sql<number>`count(distinct case when max_collaborators = 0 then author_name end)`,
-			collaborativeAuthors: sql<number>`count(distinct case when max_collaborators > 0 then author_name end)`,
-			avgCollaborators: sql<number>`avg(max_collaborators)`,
-			maxCollaborators: sql<number>`max(max_collaborators)`,
-		})
-		.from(
-			sql`(
-			SELECT 
-				coalesce(
-					nullif(trim(
-						coalesce(creator_data->>'firstName', '') || 
-						case when creator_data->>'firstName' is not null and creator_data->>'lastName' is not null then ' ' else '' end ||
-						coalesce(creator_data->>'lastName', '')
-					), ''),
-					nullif(trim(creator_data->>'name'), ''),
-					'Unknown Author'
-				) as author_name,
-				max(jsonb_array_length(${item.creators}) - 1) as max_collaborators
-			FROM ${item},
-			LATERAL jsonb_array_elements(${item.creators}) as creator_data
-			WHERE ${visibleItem(db, hiddenTags)}
-			AND ${item.creators} IS NOT NULL
-			AND jsonb_array_length(${item.creators}) > 0
-			GROUP BY author_name
-		) as author_collaboration`,
-		)
-		.where(
-			sql`author_name IS NOT NULL AND author_name != '' AND author_name != 'Unknown Author'`,
-		);
-
-	const globalCollaboration = globalCollaborationResult[0];
-	const totalAuthorsForCollab =
-		Number(globalCollaboration?.soloAuthors || 0) +
-		Number(globalCollaboration?.collaborativeAuthors || 0);
-	const collaborationRate =
-		totalAuthorsForCollab > 0
-			? (Number(globalCollaboration?.collaborativeAuthors || 0) /
-					totalAuthorsForCollab) *
-				100
-			: 0;
-
-	const authorCollaborationStats: AuthorCollaborationStats = {
-		soloAuthors: Number(globalCollaboration?.soloAuthors || 0),
-		collaborativeAuthors: Number(
-			globalCollaboration?.collaborativeAuthors || 0,
-		),
-		avgCollaboratorsPerAuthor: Number(
-			Number(globalCollaboration?.avgCollaborators || 0).toFixed(2),
-		),
-		maxCollaboratorsPerAuthor: Number(
-			globalCollaboration?.maxCollaborators || 0,
-		),
-		collaborationRate: Number(collaborationRate.toFixed(2)),
+export async function getAuthorStats(library: CountedLibrary) {
+	await readAuthors(library);
+	const authorCountries = await getAuthorCountries(library);
+	return {
+		authorCountries,
+		...await getAuthorship(library),
+		authorStats: await getDetailedAuthorStats(library),
+		collaborationStats: await getCollaborationStats(library, authorCountries),
 	};
-	
-	return authorCollaborationStats;
 }
 
-export async function getDetailedAuthorStats(
-	db: Database,
-	measure: CitationMeasure,
-	hiddenTags: readonly string[],
-): Promise<AuthorStats[]> {
-	const citationCount = citationCountForItem(measure, hiddenTags);
-	const detailedAuthorStatsResult = await db
+async function getDetailedAuthorStats({ tx }: CountedLibrary): Promise<AuthorStats[]> {
+	const detailedAuthorStatsResult = await tx
 		.select({
 			authorName: sql<string>`author_name`,
 			firstName: sql<string>`first_name`,
@@ -335,49 +190,15 @@ export async function getDetailedAuthorStats(
 			creatorTypes: sql<string[]>`array_agg(distinct creator_type)`,
 			countries: sql<string[]>`array_agg(distinct country_code)`,
 			institutions: sql<string[]>`array_agg(distinct institution_name)`,
-			firstPublicationYear: sql<number>`min(${yearOf(sql.raw("item_date"))})`,
-			lastPublicationYear: sql<number>`max(${yearOf(sql.raw("item_date"))})`,
-			mostRecentYear: sql<number>`max(${yearOf(sql.raw("item_date"))})`,
+			firstPublicationYear: sql<number>`min(item_year)`,
+			lastPublicationYear: sql<number>`max(item_year)`,
+			mostRecentYear: sql<number>`max(item_year)`,
 		})
-		.from(
-			sql`(
-			SELECT DISTINCT
-				coalesce(
-					nullif(trim(
-						coalesce(creator_data->>'firstName', '') || 
-						case when creator_data->>'firstName' is not null and creator_data->>'lastName' is not null then ' ' else '' end ||
-						coalesce(creator_data->>'lastName', '')
-					), ''),
-					nullif(trim(creator_data->>'name'), ''),
-					'Unknown Author'
-				) as author_name,
-				creator_data->>'firstName' as first_name,
-				creator_data->>'lastName' as last_name,
-				creator_data->>'creatorType' as creator_type,
-				${item.key} as item_key,
-				${citationCount} as item_citations,
-				${item.date} as item_date,
-				institution_data->>'display_name' as institution_name,
-				${institutionCountryCode} as country_code
-			FROM ${item},
-			LATERAL jsonb_array_elements(${item.creators}) as creator_data,
-			LATERAL jsonb_array_elements(
-				case 
-					when creator_data ? 'institutions' and jsonb_typeof(creator_data->'institutions') = 'array' 
-					then creator_data->'institutions'
-					else '[{}]'::jsonb
-				end
-			) as institution_data
-			${affiliationCountryJoin}
-			WHERE ${visibleItem(db, hiddenTags)}
-			AND ${item.creators} IS NOT NULL
-			AND jsonb_array_length(${item.creators}) > 0
-			AND trim(coalesce(creator_data->>'firstName', '') || ' ' || coalesce(creator_data->>'lastName', '') || ' ' || coalesce(creator_data->>'name', '')) != ''
-		) as author_details`,
-		)
-		.where(
-			sql`author_name IS NOT NULL AND author_name != '' AND author_name != 'Unknown Author'`,
-		)
+		.from(sql`(
+			SELECT DISTINCT author_name, first_name, last_name, creator_type, item_key, item_citations,
+				item_year, institution_name, country_code
+			FROM pg_temp.counted_creator WHERE author_name IS NOT NULL AND has_details
+		) AS author_details`)
 		.groupBy(sql`author_name, first_name, last_name`)
 		.having(sql`count(distinct item_key) >= 2`) // Only prolific authors
 		.orderBy(desc(sql`count(distinct item_key)`))

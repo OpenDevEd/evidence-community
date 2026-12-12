@@ -1,12 +1,8 @@
-import { visibleItem } from "./utils";
-import type { Database } from "@/db";
-import { item } from "@/db/schema/tables/item";
-import { eq, and, sql } from "drizzle-orm";
+import { sql } from "drizzle-orm";
 import { COUNTRIES } from "@/constants/misc";
-import {
-	affiliationCountryJoin,
-	institutionCountryCode,
-} from "@/lib/institution-country-sql";
+import type { AuthorCountryStats } from "./author-stats";
+import type { CountedLibrary } from "./citation-measure";
+import { percentage } from "./percentage";
 
 export type CollaborationStats = {
 	totalItems: number;
@@ -47,147 +43,101 @@ export type CollaborationStats = {
 	};
 };
 
-export async function getCollaborationStats(db: Database, authorCountries: { countryCode: string; countryName: string; authorCount: number; itemCount: number; hIndex: number }[], hiddenTags: readonly string[]): Promise<CollaborationStats> {
-	// First, get all items with their associated countries
-	const itemsWithCountriesResult = await db
-		.select({
-			itemKey: sql<string>`item_key`,
-			countries: sql<string[]>`array_agg(distinct country_code)`
-		})
-		.from(sql`(
-			SELECT DISTINCT
-				${item.key} as item_key,
-				${institutionCountryCode} as country_code
-			FROM ${item},
-			LATERAL jsonb_array_elements(${item.creators}) as creator_data,
-			LATERAL jsonb_array_elements(creator_data->'institutions') as institution_data
-			${affiliationCountryJoin}
-			WHERE ${visibleItem(db, hiddenTags)}
-			AND ${item.creators} IS NOT NULL
-			AND jsonb_array_length(${item.creators}) > 0
-			AND creator_data ? 'institutions'
-			AND jsonb_typeof(creator_data->'institutions') = 'array'
-			AND jsonb_array_length(creator_data->'institutions') > 0
-			AND ${institutionCountryCode} IS NOT NULL
-		) as item_countries`)
-		.where(sql`country_code IS NOT NULL AND country_code != ''`)
-		.groupBy(sql`item_key`);
+async function countriesPerPaper({ tx }: CountedLibrary) {
+	// Papers with the same set of countries add exactly the same pairs. Only
+	// send the set and its frequency, in record key order for ties.
+	return tx.select({
+		countries: sql<string[]>`countries`,
+		count: sql<number>`count(*)::int`,
+	}).from(sql`(
+		SELECT item_key, array_agg(DISTINCT country_code) AS countries
+		FROM pg_temp.counted_creator WHERE country_code <> '' GROUP BY item_key
+	) AS collaborations`).groupBy(sql`countries`).orderBy(sql`min(item_key)`);
+}
 
-	// Identify the base country (top country by items)
-	const baseCountry = authorCountries[0];
-	const baseCountryCode = baseCountry?.countryCode || '';
+function pairKey(first: string, second: string) {
+	return first < second ? `${first}-${second}` : `${second}-${first}`;
+}
 
-	// Calculate overall collaboration metrics
-	const totalItemsWithCountries = itemsWithCountriesResult.length;
-	const collaborativeItems = itemsWithCountriesResult.filter(item => item.countries.length > 1);
-	const collaborativeItemsCount = collaborativeItems.length;
-	const overallCollaborationRate = totalItemsWithCountries > 0 ? (collaborativeItemsCount / totalItemsWithCountries) * 100 : 0;
+function addPairs(pairs: Map<string, number>, countries: string[], count: number) {
+	countries.sort();
+	for (const [i, code] of countries.entries()) {
+		for (let j = i + 1; j < countries.length; j++) {
+			const key = pairKey(code, countries[j]);
+			pairs.set(key, (pairs.get(key) ?? 0) + count);
+		}
+	}
+}
 
-	// Calculate base country collaboration metrics
-	const baseCountryItems = itemsWithCountriesResult.filter(item => item.countries.includes(baseCountryCode));
-	const baseCountryCollaborativeItems = baseCountryItems.filter(item => item.countries.length > 1);
-	const baseCountryCollaborationRate = baseCountryItems.length > 0 ? (baseCountryCollaborativeItems.length / baseCountryItems.length) * 100 : 0;
+function countCollaborations(groups: Awaited<ReturnType<typeof countriesPerPaper>>, baseCode: string) {
+	const byCountry = new Map<string, { total: number; international: number; independent: number }>();
+	const pairs = new Map<string, number>();
+	let totalItems = 0;
+	let collaborativeItems = 0;
+	for (const { countries, count } of groups) {
+		totalItems += count;
+		const international = countries.length > 1;
+		const independent = international && !countries.includes(baseCode);
+		if (international) {
+			collaborativeItems += count;
+			addPairs(pairs, countries, count);
+		}
+		for (const code of countries) {
+			const stats = byCountry.get(code) ?? { total: 0, international: 0, independent: 0 };
+			stats.total += count;
+			if (international) stats.international += count;
+			if (independent) stats.independent += count;
+			byCountry.set(code, stats);
+		}
+	}
 
-	// Calculate country collaboration rates - three distinct metrics
-	const countryCollaborationRates = authorCountries.slice(0, 21).map(country => { // Top 21 countries including base
-		const countryItems = itemsWithCountriesResult.filter(item => item.countries.includes(country.countryCode));
-		
-		// 1. International: all international collaborations (including with base country)
-		const internationalItems = countryItems.filter(item => item.countries.length > 1);
-		const internationalRate = countryItems.length > 0 ? (internationalItems.length / countryItems.length) * 100 : 0;
-		
-		// 2. Independent: international collaborations excluding base country
-		const independentItems = countryItems.filter(item => 
-			item.countries.length > 1 && !item.countries.includes(baseCountryCode)
-		);
-		const independentRate = countryItems.length > 0 ? (independentItems.length / countryItems.length) * 100 : 0;
-		
-		// 3. Domestic: no international collaboration (single country only)
-		const domesticItems = countryItems.filter(item => item.countries.length === 1);
-		const domesticRate = countryItems.length > 0 ? (domesticItems.length / countryItems.length) * 100 : 0;
+	return { byCountry, pairs, totalItems, collaborativeItems };
+}
 
+export async function getCollaborationStats(library: CountedLibrary, authorCountries: AuthorCountryStats[]): Promise<CollaborationStats> {
+	const { byCountry, pairs, totalItems, collaborativeItems } = countCollaborations(
+		await countriesPerPaper(library), authorCountries[0]?.countryCode ?? "",
+	);
+	const topCollaborations = Array.from(pairs, ([pair, collaborationCount]) => {
+		const [country1, country2] = pair.split("-");
 		return {
-			countryCode: country.countryCode,
-			countryName: country.countryName,
-			totalItems: countryItems.length,
-			internationalItems: internationalItems.length,
-			internationalRate: Number(internationalRate.toFixed(2)),
-			independentItems: independentItems.length,
-			independentRate: Number(independentRate.toFixed(2)),
-			domesticItems: domesticItems.length,
-			domesticRate: Number(domesticRate.toFixed(2))
+			country1,
+			country2,
+			country1Name: COUNTRIES[country1 as keyof typeof COUNTRIES] || country1,
+			country2Name: COUNTRIES[country2 as keyof typeof COUNTRIES] || country2,
+			collaborationCount,
+		};
+	}).sort((a, b) => b.collaborationCount - a.collaborationCount).slice(0, 15);
+
+	const matrixCountries = authorCountries.slice(0, 15).map(({ countryCode }) => countryCode);
+	const collaborationMatrix = Object.fromEntries(matrixCountries.map((first) => [
+		first,
+		Object.fromEntries(matrixCountries.map((second) => [second, pairs.get(pairKey(first, second)) ?? 0])),
+	]));
+	const countryCollaborationRates = authorCountries.slice(0, 21).map(({ countryCode, countryName }) => {
+		const { total = 0, international = 0, independent = 0 } = byCountry.get(countryCode) ?? {};
+		return {
+			countryCode, countryName,
+			totalItems: total,
+			internationalItems: international,
+			internationalRate: percentage(international, total),
+			independentItems: independent,
+			independentRate: percentage(independent, total),
+			domesticItems: total - international,
+			domesticRate: percentage(total - international, total),
 		};
 	});
-
-	// Calculate top collaborations between countries (including base country collaborations)
-	const collaborationPairs = new Map<string, number>();
-	collaborativeItems.forEach(item => {
-		const countries = item.countries.sort();
-		for (let i = 0; i < countries.length; i++) {
-			for (let j = i + 1; j < countries.length; j++) {
-				const country1 = countries[i];
-				const country2 = countries[j];
-				
-				const pairKey = `${country1}-${country2}`;
-				collaborationPairs.set(pairKey, (collaborationPairs.get(pairKey) || 0) + 1);
-			}
-		}
-	});
-
-	const topCollaborations = Array.from(collaborationPairs.entries())
-		.map(([pair, count]) => {
-			const [country1, country2] = pair.split('-');
-			return {
-				country1,
-				country2,
-				country1Name: COUNTRIES[country1 as keyof typeof COUNTRIES] || country1,
-				country2Name: COUNTRIES[country2 as keyof typeof COUNTRIES] || country2,
-				collaborationCount: count
-			};
-		})
-		.sort((a, b) => b.collaborationCount - a.collaborationCount)
-		.slice(0, 15);
-
-	// Create collaboration matrix for network visualization
-	const collaborationMatrix: { [key: string]: { [key: string]: number } } = {};
-	const topCountries = authorCountries.slice(0, 15).map(c => c.countryCode);
-	
-	// Initialize matrix
-	topCountries.forEach(country1 => {
-		collaborationMatrix[country1] = {};
-		topCountries.forEach(country2 => {
-			collaborationMatrix[country1][country2] = 0;
-		});
-	});
-
-	// Fill matrix with collaboration counts
-	collaborativeItems.forEach(item => {
-		const countries = item.countries.filter(c => topCountries.includes(c));
-		for (let i = 0; i < countries.length; i++) {
-			for (let j = i + 1; j < countries.length; j++) {
-				const country1 = countries[i];
-				const country2 = countries[j];
-				collaborationMatrix[country1][country2]++;
-				collaborationMatrix[country2][country1]++;
-			}
-		}
-	});
-
-	const collaborationStats: CollaborationStats = {
-		totalItems: totalItemsWithCountries,
-		collaborativeItems: collaborativeItemsCount,
-		overallCollaborationRate: Number(overallCollaborationRate.toFixed(2)),
+	const first = countryCollaborationRates[0];
+	return {
+		totalItems, collaborativeItems,
+		overallCollaborationRate: percentage(collaborativeItems, totalItems),
 		baseCountry: {
-			countryCode: baseCountryCode,
-			countryName: baseCountry?.countryName || '',
-			totalItems: baseCountryItems.length,
-			collaborativeItems: baseCountryCollaborativeItems.length,
-			collaborationRate: Number(baseCountryCollaborationRate.toFixed(2))
+			countryCode: first?.countryCode ?? "",
+			countryName: first?.countryName ?? "",
+			totalItems: first?.totalItems ?? 0,
+			collaborativeItems: first?.internationalItems ?? 0,
+			collaborationRate: first?.internationalRate ?? 0,
 		},
-		countryCollaborationRates,
-		topCollaborations,
-		collaborationMatrix
+		countryCollaborationRates, topCollaborations, collaborationMatrix,
 	};
-	
-	return collaborationStats;
 }

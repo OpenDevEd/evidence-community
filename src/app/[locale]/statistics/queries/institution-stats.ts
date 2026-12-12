@@ -1,13 +1,11 @@
-import type { Database } from "@/db";
-import { item } from "@/db/schema/tables/item";
 import { itemInstitution } from "@/db/schema/tables/itemInstitution";
-import { sql, desc, type SQL } from "drizzle-orm";
+import { sql, desc } from "drizzle-orm";
 import {
 	institutionCountryCode,
 	institutionCountryJoin,
 } from "@/lib/institution-country-sql";
-import { calculateHIndex, visibleItem, yearOf } from "./utils";
-import { citationCountForItem, type CitationMeasure } from "./citation-measure";
+import { calculateHIndex } from "./citation-totals";
+import { counted, type CountedLibrary } from "./citation-measure";
 
 export type InstitutionStats = {
 	institution: string;
@@ -44,94 +42,43 @@ function citationSummary(stat: {
 	};
 }
 
-/**
- * One row for each record and institution connected to it: the record's own
- * institutions and its authors' affiliations, read from the projection.
- * DISTINCT keeps an institution named in both places to one row.
- */
-function institutionItems(db: Pick<Database, "select">, citationCount: SQL, hiddenTags: readonly string[]) {
-	return sql`(
-			SELECT DISTINCT
-				${itemInstitution.institutionName} as institution_name,
-				${institutionCountryCode} as country_code,
-				${item.key} as item_key,
-				${item.date} as item_date,
-				${citationCount} as item_citations
-			FROM ${itemInstitution}
-			JOIN ${item} ON ${item.key} = ${itemInstitution.itemKey}
-			${institutionCountryJoin(sql`${itemInstitution.institutionName}`)}
-			WHERE ${visibleItem(db, hiddenTags)}
-		)`;
-}
+/** A paper can name an institution directly and in its affiliations. Count it
+ * once, both overall and in its year. Undated papers count only overall. */
+export async function getInstitutionStats({ tx }: CountedLibrary) {
+	const rows = await tx.select({
+		institution: sql<string>`institution_name`,
+		countryCode: sql<string>`country_code`,
+		year: sql<number | null>`item_year`,
+		itemCount: sql<number>`count(*)`,
+		totalCitations: sql<number>`coalesce(sum(item_citations), 0)`,
+		avgCitationsPerItem: sql<number>`coalesce(avg(item_citations), 0)`,
+		citationCounts: sql<number[]>`array_agg(item_citations)`,
+	}).from(sql`(
+		SELECT DISTINCT
+			${itemInstitution.institutionName} AS institution_name,
+			${institutionCountryCode} AS country_code,
+			${counted.key} AS item_key,
+			${counted.year} AS item_year,
+			${counted.citations} AS item_citations
+		FROM ${itemInstitution}
+		JOIN ${counted} ON ${counted.key} = ${itemInstitution.itemKey}
+		${institutionCountryJoin(sql`${itemInstitution.institutionName}`)}
+		WHERE ${itemInstitution.institutionName} <> ''
+	) AS institution_items`)
+		.groupBy(sql`institution_name, country_code, GROUPING SETS ((), (item_year))`)
+		.having(sql`grouping(item_year) = 1 OR item_year IS NOT NULL`)
+		.orderBy(desc(sql`item_year`), desc(sql`count(*)`));
 
-export async function getInstitutionStats(
-	db: Database,
-	measure: CitationMeasure,
-	hiddenTags: readonly string[],
-): Promise<InstitutionStats[]> {
-	const citationCount = citationCountForItem(measure, hiddenTags);
-	const institutionStatsResult = await db
-		.select({
-			institution: sql<string>`institution_name`,
-			countryCode: sql<string>`country_code`,
-			itemCount: sql<number>`count(*)`,
-			totalCitations: sql<number>`coalesce(sum(item_citations), 0)`,
-			avgCitationsPerItem: sql<number>`coalesce(avg(item_citations), 0)`,
-			citationCounts: sql<number[]>`array_agg(item_citations)`,
-		})
-		.from(sql`${institutionItems(db, citationCount, hiddenTags)} as institution_items`)
-		.where(sql`institution_name IS NOT NULL AND institution_name != ''`)
-		.groupBy(sql`institution_name, country_code`)
-		.orderBy(desc(sql`count(*)`));
-	
-	return institutionStatsResult.map((stat) => ({
-		institution: stat.institution?.trim() || "",
-		countryCode: stat.countryCode || "",
-		...citationSummary(stat),
-	}));
-}
-
-export async function getInstitutionStatsByYear(
-	db: Database,
-	measure: CitationMeasure,
-	hiddenTags: readonly string[],
-): Promise<InstitutionYearStats[]> {
-	const citationCount = citationCountForItem(measure, hiddenTags);
-	const institutionsByYearResult = await db
-		.select({
-			institution: sql<string>`institution_name`,
-			countryCode: sql<string>`country_code`,
-			year: sql<string>`year_extracted`,
-			itemCount: sql<number>`count(distinct item_key)`,
-			totalCitations: sql<number>`coalesce(sum(item_citations), 0)`,
-			avgCitationsPerItem: sql<number>`coalesce(avg(item_citations), 0)`,
-			citationCounts: sql<number[]>`array_agg(item_citations)`,
-		})
-		.from(
-			sql`(
-			SELECT
-				institution_name,
-				country_code,
-				${yearOf(sql.raw("item_date"))}::text as year_extracted,
-				item_key,
-				item_citations
-			FROM ${institutionItems(db, citationCount, hiddenTags)} as institution_items
-			WHERE item_date ~ '^[0-9]{4}'
-		) as institution_year_items`,
-		)
-		.where(
-			sql`institution_name IS NOT NULL AND institution_name != '' AND year_extracted IS NOT NULL`,
-		)
-		.groupBy(sql`institution_name, country_code, year_extracted`)
-		.orderBy(
-			desc(sql`year_extracted::int`),
-			desc(sql`count(distinct item_key)`),
-		);
-	
-	return institutionsByYearResult.map((stat) => ({
-		institution: stat.institution?.trim() || "",
-		countryCode: stat.countryCode || "",
-		year: stat.year || "",
-		...citationSummary(stat),
-	}));
+	const institutions: InstitutionStats[] = [];
+	const institutionsByYear: InstitutionYearStats[] = [];
+	for (const row of rows) {
+		const figures = {
+			institution: row.institution.trim(),
+			countryCode: row.countryCode || "",
+			...citationSummary(row),
+		};
+		if (row.year === null) institutions.push(figures);
+		else institutionsByYear.push({ ...figures, year: String(row.year) });
+	}
+	return { institutions, institutionsByYear };
 }

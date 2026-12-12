@@ -1,4 +1,10 @@
-// Import types for the comprehensive stats type
+import type { Database } from "@/db";
+import { withCitationCounts, type CitationMeasure } from "./citation-measure";
+import { getAuthorStats } from "./author-stats";
+import { getCitationStats } from "./citation-stats";
+import { getInstitutionStats } from "./institution-stats";
+import { getBasicStats } from "./basic-stats";
+import { getTopicStats, openAlexTopicRecords, type ShownCollections } from "./topic-stats";
 import type {
 	InstitutionStats,
 	InstitutionYearStats,
@@ -21,17 +27,10 @@ import type { CollaborationStats } from "./collaboration-stats";
 import type { TopicStats, TopicOverview, TopicYearStats } from "./topic-stats";
 import type { CitationMeasureOption } from "./citation-measure";
 
-// Export utility functions
-export { calculateHIndex } from "./utils";
-
 // Export institution-related types and functions
 export type {
 	InstitutionStats,
 	InstitutionYearStats,
-} from "./institution-stats";
-export {
-	getInstitutionStats,
-	getInstitutionStatsByYear,
 } from "./institution-stats";
 
 // Export basic statistics types and functions
@@ -42,21 +41,9 @@ export type {
 	AttachmentStats,
 	CitationYearStats,
 } from "./basic-stats";
-export {
-	getTotalItems,
-	getAvailableYears,
-	getItemTypeStats,
-	getYearDistribution,
-	getFieldCompleteness,
-	getAttachmentStats,
-	getPublishersAndJournals,
-	getRecentActivity,
-	getCitationsByYear,
-} from "./basic-stats";
 
 // Export citation-related types and functions
 export type { CitationStats, CreatorStats } from "./citation-stats";
-export { getCitationStats, getCreatorStats } from "./citation-stats";
 
 // Export author-related types and functions
 export type {
@@ -65,21 +52,35 @@ export type {
 	AuthorProductivityStats,
 	AuthorCollaborationStats,
 } from "./author-stats";
-export {
-	getAuthorCountries,
-	getAuthorProductivityStats,
-	getAuthorCollaborationStats,
-	getDetailedAuthorStats,
-} from "./author-stats";
 
 // Export collaboration types and functions
 export type { CollaborationStats } from "./collaboration-stats";
-export { getCollaborationStats } from "./collaboration-stats";
 
 // Export topic-related types and functions
 export type { TopicStats, TopicOverview, TopicYearStats } from "./topic-stats";
-export { getTopicStats, getTopicStatsByYear } from "./topic-stats";
-export { getOpenAlexTopicStats } from "./openalex-topic-stats";
+
+/** Read one consistent set of public records. Keep network calls outside
+ * this transaction and run the queries in turn on its single connection. */
+export function getStatisticsSnapshot(
+	db: Database,
+	measure: CitationMeasure,
+	hiddenTags: readonly string[],
+	shown: ShownCollections,
+	includeOpenAlexTopics: boolean,
+) {
+	return withCitationCounts(db, measure, hiddenTags, async (library) => {
+		const authors = await getAuthorStats(library);
+		const totals = await getCitationStats(library, authors.authorProductivityStats.totalAuthors);
+		return {
+			...authors,
+			...totals,
+			...await getBasicStats(library, totals.citationStats.totalItems, hiddenTags),
+			...await getInstitutionStats(library),
+			collections: await getTopicStats(library, shown),
+			topicRecords: includeOpenAlexTopics ? await openAlexTopicRecords(library) : [],
+		};
+	});
+}
 
 // Comprehensive stats type that combines all statistics
 export type ComprehensiveStats = {

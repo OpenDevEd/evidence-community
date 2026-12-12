@@ -4,6 +4,7 @@ import { libraryConfigSchema } from "@/config/library-config/schema";
 import { maximalLibraryConfig } from "../fixtures/library-config";
 import { buildNewestRecordsQuery, buildPublicLibraryKeysQuery, buildSitemapKeysQuery, countSitemapRecords, readPublicLibraryStatus, readSitemapKeys } from "@/lib/library-export-records";
 import { publicRecordCounter } from "@/lib/source-ingestion/source-status";
+import { getStatisticsSnapshot } from "@/app/[locale]/statistics/queries";
 
 vi.mock("server-only", () => ({}));
 
@@ -52,6 +53,14 @@ it("counts the same public records that citations and the Atom feed expose", asy
 		const plan = (await client.query(`EXPLAIN ${query.sql}`, query.params)).rows.map(row => row["QUERY PLAN"]).join("\n");
 		await client.query("RESET enable_seqscan");
 		expect(plan).toContain("item_sitemap_key_idx");
+		// A public record whose deletion flag is null cites the other. Two owners
+		// assert that link. The screened-out record cites both and must count for neither.
+		await client.query(`INSERT INTO "itemLink" ("fromKey", "toKey", kind, origin)
+			SELECT key, 'PUBBBBBB', 'cites', 'manual' FROM item WHERE key <> 'PUBBBBBB'`);
+		await client.query(`INSERT INTO "itemLink" ("fromKey", "toKey", kind, origin)
+			VALUES ('PUBAAAAA', 'PUBBBBBB', 'cites', 'source:native'), ('SCREENED', 'PUBAAAAA', 'cites', 'manual')`);
+		const { citationStats } = await getStatisticsSnapshot(database, { key: "library", kind: "library" }, config.content.tags.hidden, new Map(), false);
+		expect(citationStats).toMatchObject({ totalItems: 2, totalCitations: 1, itemsWithCitations: 1, hIndex: 1 });
 		await client.query('UPDATE "item" SET "deleted" = 1 WHERE "key" = \'PUBBBBBB\'');
 		expect(await readPublicLibraryStatus(database, config)).toEqual({ totalItems: 1, latestPublicationUpdatedAt: new Date("2026-09-09T09:00:00Z") });
 	});
