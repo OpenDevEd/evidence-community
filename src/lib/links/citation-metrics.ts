@@ -1,4 +1,5 @@
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
+import { matchesItemKeys } from "@/lib/public-item-visibility";
 import type { SourceProvider } from "@opendeved/evidence-library-core";
 
 import type { Database, DatabaseTransaction } from "@/db/database-schema";
@@ -49,12 +50,13 @@ export async function getSourceCitationMetricsForKeys(
 				eq(itemSourceLink.sourceConnectionKey, itemCitationMetric.sourceConnectionKey),
 			),
 		)
-		.where(inArray(itemCitationMetric.itemKey, [...itemKeys]))
+		.where(matchesItemKeys(itemCitationMetric.itemKey, itemKeys))
 		.orderBy(
 			asc(itemCitationMetric.itemKey),
 			asc(sourceConnection.provider),
 			asc(sourceConnection.key),
-		);
+		)
+		.prepare("record_citation_metrics").execute();
 
 	const metricsByItem = new Map<string, SourceCitationMetric[]>();
 	for (const row of rows) {

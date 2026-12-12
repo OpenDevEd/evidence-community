@@ -6,6 +6,7 @@ import { item } from "@/db/schema/tables/item";
 import { itemOpenAccessLookup } from "@/db/schema/tables/itemOpenAccessLookup";
 import { resolvePublicDoi } from "@/lib/publication/publication-identifier-summary";
 import { OPENALEX_WORK_PROVIDERS } from "@/lib/source-providers";
+import { matchesItemKeys, prepareSingleRecord } from "@/lib/public-item-visibility";
 
 /** SQL that is true when a record has a copy of its OpenAlex work that still counts: its search still finds it. */
 export const hasCurrentOpenAlexWork = (itemKey: unknown) => sql`EXISTS (
@@ -21,15 +22,17 @@ export const hasCurrentOpenAlexWork = (itemKey: unknown) => sql`EXISTS (
  */
 export async function readOpenAccess(
 	database: Pick<Database | DatabaseTransaction, "select">,
-	keys: readonly string[],
+	input: readonly string[] | { records: readonly Pick<typeof item.$inferSelect, "key" | "openAccess">[] },
 ): Promise<(key: string, doi: string | null) => boolean | null> {
+	const keys = "records" in input ? input.records.map(row => row.key) : input;
 	if (keys.length === 0) return () => null;
 	const [fromSources, choices] = await Promise.all([
 		readSourceOpenAccess(database, keys),
-		database
+		"records" in input ? input.records : database
 			.select({ key: item.key, openAccess: item.openAccess })
 			.from(item)
-			.where(and(inArray(item.key, [...keys]), isNotNull(item.openAccess))),
+			.where(and(matchesItemKeys(item.key, keys), isNotNull(item.openAccess)))
+			.prepare("record_access_choices").execute(),
 	]);
 	const choiceOf = new Map(choices.map((row) => [row.key, row.openAccess]));
 	return (key, doi) => choiceOf.get(key) ?? fromSources(key, doi);
@@ -42,9 +45,9 @@ export async function readOpenAccess(
 async function readSourceOpenAccess(
 	database: Pick<Database | DatabaseTransaction, "select">,
 	keys: readonly string[],
-): Promise<(key: string, doi: string | null) => boolean | null> {
+): Promise<(key: string, doi?: string | null) => boolean | null> {
 	const [works, lookups] = await Promise.all([
-		database
+		prepareSingleRecord(keys, "record_access_works", database
 			.select({
 				itemKey: sourceSnapshot.itemKey,
 				// Overlapping OpenAlex searches each keep a copy of the work: the latest OpenAlex version is current.
@@ -61,24 +64,25 @@ async function readSourceOpenAccess(
 			.innerJoin(sourceConnection, eq(sourceConnection.key, sourceSnapshot.sourceConnectionKey))
 			.where(
 				and(
-					inArray(sourceSnapshot.itemKey, [...keys]),
+					matchesItemKeys(sourceSnapshot.itemKey, keys),
 					inArray(sourceConnection.provider, [...OPENALEX_WORK_PROVIDERS]),
 					not(itemSourceLink.remoteDeleted),
 					ne(sourceConnection.status, "removed"),
 					sql`jsonb_typeof(${sourceSnapshot.payload} #> '{open_access,is_oa}') = 'boolean'`,
 				),
 			)
-			.groupBy(sourceSnapshot.itemKey),
+			.groupBy(sourceSnapshot.itemKey)),
 		database
-			.select()
+			.select({ itemKey: itemOpenAccessLookup.itemKey, doi: itemOpenAccessLookup.doi, isOpenAccess: itemOpenAccessLookup.isOpenAccess })
 			.from(itemOpenAccessLookup)
-			.where(and(inArray(itemOpenAccessLookup.itemKey, [...keys]), isNotNull(itemOpenAccessLookup.isOpenAccess))),
+			.where(and(matchesItemKeys(itemOpenAccessLookup.itemKey, keys), isNotNull(itemOpenAccessLookup.isOpenAccess)))
+			.prepare("record_access_lookups").execute(),
 	]);
 	const fromWork = new Map(works.map((row) => [row.itemKey, row.isOpenAccess]));
 	const lookupOf = new Map(lookups.map((row) => [row.itemKey, row]));
 	return (key, doi) => {
 		const lookup = lookupOf.get(key);
-		return fromWork.get(key) ?? (lookup && lookup.doi === doi ? lookup.isOpenAccess : null);
+		return fromWork.get(key) ?? (lookup && (doi === undefined || lookup.doi === doi) ? lookup.isOpenAccess : null);
 	};
 }
 
@@ -92,11 +96,8 @@ export async function readOpenAccessFromSources(
 	key: string,
 	doi?: string | null,
 ) {
-	const [fromSources, [lookup]] = await Promise.all([
-		readSourceOpenAccess(database, [key]),
-		database.select({ doi: itemOpenAccessLookup.doi }).from(itemOpenAccessLookup).where(eq(itemOpenAccessLookup.itemKey, key)),
-	]);
-	return fromSources(key, doi === undefined ? (lookup?.doi ?? null) : doi);
+	const fromSources = await readSourceOpenAccess(database, [key]);
+	return fromSources(key, doi);
 }
 
 const text = (value: unknown) => (typeof value === "string" ? value : null);

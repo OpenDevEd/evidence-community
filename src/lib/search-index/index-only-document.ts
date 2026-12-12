@@ -63,14 +63,15 @@ export function documentFromWork(work: unknown, options: IndexOnlyOptions): Item
 	const key = indexOnlyKey(id);
 	const { row: parent, tags } = rowOf(record, key, options, null);
 	const child = pdf ? rowOf(pdf, indexOnlyKey(id + ATTACHMENT_OFFSET), options, key).row : null;
-	const attachmentsData = child ? [{ ...cleanRow({ ...child, fullTextPDF: null }), tags: [] }] : [];
+	const fields = cleanRow(parent);
+	const attachmentsData = child ? [{ ...cleanRow(child), tags: [] }] : [];
 	const metric = record.citationMetric;
 	const institutionNames = new Map<string, string>();
 	for (const creator of (parent.creators ?? []) as { institutions?: { display_name: string }[] }[]) {
 		for (const { display_name: name } of creator.institutions ?? []) institutionNames.set(institutionNameKey(name), name);
 	}
 	return {
-		...cleanRow(parent),
+		...fields,
 		DOI: resolvePublicDoi({ ...parent, attachments: child ? [{ url: child.url, tags: [] }] : [] }),
 		[PDF_PRESENCE_ATTRIBUTE]: Boolean(child && isVisiblePdfAttachment(child)),
 		...bibliographicDateSearchFields(parent.date),
@@ -98,7 +99,7 @@ export function documentFromWork(work: unknown, options: IndexOnlyOptions): Item
 		institution: [],
 		[INSTITUTION_FILTER_FIELD]: [...institutionNames.values()],
 		links: options.links,
-		metadataSearch: metadataSearchValues(parent),
+		metadataSearch: metadataSearchValues(fields),
 		openAccess: workIsOpenAccess(work),
 		topicAncestors: [],
 		topics: [],

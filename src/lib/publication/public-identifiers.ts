@@ -8,7 +8,7 @@ import type { PublicationIdentifierSummary } from "./publication-display-adapter
 import { item } from "@/db/schema/tables/item";
 import { itemToTag } from "@/db/schema/tables/itemToTag";
 import { itemTags } from "@/lib/item-tags";
-import { matchesItemKeys, publicItemVisibility } from "@/lib/public-item-visibility";
+import { matchesItemKeys, prepareSingleRecord, publicItemVisibility } from "@/lib/public-item-visibility";
 
 type DoiRecord = BibliographicDoiInput & { key: string };
 
@@ -69,7 +69,7 @@ export async function readPublicIdentifiers(
 	const activeParentKeys = records.map((record) => record.key);
 	if (activeParentKeys.length === 0) return summaries;
 	const [identifierRows, zenodoStateRows] = await Promise.all([
-		database
+		prepareSingleRecord(activeParentKeys, "public_identifiers", database
 			.select({
 				doi: publicationIdentifier.doi,
 				itemKey: publicationIdentifier.itemKey,
@@ -99,7 +99,7 @@ export async function readPublicIdentifiers(
 				asc(publicationIdentifier.itemKey),
 				asc(publicationIdentifier.registrar),
 				asc(publicationIdentifier.role),
-			).prepare("public_identifiers").execute(),
+			)),
 		database
 			.select({
 				itemKey: publicationSyncState.itemKey,

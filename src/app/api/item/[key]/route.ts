@@ -30,6 +30,8 @@ export async function getItem(key: string) {
 		return rawResult;
 	}
 
+	// Index-only documents carry an empty page list for search. As before, only the raw card keeps it.
+	if (rawResult.item.fullTextPDFs) delete rawResult.item.fullTextPDFs;
 	return {
 		item: withCollectionsData(rawResult.item, collections),
 	};
@@ -50,13 +52,6 @@ export function withCollectionsData(result: Item, collections: Collection[] | un
 			) as Collection[];
 	}
 	return result;
-}
-
-/** Browsers never show PDF full text, so public reads leave it out. */
-export function withoutFullText<T extends { item?: { fullTextPDFs?: unknown } | null }>(result: T): T {
-	if (!result.item) return result;
-	const { fullTextPDFs: _fullText, ...item } = result.item;
-	return { ...result, item };
 }
 
 export async function GET(
@@ -80,7 +75,7 @@ export async function GET(
 				? await getItemRaw(key, config)
 				: { item: await getPublicItemCard(await getDatabaseForConfig(config), key, config) };
 		} else {
-			result = withoutFullText(await getItem(key));
+			result = await getItem(key);
 		}
 		return NextResponse.json(result, {
 			status: result.item ? 200 : 404,

@@ -15,12 +15,27 @@ export function matchesItemKeys(column: AnyColumn, keys: readonly string[]) {
 	return sql`${column} = any(${sql.param(keys)}::varchar[])`;
 }
 
+/** For joins sensitive to batch size, reuse only the frequent single-record plan.
+ * A generic plan can loop over hidden tags for every link in an index batch. */
+export function prepareSingleRecord<T>(
+	keys: readonly string[],
+	name: string,
+	query: PromiseLike<T> & { prepare: (name: string) => { execute: () => Promise<T> } },
+): PromiseLike<T> {
+	return keys.length === 1 ? query.prepare(name).execute() : query;
+}
+
+export function noHiddenTag(database: Reader, hiddenTags: readonly string[], key: AnyColumn) {
+	if (!hiddenTags.length) return undefined;
+	return notExists(database.select({ key: itemToTag.itemKey }).from(itemToTag).where(and(
+		eq(itemToTag.itemKey, key),
+		inArray(sql`lower(${itemToTag.tagName})`, hiddenTags.map(tag => tag.toLowerCase())),
+	)));
+}
+
 function passesTagsAndScreening(database: Reader, hiddenTags: readonly string[], row: ItemRow) {
 	return and(
-		hiddenTags.length ? notExists(database.select({ key: itemToTag.itemKey }).from(itemToTag).where(and(
-			eq(itemToTag.itemKey, row.key),
-			inArray(sql`lower(${itemToTag.tagName})`, hiddenTags.map(tag => tag.toLowerCase())),
-		))) : undefined,
+		noHiddenTag(database, hiddenTags, row.key),
 		// Keep the partial index usable even when PostgreSQL shares the plan across requests.
 		notExists(database.select({ key: itemReading.itemKey }).from(itemReading).where(and(eq(itemReading.itemKey, row.key), sql`${itemReading.screenedOut}`))),
 	);
@@ -54,13 +69,9 @@ export async function publicKeys(config: LibraryServerConfig, database: Pick<Dat
 	const unique = [...new Set(keys)];
 	const hidden = config.content.tags.hidden;
 	const query = database.select({ key: item.key }).from(item).where(and(publicParentVisibility(database, hidden), inArray(item.key, unique)));
-	// Reuse the plan for the frequent single-record check. Only the number of hidden tags changes its SQL.
-	if (!lock && unique.length === 1) {
-		const [row] = await query.prepare(`public_key_${hidden.length}`).execute();
-		return row ? [row.key] : [];
-	}
 	// Locked, a record read as public can't be deleted before the caller's transaction ends.
-	const rows = await (lock ? query.for("share", { of: item }) : query);
+	const rows = await (lock ? query.for("share", { of: item }) : prepareSingleRecord(unique, `public_key_${hidden.length}`, query));
+	if (unique.length === 1) return rows.length ? unique : [];
 	const live = new Set(rows.map((row) => row.key));
 	return unique.filter((key) => live.has(key));
 }
