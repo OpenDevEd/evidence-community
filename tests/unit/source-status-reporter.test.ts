@@ -31,8 +31,7 @@ function reporter(read: () => Promise<SourceStatus[]>, fetch: typeof globalThis.
 		log,
 		machineCredential: credential,
 		now: () => new Date("2026-09-27T12:10:00.000Z"),
-		read,
-		countRecords,
+		read: async () => ({ sources: await read(), records: await countRecords() }),
 	});
 	return { log, report };
 }
@@ -106,9 +105,8 @@ describe("source status reporter", () => {
 			now: () => new Date(clock),
 			read: async () => {
 				clock += 30_000;
-				return [status()];
+				return { sources: [status()], records: 12_450 };
 			},
-			countRecords: async () => 12_450,
 		});
 
 		await report();

@@ -7,6 +7,7 @@ import { itemGrade, itemReading, itemReadingQueue, readingSpend } from "@/db/sch
 import { publicParentVisibility } from "@/lib/public-item-visibility";
 import { readScreeningStatuses, requestGrading, saveSourceScreening } from "@/lib/readings/screening";
 import { keepSourceCounts, readSourceStatuses } from "@/lib/source-ingestion/source-status";
+import { workerSourceReports } from "@/lib/source-ingestion/worker-counts";
 import { runReadingCycle, trySubject } from "@/lib/readings/worker";
 import { readPublicItem } from "@/lib/search-index/projection";
 import { readStudyReading } from "@/lib/readings/reading";
@@ -384,3 +385,83 @@ it("ends a grading request the library has no key to read for, and swaps finishe
 		expect((await readScreeningStatuses(db)).get(source.key)).toMatchObject({ grades: { about: 0, notAbout: 1 }, ungraded: 0 });
 	});
 }, 120_000);
+
+it("reuses idle counts until a committed edit changes what the source or the community reports", async () => {
+	await withIsolatedPublicationDatabase(async (db, client) => {
+		const config = configWith("Climate adaptation in farming");
+		await publish(client, "IDLEAAA2", "Irrigation in Kenya", "Drip irrigation spread.");
+		await store(db, config);
+		await runReadingCycle(db, config, undefined, jev(scoring(2.8)).request);
+		const read = workerSourceReports(db, ["Private"]);
+		const totals = async () => {
+			const { records, sources } = await read(false);
+			const row = sources.find((entry) => entry.key === source.key);
+			return [records, row?.searchable, row?.screening?.grades.about];
+		};
+		expect(await totals()).toEqual([1, 1, 1]);
+
+		// A repeat can answer even while another connection blocks every fresh visibility count.
+		await db.$client.query("SET lock_timeout = '300ms'");
+		await client.query('BEGIN; LOCK TABLE "itemToTag" IN ACCESS EXCLUSIVE MODE');
+		try {
+			expect(await totals()).toEqual([1, 1, 1]);
+		} finally {
+			await client.query("ROLLBACK");
+		}
+
+		await client.query(`BEGIN; UPDATE "itemGrade" SET grade = 'touches'`);
+		try {
+			expect(await totals()).toEqual([1, 1, 1]);
+		} finally {
+			await client.query("COMMIT");
+		}
+		expect(await totals()).toEqual([1, 1, 0]);
+		await client.query('UPDATE "itemReading" SET "screenedOut" = true');
+		expect(await totals()).toEqual([0, 0, 0]);
+		await client.query('UPDATE "itemReading" SET "screenedOut" = false');
+		expect(await totals()).toEqual([1, 1, 0]);
+		await client.query(`INSERT INTO tag (name) VALUES ('PRIVATE'); INSERT INTO "itemToTag" ("itemKey", "tagName") VALUES ('IDLEAAA2', 'PRIVATE')`);
+		expect(await totals()).toEqual([0, 0, 0]);
+		await client.query('DELETE FROM "itemToTag"');
+		expect(await totals()).toEqual([1, 1, 0]);
+		await client.query('UPDATE "itemSourceLink" SET "remoteDeleted" = true');
+		expect(await totals()).toEqual([1, 0, 0]);
+
+		// A replacement connection never saw the edit. It must start with a fresh count.
+		const listener = await db.$client.connect();
+		listener.release(true);
+		await client.query("UPDATE item SET deleted = 1");
+		expect(await totals()).toEqual([0, 0, 0]);
+
+		// A rollback of the screening triggers must not freeze the previous total.
+		await client.query(`UPDATE item SET deleted = 0; ALTER TABLE "itemReading" DISABLE TRIGGER source_counts_changed`);
+		expect(await totals()).toEqual([1, 0, 0]);
+		await client.query('UPDATE "itemReading" SET "screenedOut" = true');
+		expect(await totals()).toEqual([0, 0, 0]);
+	});
+});
+
+it("keeps counts per listening connection and starts over after a busy report", async () => {
+	await withIsolatedPublicationDatabase(async (db, client) => {
+		await publish(client, "IDLEAAB2", "Irrigation in Kenya", "Drip irrigation spread.");
+		const read = workerSourceReports(db, []);
+		await db.$client.query("SET lock_timeout = '300ms'");
+		expect((await read(false)).records).toBe(1);
+		const first = await db.$client.connect();
+		try {
+			// The next report lands on a different connection while the first is in use.
+			expect((await read(false)).records).toBe(1);
+		} finally {
+			first.release();
+		}
+		await client.query('BEGIN; LOCK TABLE "itemToTag" IN ACCESS EXCLUSIVE MODE');
+		try {
+			expect((await read(false)).records).toBe(1);
+		} finally {
+			await client.query("ROLLBACK");
+		}
+		expect((await read(true)).records).toBe(1);
+		await client.query("UPDATE item SET deleted = 1");
+		expect((await read(false)).records).toBe(0);
+	});
+});

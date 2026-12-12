@@ -4,8 +4,7 @@ import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { Client } from "pg";
 import { inject } from "vitest";
 import type { TestProject } from "vitest/node";
-import type { Database } from "../../src/db/database-schema";
-import { createPostgresDatabaseResource } from "../../src/db/postgres";
+import { createPostgresDatabaseResource, type PooledDatabase } from "../../src/db/postgres";
 
 async function waitForDatabaseConnectionsToClose(
 	admin: Client,
@@ -82,7 +81,7 @@ export async function setup(project: TestProject) {
 
 /** Each case owns a fresh copy, including its schema, sequences and committed writes. */
 export async function withIsolatedPublicationDatabase(
-	verify: (database: Database, client: Client) => Promise<void>,
+	verify: (database: PooledDatabase, client: Client) => Promise<void>,
 ) {
 	const copy = await createDatabase(inject("publicationTemplate"));
 	try {

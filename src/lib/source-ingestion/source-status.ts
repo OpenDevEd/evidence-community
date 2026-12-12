@@ -292,12 +292,19 @@ const isImporting = (status: SourceStatus) => status.state === "running" && stat
 
 type SearchProgress = NonNullable<SourceStatusInput["search"]>;
 
+// Idle reports may keep the public, searchable, PDF and grade counts only while
+// these tables stay unchanged. Outbox progress is read on every report.
+export const sourceCountInputs = {
+	admin: ["item", "itemToTag", "itemSourceLink", "itemFilePublication"],
+	screening: ["itemReading", "itemGrade", "sourceScreening"],
+};
+
 /**
  * What a status is slowest to learn: the counts that read every record a source holds, or every search event of its
  * runs. On a community of half a million records they take seconds, and the admin and the worker's report both ask
  * every few seconds, so they are counted apart from the rest of a status and kept between reads (keepSourceCounts).
  */
-type SourceCounts = {
+export type SourceCounts = {
 	/** Search work of the runs that still have some waiting, by source. */
 	search: Record<string, SearchProgress>;
 	/** PDFs published on each source's records. */
@@ -538,7 +545,7 @@ export async function readSourceStatuses(
 }
 
 /** Search work queued by each source's runs that still have some waiting: all the events of those runs. */
-async function readSearchProgress(database: Database): Promise<Record<string, SearchProgress>> {
+export async function readSearchProgress(database: Database): Promise<Record<string, SearchProgress>> {
 	const rows = await database
 		.select({
 			done: sql<number>`count(*) filter (where ${outbox.processedAt} is not null or ${outbox.deadLetteredAt} is not null)::int`,
@@ -635,6 +642,14 @@ async function countSearchable(
 /** How long workers reuse the community and per-source public record counts. */
 const SEARCHABLE_MAX_AGE_MS = 60_000;
 
+export async function countPublicRecords(database: Database, hiddenTags: readonly string[]) {
+	const [row] = await database
+		.select({ count: sql<number>`count(*)::int` })
+		.from(item)
+		.where(publicParentVisibility(database, hiddenTags));
+	return row?.count ?? 0;
+}
+
 /**
  * The community's public records, each once however many of its sources hold
  * it: the number its search shows. It reads every record, so a count is reused
@@ -650,11 +665,7 @@ export function publicRecordCounter(
 	return async () => {
 		if (!last || now() - last.countedAt >= SEARCHABLE_MAX_AGE_MS) {
 			const countedAt = now();
-			const [row] = await database
-				.select({ count: sql<number>`count(*)::int` })
-				.from(item)
-				.where(publicParentVisibility(database, hiddenTags));
-			last = { count: row?.count ?? 0, countedAt };
+			last = { count: await countPublicRecords(database, hiddenTags), countedAt };
 		}
 		return last.count;
 	};

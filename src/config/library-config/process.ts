@@ -59,11 +59,12 @@ export async function openLibraryConfigProcess() {
 	}
 }
 
-export async function openLibraryDatabaseProcess(options: { maxConnections?: number } = {}) {
+export async function openLibraryDatabaseProcess(options: { maxConnections?: number; idleTimeoutMillis?: number } = {}) {
 	const configProcess = await openLibraryConfigProcess();
 	const databaseResource = createPostgresDatabaseResource(
 		configProcess.config.services.database.url,
 		options.maxConnections,
+		options.idleTimeoutMillis,
 	);
 	return {
 		...configProcess,
