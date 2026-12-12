@@ -120,6 +120,17 @@ describe("records' vectors in Elasticsearch", () => {
 		expect(operations[1]).toMatchObject({ doc: { embedding: [expect.any(Number), 1], embeddingHash: expect.any(String), embeddingModel: "perplexity-0.6b" } });
 	});
 
+	it("checks ownership before paying for missing vectors, only when records need them", async () => {
+		const replaced = vi.fn(async () => { throw new Error("replaced"); });
+		const model = embedder();
+		await elasticsearchEmbeddings(library().service, model).embedMissing(undefined, replaced);
+		expect(replaced).not.toHaveBeenCalled();
+		const { client, service } = library({}, [{ key: "A", title: "Radio lessons" }]);
+		await expect(elasticsearchEmbeddings(service, model).embedMissing(undefined, replaced)).rejects.toThrow("replaced");
+		expect(model.embed).not.toHaveBeenCalled();
+		expect(client.bulk).not.toHaveBeenCalled();
+	});
+
 	it("leaves the records without a vector unread while the embedder is left alone", async () => {
 		const { client, service } = library({}, [{ key: "A", title: "Radio lessons" }]);
 		const embeddings = elasticsearchEmbeddings(service, embedder(true));

@@ -27,7 +27,7 @@ import {
 	updatePublicationWorker,
 } from "../src/lib/publication/worker-state";
 import { publicationWorkerProgressSchema } from "../src/lib/publication/worker-contract";
-import { createWorkerStateReporter } from "../src/lib/worker-state-reporter";
+import { createWorkerStateReporter, type WorkerReportMode } from "../src/lib/worker-state-reporter";
 
 const usage =
 	"Usage: npm run publication:worker -- [--watch] [--poll-ms <100-60000>] [--worker-id <id>]";
@@ -147,10 +147,10 @@ async function main() {
 	});
 	const report = async (
 		progress: PublicationWorkerProgress,
-		force = false,
+		mode: WorkerReportMode = "immediate",
 	) => {
 		try {
-			await reporter.report(progress, force);
+			await reporter.report(progress, mode);
 		} catch (error) {
 			if (error instanceof PublicationWorkerOwnershipLostError) {
 				ownershipLost = true;
@@ -160,7 +160,7 @@ async function main() {
 		}
 	};
 	const heartbeatTimer = setInterval(() => {
-		void report(reporter.current(), true).catch((error) => {
+		void report(reporter.current(), "immediate").catch((error) => {
 			console.error(
 				`Publication worker heartbeat failed: ${errorMessage(error)}`,
 			);
@@ -172,7 +172,7 @@ async function main() {
 	let pdfImportReading: Promise<unknown> | null = null;
 
 	try {
-		await report({ ...initialProgress, stage: "idle" }, true);
+		await report({ ...initialProgress, stage: "idle" });
 		do {
 			try {
 				await runAuthorAssociationCycle(resource.database, config, abortController.signal);
@@ -193,18 +193,11 @@ async function main() {
 						workerId: command.workerId,
 						signal: abortController.signal,
 						onStage: async (stage) => {
-							await report(
-								{
-									...reporter.current(),
-									stage,
-									currentProvider:
-										stage === "crossref" ||
-										stage === "zenodo"
-											? stage
-											: null,
-								},
-								true,
-							);
+							await report({
+								...reporter.current(),
+								stage,
+								currentProvider: stage === "reconciling" ? null : stage,
+							});
 						},
 					},
 				);
@@ -235,7 +228,7 @@ async function main() {
 							: reporter.current().lastCompletedAt,
 						lastError: cycleError,
 					},
-					true,
+					"if-changed",
 				);
 				if (cycleError) console.error(cycleError);
 				if (!command.watch || cycle.outcomes.length > 0 || cycleError) {
@@ -251,7 +244,7 @@ async function main() {
 						currentProvider: null,
 						lastError: errorMessage(error),
 					},
-					true,
+					"if-changed",
 				);
 				console.error(errorMessage(error));
 				if (!command.watch) throw error;
@@ -269,7 +262,7 @@ async function main() {
                         await delay(Math.min(command.pollMs, Math.max(0, resumeAt - Date.now())), undefined, { signal: abortController.signal });
                         if (Date.now() < resumeAt && config.notifications.enabled) {
                             const notificationError = await runNotificationCycle(resource.database, config, abortController.signal);
-                            if (notificationError) await report({ ...reporter.current(), lastError: notificationError }, true);
+                            if (notificationError) await report({ ...reporter.current(), lastError: notificationError }, "if-changed");
                         }
                     } while (Date.now() < resumeAt && !abortController.signal.aborted);
 				} catch {

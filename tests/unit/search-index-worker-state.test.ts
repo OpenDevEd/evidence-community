@@ -65,6 +65,27 @@ describe("search index worker state", () => {
 		).toBe(false);
 	});
 
+	it("skips repeated idle polls, never a heartbeat, a change or a retry of a failed write", async () => {
+		const idle = { currentEventCount: 0, stage: "idle" as const, lastError: null };
+		const writes: (string | null)[] = [];
+		const reporter = createSearchIndexWorkerStateReporter({
+			initialProgress: idle,
+			write: async ({ lastError }) => {
+				writes.push(lastError ?? null);
+				if (writes.length === 1) throw new Error("offline");
+			},
+		});
+		await expect(reporter.report(idle, "if-changed")).rejects.toThrow("offline");
+		await Promise.all([
+			reporter.report({ ...idle }, "if-changed"),
+			reporter.report({ ...idle }, "if-changed"),
+		]);
+		await reporter.report(idle, "immediate");
+		await reporter.report({ ...idle, lastError: "embedding failed" }, "if-changed");
+		await reporter.report(idle, "if-changed");
+		expect(writes).toEqual([null, null, null, "embedding failed", null]);
+	});
+
 	it("recovers a throttled heartbeat queue after an isolated persistence failure", async () => {
 		const writes: string[] = [];
 		let shouldFail = true;
@@ -93,7 +114,7 @@ describe("search index worker state", () => {
 			reporter.report({ currentEventCount: 0, stage: "retrying" }),
 		).resolves.toBeUndefined();
 		now = 1_200;
-		await reporter.report(reporter.current(), true);
+		await reporter.report(reporter.current(), "immediate");
 		await reporter.flush();
 
 		expect(writes).toEqual(["retrying"]);

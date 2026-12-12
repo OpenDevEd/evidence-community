@@ -5,7 +5,7 @@ export function adminSearchIndexStatus(page: Page, label?: string) {
 		label
 			? `[data-admin-search-index-status][aria-label="Search indexing: ${label}"]`
 			: "[data-admin-search-index-status]",
-	);
+	).filter({ visible: true });
 }
 
 export async function waitForAdminSearchIndexStatus(

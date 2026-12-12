@@ -37,7 +37,7 @@ import {
 	stopSearchIndexWorker,
 	updateSearchIndexWorker,
 } from "../src/lib/search-index/worker-state";
-import { chunkValues } from "../src/lib/chunk-values";
+import { approveWorkingDraft } from "../tests/e2e/admin-review";
 import {
 	adminSearchIndexStatus,
 	measureAdminSearchIndexTrigger,
@@ -233,17 +233,8 @@ async function publishReviewThroughApi(baseUrl: string, itemKey: string) {
 async function publishDraftThroughAdmin(page: Page, title: string) {
  const row = page.getByRole("row").filter({has: page.getByRole("checkbox", {name: `Select ${title}`, exact: true})});
  await row.click();
- await page.getByRole("button", {name: "Submit for review", exact: true}).click();
- await page.getByRole("button", {name: "Submit snapshot", exact: true}).click();
- await page.getByRole("button", {name: "Submitted version", exact: true}).click();
- await page.getByRole("button", {name: "Publish version", exact: true}).click();
- const mutationResponse = page.waitForResponse(response => {
-  const request = response.request();
-  return new URL(response.url()).pathname.startsWith("/api/admin/reviews/") && request.method() === "POST" && request.postDataJSON()?.action === "approve";
- });
- await page.getByRole("dialog").getByRole("button", {name: "Publish version", exact: true}).click();
- const response = await mutationResponse;
- assert(response.ok(), `The review approval failed (${response.status()})`);
+ await page.waitForURL(url => url.searchParams.has("item"));
+ const response = await approveWorkingDraft(page);
  const body = await response.json() as {indexingReceipts?: IndexReceipt[]};
  assert(body.indexingReceipts?.length, "Review approval did not include indexing receipts");
  return body.indexingReceipts;
@@ -265,6 +256,8 @@ async function terminateChild(child: ReturnType<typeof spawn> | null) {
 }
 
 async function main() {
+	const clerkUserId = process.env.EVIDENCE_LIBRARY_TEST_CLERK_USER_ID;
+	if (!clerkUserId) throw new Error("Set EVIDENCE_LIBRARY_TEST_CLERK_USER_ID to a test editor for the isolated library");
 	const adminResource = createPostgresDatabaseResource(verifiedDatabaseUrl);
 	const replacementWorkerId = `${workerId}-replacement`;
 	const failureWorkerId = `${workerId}-startup-failure`;
@@ -305,6 +298,8 @@ async function main() {
 		const isolatedConfig = JSON.parse(
 			await readFile(sourceConfigPath, "utf8"),
 		) as {
+			authentication: { secret: string };
+			identity: { baseUrl: string };
 			services: {
 				database: { url: string };
 				search: { engine: string; elasticsearch?: { host: string; index: string; key: string } };
@@ -313,9 +308,14 @@ async function main() {
 		const isolatedDatabaseUrl = new URL(verifiedDatabaseUrl);
 		isolatedDatabaseUrl.pathname = `/${isolatedDatabaseName}`;
 		isolatedConfig.services.database.url = isolatedDatabaseUrl.toString();
-		assert(isolatedConfig.services.search.elasticsearch, "The library configuration needs an Elasticsearch connection");
-		isolatedConfig.services.search.engine = "elasticsearch";
-		isolatedConfig.services.search.elasticsearch.index = isolatedIndexName;
+		const elasticsearch = isolatedConfig.services.search.elasticsearch;
+		assert(elasticsearch, "The library configuration needs an Elasticsearch connection");
+		// The worker cleans up a previous engine's index after switching. Never
+		// hand it the source library's Meilisearch connection as a previous engine.
+		isolatedConfig.services.search = {
+			engine: "elasticsearch",
+			elasticsearch: { ...elasticsearch, index: isolatedIndexName },
+		};
 
 		const isolatedConfigPath = `${temporaryDirectory}/library.json`;
 		await writeFile(isolatedConfigPath, JSON.stringify(isolatedConfig));
@@ -356,7 +356,7 @@ async function main() {
 		admin = elasticsearchAdmin(adminUrl);
 		for (const alias of [isolatedIndexName, failedIndexName]) {
 			await deleteTestLibrary(admin, alias);
-			await createTestLibraryLogin(admin, alias, isolatedConfig.services.search.elasticsearch.key);
+			await createTestLibraryLogin(admin, alias, elasticsearch.key);
 		}
 
 		await database.delete(outbox).where(eq(outbox.entityKey, itemKey));
@@ -428,7 +428,14 @@ async function main() {
 				return false;
 			}
 		}, `The isolated admin server did not start: ${webOutput}`);
-		adminSession = await createAdminTestSession(baseUrl);
+		// The verifier created a new database. Sign the test editor into that
+		// database, as the acceptance libraries do, and check their real role.
+		adminSession = await createAdminTestSession(baseUrl, {
+			databaseUrl: isolatedDatabaseUrl.toString(),
+			secret: isolatedConfig.authentication.secret,
+			libraryBaseUrl: isolatedConfig.identity.baseUrl,
+			clerkUserId,
+		});
 
 		const statusKeys = Array.from({ length: 6 }, () =>
 			generateCanonicalRecordKey(),
@@ -1105,32 +1112,16 @@ async function main() {
 			timeoutMs,
 		);
 
-		const progressFixtureIndexes = Array.from(
-			{ length: 99 },
-			(_value, index) => index,
-		);
-		const progressFixtureKeys: string[] = [];
-		for (const fixtureChunk of chunkValues(progressFixtureIndexes, 10)) {
-			const fixtures = await Promise.all(
-				fixtureChunk.map((index) =>
-					createDraft({
-						abstractNote: `progress-${index}-${"x".repeat(60_000)}`,
-						collections: [],
-						creators: [],
-						itemType: "Report",
-						tags: [],
-						title: `Indexing progress fixture ${index + 1}`,
-					}),
-				),
-			);
-			progressFixtureKeys.push(
-				...fixtures.map(({ draft }) => draft.itemKey),
-			);
-		}
-		for (const keyChunk of chunkValues(progressFixtureKeys, 10)) {
-            const results = await Promise.all(keyChunk.map(key => publishReviewThroughApi(baseUrl, key)));
-            assert(results.every(result => result.indexingReceipts.length > 0), "The real progress workload did not queue every fixture");
-        }
+		// Keep another record in the queue alongside the one published in the browser.
+		const otherDraft = await createDraft({
+			collections: [],
+			creators: [],
+			itemType: "Report",
+			tags: [],
+			title: "Also awaiting indexing",
+		});
+		const other = await publishReviewThroughApi(baseUrl, otherDraft.draft.itemKey);
+		assert(other.indexingReceipts.length > 0, "The other published record was not queued");
 		await waitForAdminSearchIndexStatus(
 			chromiumPage,
 			"Search paused",
@@ -1151,68 +1142,59 @@ async function main() {
 			"Search paused",
 			timeoutMs,
 		);
-		worker = runTool(
-			"tools/runSearchIndexer.ts",
-			["--watch", "--poll-ms", "100"],
-			env,
-		);
-		worker.stderr?.on("data", (chunk) => {
-			stderr += String(chunk);
-		});
-		await chromiumPage.waitForFunction(
-			() => {
-				const status = document.querySelector(
-					"[data-admin-search-index-status]",
-				);
-				return (
-					status?.getAttribute("data-admin-search-index-status") ===
-						"indexing" &&
-					/^Search indexing: Indexing (?:[1-9]|[1-9]\d)%$/u.test(
-						status.getAttribute("aria-label") ?? "",
-					)
-				);
-			},
-			undefined,
-			{ timeout: timeoutMs },
-		);
-		const activeStatus = chromiumPage.locator(
-			'[data-admin-search-index-status="indexing"]',
-		);
-		const triggerGeometry =
-			await measureAdminSearchIndexTrigger(activeStatus);
-		assert(
-			JSON.stringify(triggerGeometry) ===
-				JSON.stringify({
-					display: "flex",
-					flexDirection: "row",
-					height: 40,
-					iconHeight: 14,
-					paddingLeft: "8px",
-					paddingRight: "8px",
-					width: 40,
-				}),
-			`The real indexing trigger computed CSS was wrong: ${JSON.stringify(triggerGeometry)}`,
-		);
-		const { geometry: statusGeometry } =
-			await openAndMeasureAdminSearchIndexPopover(
-				chromiumPage,
-				activeStatus,
-				timeoutMs,
+		// Elasticsearch reports projection without a percentage. Hold the isolated
+		// library at that read until the browser sees it, even on a fast worker.
+		const projection = await resource.pool.connect();
+		try {
+			await projection.query('BEGIN; LOCK TABLE "itemReading" IN ACCESS EXCLUSIVE MODE');
+			worker = runTool(
+				"tools/runSearchIndexer.ts",
+				["--watch", "--poll-ms", "100"],
+				env,
 			);
-		assert(
-			statusGeometry.documentOverflow === 0 &&
-				statusGeometry.innerPadding === "12px" &&
-				statusGeometry.progressHeight === 4 &&
-				statusGeometry.rightInsideViewport &&
-				statusGeometry.surfaceBorderRadius === "12px" &&
-				statusGeometry.surfaceBorderWidth === "1px" &&
-				statusGeometry.width === 256,
-			`The real indexing progress popover computed CSS was wrong: ${JSON.stringify(statusGeometry)}`,
-		);
-		await chromiumPage.screenshot({
-			path: `${temporaryDirectory}/admin-indexing-e2e.png`,
-		});
-		await chromiumPage.keyboard.press("Escape");
+			worker.stderr?.on("data", (chunk) => {
+				stderr += String(chunk);
+			});
+			const activeStatus = await waitForAdminSearchIndexStatus(chromiumPage, "Preparing search", timeoutMs);
+			assert(await activeStatus.getAttribute("data-admin-search-index-status") === "indexing", "The projecting worker did not show as indexing");
+			const triggerGeometry =
+				await measureAdminSearchIndexTrigger(activeStatus);
+			assert(
+				JSON.stringify(triggerGeometry) ===
+					JSON.stringify({
+						display: "flex",
+						flexDirection: "row",
+						height: 40,
+						iconHeight: 14,
+						paddingLeft: "8px",
+						paddingRight: "8px",
+						width: 40,
+					}),
+				`The real indexing trigger computed CSS was wrong: ${JSON.stringify(triggerGeometry)}`,
+			);
+			const { geometry: statusGeometry } =
+				await openAndMeasureAdminSearchIndexPopover(
+					chromiumPage,
+					activeStatus,
+					timeoutMs,
+				);
+			assert(
+				statusGeometry.documentOverflow === 0 &&
+					statusGeometry.innerPadding === "12px" &&
+					statusGeometry.progressHeight === null &&
+					statusGeometry.rightInsideViewport &&
+					statusGeometry.surfaceBorderRadius === "12px" &&
+					statusGeometry.surfaceBorderWidth === "1px" &&
+					statusGeometry.width === 256,
+				`The real indexing progress popover computed CSS was wrong: ${JSON.stringify(statusGeometry)}`,
+			);
+			await chromiumPage.screenshot({
+				path: `${temporaryDirectory}/admin-indexing-e2e.png`,
+			});
+			await chromiumPage.keyboard.press("Escape");
+		} finally {
+			projection.release(true);
+		}
 		await waitForAdminSearchIndexStatus(
 			chromiumPage,
 			"Search updated",

@@ -10,7 +10,7 @@ import { elasticsearchEmbeddings } from "./elasticsearch-embeddings";
 import { elasticsearchWriter } from "./elasticsearch-writer";
 import { EMBEDDER_TASK_TIMEOUT_MS } from "./embedder-settings";
 import { applySearchIndexEmbedder, meilisearchWriter } from "./meilisearch-writer";
-import { SearchOutboxAbortError, type SearchIndexWriter } from "./writer";
+import { throwIfAborted, type SearchIndexWriter } from "./writer";
 
 const DEFAULT_TASK_TIMEOUT_MS = 5 * 60 * 1_000;
 
@@ -26,14 +26,14 @@ type SearchWriterSetup = {
 	/** How long a rebuild task may wait: every record task also embeds while an embedder is set. */
 	rebuildTaskTimeoutMs: number;
 	/** Whether this engine holds an index of the library with records readers can search. */
-	hasRecords(): Promise<boolean>;
+	hasRecords(signal: AbortSignal): Promise<boolean>;
 	/** Whether this engine holds anything of the library's to delete: in Elasticsearch, any of its indexes, a killed rebuild's too. */
-	holdsIndex(): Promise<boolean>;
+	holdsIndex(signal: AbortSignal): Promise<boolean>;
 	/**
 	 * Embeds records written without a vector while the embedder failed; returns how many. Elasticsearch only: Meilisearch
 	 * embeds by itself.
 	 */
-	embedMissing(signal: AbortSignal): Promise<number>;
+	embedMissing(signal: AbortSignal, beforePage: () => Promise<void>): Promise<number>;
 	/** The embedder's failure since the last records it embedded, in Elasticsearch; Meilisearch's comes from `prepare`. */
 	embedderError(): string | null;
 };
@@ -76,7 +76,7 @@ async function applyEmbedder(service: MeilisearchService, config: Config, signal
  * unavailable until then. A stop of the worker still stops it.
  */
 async function embedderFailure(service: MeilisearchService, error: unknown, signal: AbortSignal) {
-	if (error instanceof SearchOutboxAbortError && signal.aborted) throw error;
+	throwIfAborted(signal);
 	const embedderError = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
 	console.error(`Search index embedder failed: ${embedderError}`);
 	return { embedderError, indexHasRecords: (await service.index.getStats()).numberOfDocuments > 0 };
@@ -121,9 +121,9 @@ async function elasticsearchSetup(config: Config): Promise<SearchWriterSetup> {
 		writer: elasticsearchWriter(service, embeddings),
 		prepare: async () => ({ embedderError: null, indexHasRecords: false }),
 		rebuildTaskTimeoutMs: DEFAULT_TASK_TIMEOUT_MS,
-		async hasRecords() {
+		async hasRecords(signal) {
 			try {
-				return (await service.client.count({ index: service.alias })).count > 0;
+				return (await service.client.count({ index: service.alias }, { signal })).count > 0;
 			} catch (error) {
 				if (error instanceof ElasticsearchErrors.ResponseError && error.statusCode === 404) return false;
 				throw error;
@@ -131,28 +131,31 @@ async function elasticsearchSetup(config: Config): Promise<SearchWriterSetup> {
 		},
 		// A rebuild killed before it moved the alias leaves an index readers can't see, with records a count can't see
 		// either until it is refreshed; only its name finds it.
-		async holdsIndex() {
-			return (await service.client.indices.resolveIndex({ name: `${service.alias}_*` })).indices.length > 0;
+		async holdsIndex(signal) {
+			return (await service.client.indices.resolveIndex({ name: `${service.alias}_*` }, { signal })).indices.length > 0;
 		},
-		embedMissing: async (signal) => (embeddings ? embeddings.embedMissing(signal) : 0),
+		embedMissing: async (signal, beforePage) => (embeddings ? embeddings.embedMissing(signal, beforePage) : 0),
 		embedderError: () => embeddings?.lastError() ?? null,
 	};
 }
 
-/** The writer for one of the library's engines, with what that engine sets up before it is written to. */
 /**
  * Whether one of the library's indexes says it holds the only copy of the records, so that a rebuild or a switch to
  * another engine would empty the library. That includes an index a load is still filling, which no alias reaches yet.
  */
-export async function indexHoldsTheRecords(config: Config) {
+export async function indexHoldsTheRecords(config: Config, signal: AbortSignal) {
 	if (!config.services.search.elasticsearch) return false;
 	const { alias, client } = await new RevisionAwareSearchFactory().get(connection(config, "elasticsearch"));
-	const read = client.indices.getMapping({ index: `${alias}_*` });
+	const read = client.indices.getMapping({ index: `${alias}_*` }, { signal });
 	// A library on another engine keeps going without an answer: its Elasticsearch may not be ready for it yet.
-	const indexes = config.services.search.engine === "elasticsearch" ? await read : await read.catch((): estypes.IndicesGetMappingResponse => ({}));
+	const indexes = config.services.search.engine === "elasticsearch" ? await read : await read.catch((): estypes.IndicesGetMappingResponse => {
+		throwIfAborted(signal);
+		return {};
+	});
 	return Object.values(indexes).some((index) => index?.mappings?._meta?.indexOnly === true);
 }
 
+/** The writer for one of the library's engines, with what that engine sets up before it is written to. */
 export function openSearchWriter(config: Config, engine: SearchEngineName) {
 	return engine === "meilisearch" ? meilisearchSetup(config) : elasticsearchSetup(config);
 }

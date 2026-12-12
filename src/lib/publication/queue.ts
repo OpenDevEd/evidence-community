@@ -79,14 +79,14 @@ export async function renewPublicationJobLease(
 	if (!job) throw new PublicationJobLeaseLostError();
 }
 
-export async function withPublicationJobHeartbeat<T>(
+async function withPublicationJobHeartbeat<T>(
 	database: Executor,
 	input: {
 		jobId: number;
 		workerId: string;
 		leaseSeconds: number;
 		heartbeatIntervalMs?: number;
-		now?: () => Date;
+		now: () => Date;
 		signal?: AbortSignal;
 	},
 	operation: (signal: AbortSignal) => Promise<T>,
@@ -103,11 +103,11 @@ export async function withPublicationJobHeartbeat<T>(
 			"heartbeatIntervalMs must be an integer of at least 100 and less than the job lease",
 		);
 	}
-	const now = input.now ?? (() => new Date());
 	const heartbeatAbort = new AbortController();
 	const signal = input.signal
 		? AbortSignal.any([input.signal, heartbeatAbort.signal])
 		: heartbeatAbort.signal;
+	signal.throwIfAborted();
 	let heartbeatFailure: unknown = null;
 	const heartbeat = (async () => {
 		try {
@@ -116,7 +116,7 @@ export async function withPublicationJobHeartbeat<T>(
 				await renewPublicationJobLease(database, {
 					jobId: input.jobId,
 					workerId: input.workerId,
-					heartbeatAt: now(),
+					heartbeatAt: input.now(),
 					leaseSeconds: input.leaseSeconds,
 				});
 			}
@@ -393,15 +393,76 @@ export async function enqueueItemSearchReprojections(
 	}
 }
 
+type BeforeClaim = (provider: PublicationProvider) => Promise<void>;
+
+export type PublicationJobOptions<TProvider> = {
+	heartbeatIntervalMs?: number;
+	provider?: TProvider;
+	signal?: AbortSignal;
+	workerId?: string;
+	now?: () => Date;
+	beforeClaim?: BeforeClaim;
+};
+
+export type PublicationClaim = {
+	job: typeof publicationSyncJob.$inferSelect;
+	workerId: string;
+	now: () => Date;
+	withHeartbeat: <T>(operation: (signal: AbortSignal) => Promise<T>) => Promise<T>;
+};
+
+/** Lease one job at a time. Announce the provider once, only on a nonempty poll. */
+export async function* publicationBatch(
+	database: Database,
+	input: {
+		provider: PublicationProvider;
+		environment: PublicationEnvironment;
+		worker: { batchSize: number; leaseSeconds: number };
+		options: PublicationJobOptions<unknown>;
+	},
+): AsyncGenerator<PublicationClaim> {
+	const { provider, environment, worker, options } = input;
+	const { workerId = `${provider}-once-${process.pid}`, now = () => new Date(), signal } = options;
+	for (let processed = 0; processed < worker.batchSize; processed++) {
+		signal?.throwIfAborted();
+		const job = await claimNextPublicationJob(database, {
+			provider,
+			environment,
+			workerId,
+			leaseSeconds: worker.leaseSeconds,
+			claimedAt: now(),
+			beforeClaim: processed === 0 ? options.beforeClaim : undefined,
+			signal,
+		});
+		if (!job) return;
+		yield {
+			job,
+			workerId,
+			now,
+			withHeartbeat: (operation) => withPublicationJobHeartbeat(database, {
+				jobId: job.id,
+				workerId,
+				leaseSeconds: worker.leaseSeconds,
+				heartbeatIntervalMs: options.heartbeatIntervalMs,
+				now,
+				signal,
+			}, operation),
+		};
+		signal?.throwIfAborted();
+	}
+}
+
 /** Claims one job while holding the same item lock used by admin mutations. */
 export async function claimNextPublicationJob(
 	database: Database,
 	input: {
 		provider: PublicationProvider;
-		environment: "test" | "sandbox" | "production";
+		environment: PublicationEnvironment;
 		workerId: string;
 		leaseSeconds: number;
 		claimedAt: Date;
+		beforeClaim?: BeforeClaim;
+		signal?: AbortSignal;
 	},
 ) {
 	const leasedTarget = alias(publicationSyncJob, "leasedPublicationTarget");
@@ -456,7 +517,10 @@ export async function claimNextPublicationJob(
 		)
 		.orderBy(publicationSyncJob.nextAttemptAt, publicationSyncJob.id)
 		.limit(32);
+	// Check worker ownership before taking any job lock or making a provider request.
+	if (candidates.length) await input.beforeClaim?.(input.provider);
 	for (const candidate of candidates) {
+		input.signal?.throwIfAborted();
 		const claimed = await database.transaction(async (transaction) => {
 			if (!(await tryLockItemMutation(transaction, candidate.itemKey))) {
 				return null;
@@ -480,6 +544,7 @@ export async function claimNextPublicationJob(
 				.limit(1)
 				.for("update");
 			if (leasedSibling) return null;
+			input.signal?.throwIfAborted();
 			const [claimed] = await transaction
 				.update(publicationSyncJob)
 				.set({
@@ -596,6 +661,50 @@ export async function deferPublicationJob(
 		.returning();
 	if (!job) throw new PublicationJobLeaseLostError();
 	return job;
+}
+
+// A stopped request may already have reached the provider. Keep the usual
+// one-minute delay without counting a shutdown against the retry budget.
+const interrupted: PublicationJobResult = {
+	status: "deferred",
+	delayMs: 60_000,
+	deadLetter: false,
+	error: "Worker stopped during publication",
+};
+
+/** doi-sync-core can return a failed operation alongside successful ones.
+ * Keep any acknowledgements and the previous failure count on shutdown. */
+export function publicationFailure(
+	patch: ProviderSyncStatePatch,
+	failure: { summary: string; consecutiveCount: number },
+	deadLetter: boolean,
+	signal?: AbortSignal,
+): Pick<PublicationSettlement, "patch" | "jobResult"> {
+	if (signal?.aborted) {
+		const kept = { ...patch };
+		delete kept.failure;
+		return { patch: kept, jobResult: interrupted };
+	}
+	return {
+		patch,
+		jobResult: {
+			status: "deferred",
+			delayMs: Math.min(60_000 * 2 ** Math.max(failure.consecutiveCount - 1, 0), 3_600_000),
+			error: failure.summary,
+			deadLetter,
+		},
+	};
+}
+
+export async function deferInterruptedJob(
+	database: Database,
+	jobId: number,
+	workerId: string,
+	now: Date,
+	signal: AbortSignal,
+): Promise<never> {
+	await settlePublicationJob(database, { jobId, workerId, settledAt: now, jobResult: interrupted });
+	throw signal.reason;
 }
 
 export type PublicationSettlement = {

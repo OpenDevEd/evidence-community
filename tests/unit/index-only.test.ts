@@ -5,6 +5,7 @@ vi.mock("server-only", () => ({}));
 import { libraryConfigSchema } from "@/config/library-config/schema";
 import { getSearchForConfig } from "@/lib/elasticsearch";
 import { indexHoldsTheRecords } from "@/lib/search-index/engine-setup";
+import { SearchOutboxAbortError } from "@/lib/search-index/writer";
 import { isIndexOnly } from "@/lib/search-index/index-only";
 import { documentFromWork, indexOnlyKey } from "@/lib/search-index/index-only-document";
 import { readIndexedItem, readIndexedStatus } from "@/lib/search-index/index-only-read";
@@ -145,39 +146,45 @@ describe("index-only records", () => {
 	describe("the index that holds its records", () => {
 		const configOn = (engine: string) => ({ revision: "1", updatedAt: "2026-11-05T00:00:00Z", services: { search: { engine, elasticsearch: {} } } }) as never;
 		const config = configOn("elasticsearch");
+		const signal = new AbortController().signal;
 
 		it("says so to the search worker, even before an alias reaches it, and a normal index doesn't", async () => {
 			getMapping.mockResolvedValueOnce({ library_2: { mappings: { _meta: { version: "1", indexOnly: true } } } });
-			await expect(indexHoldsTheRecords(config)).resolves.toBe(true);
-			expect(getMapping).toHaveBeenLastCalledWith({ index: "library_*" });
+			await expect(indexHoldsTheRecords(config, signal)).resolves.toBe(true);
+			expect(getMapping).toHaveBeenLastCalledWith({ index: "library_*" }, { signal });
 
 			getMapping.mockResolvedValueOnce({ library_1: { mappings: { _meta: { version: "1" } } } });
-			await expect(indexHoldsTheRecords(config)).resolves.toBe(false);
+			await expect(indexHoldsTheRecords(config, signal)).resolves.toBe(false);
 		});
 
 		it("is none of a new library's concern yet", async () => {
 			getMapping.mockResolvedValueOnce({});
-			await expect(indexHoldsTheRecords(config)).resolves.toBe(false);
+			await expect(indexHoldsTheRecords(config, signal)).resolves.toBe(false);
 		});
 
 		it("still stops a library that moved to another engine in the configuration", async () => {
 			getMapping.mockResolvedValueOnce({ library_2: { mappings: { _meta: { indexOnly: true } } } });
-			await expect(indexHoldsTheRecords(configOn("meilisearch"))).resolves.toBe(true);
+			await expect(indexHoldsTheRecords(configOn("meilisearch"), signal)).resolves.toBe(true);
 		});
 
 		it("doesn't hold up a library on another engine whose Elasticsearch can't answer yet", async () => {
 			getMapping.mockRejectedValueOnce(new Error("no login yet"));
-			await expect(indexHoldsTheRecords(configOn("meilisearch"))).resolves.toBe(false);
+			await expect(indexHoldsTheRecords(configOn("meilisearch"), signal)).resolves.toBe(false);
+		});
+
+		it("propagates a stop even when readers use the other engine", async () => {
+			getMapping.mockRejectedValueOnce(new Error("request aborted"));
+			await expect(indexHoldsTheRecords(configOn("meilisearch"), AbortSignal.abort())).rejects.toBeInstanceOf(SearchOutboxAbortError);
 		});
 
 		it("leaves a failed read to the worker in a library on Elasticsearch", async () => {
 			getMapping.mockRejectedValueOnce(new Error("no answer"));
-			await expect(indexHoldsTheRecords(config)).rejects.toThrow("no answer");
+			await expect(indexHoldsTheRecords(config, signal)).rejects.toThrow("no answer");
 		});
 
 		it("is never asked about in a library with no Elasticsearch", async () => {
 			getMapping.mockClear();
-			await expect(indexHoldsTheRecords({ services: { search: { engine: "meilisearch" } } } as never)).resolves.toBe(false);
+			await expect(indexHoldsTheRecords({ services: { search: { engine: "meilisearch" } } } as never, signal)).resolves.toBe(false);
 			expect(getMapping).not.toHaveBeenCalled();
 		});
 

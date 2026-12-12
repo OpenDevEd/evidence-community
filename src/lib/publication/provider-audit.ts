@@ -38,13 +38,18 @@ export async function settlePublicationProviderAudit(
 		settledAt: Date;
 	},
 ) {
-	return database.transaction(async (transaction) => {
+	const audit = await database.transaction(async (transaction) => {
 		await lockItemMutation(transaction, input.itemKey);
 		await assertPublicationJobLease(transaction, {
 			jobId: input.jobId,
 			workerId: input.workerId,
 			observedAt: input.settledAt,
 		});
+		const target = and(
+			eq(publicationSyncState.itemKey, input.itemKey),
+			eq(publicationSyncState.provider, input.provider),
+			eq(publicationSyncState.environment, input.environment),
+		);
 		const [state] = await transaction
 			.select({
 				lastPayloadHash: publicationSyncState.lastPayloadHash,
@@ -52,13 +57,7 @@ export async function settlePublicationProviderAudit(
 					publicationSyncState.lastFileManifestHash,
 			})
 			.from(publicationSyncState)
-			.where(
-				and(
-					eq(publicationSyncState.itemKey, input.itemKey),
-					eq(publicationSyncState.provider, input.provider),
-					eq(publicationSyncState.environment, input.environment),
-				),
-			)
+			.where(target)
 			.limit(1)
 			.for("update");
 		const localStateChanged =
@@ -93,16 +92,7 @@ export async function settlePublicationProviderAudit(
 						: {}),
 					updatedAt: input.settledAt,
 				})
-				.where(
-					and(
-						eq(publicationSyncState.itemKey, input.itemKey),
-						eq(publicationSyncState.provider, input.provider),
-						eq(
-							publicationSyncState.environment,
-							input.environment,
-						),
-					),
-				);
+				.where(target);
 			const [current] = await transaction
 				.select({ revision: item.revision })
 				.from(item)
@@ -131,4 +121,8 @@ export async function settlePublicationProviderAudit(
 		});
 		return observation;
 	});
+	return {
+		jobId: input.jobId,
+		status: audit.status === "drifted" ? "drifted" : "audited",
+	};
 }

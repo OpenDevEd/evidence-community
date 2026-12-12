@@ -599,10 +599,9 @@ Elasticsearch. It creates its test libraries' logins as the administrator:
 LIBRARY_CONFIG_PATH=config/library.local.json \
 DATABASE_URL_POST=postgresql://library:library@127.0.0.1:55435/library \
 ELASTICSEARCH_ADMIN_URL=http://elastic:local-search-password@127.0.0.1:59200 \
-EVIDENCE_LIBRARY_ADMIN_SESSION_COOKIE='<cookies from a signed-in browser>' \
+EVIDENCE_LIBRARY_TEST_CLERK_USER_ID='<user_ ID of a test editor>' \
 npm run test:search-worker
 ```
 
-The cookies must come from the library in `LIBRARY_CONFIG_PATH`; see "Real-service
-admin sign-in" in the operations guide for signing in with a Clerk test user
-instead.
+The verifier creates a fresh database and signs the test editor into it.
+The account must have the editor role in the configured Openscholar organisation.

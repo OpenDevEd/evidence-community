@@ -1025,8 +1025,10 @@ npm run test:linked-item-lifecycle
 npm run test:admin-zotero-live -- --confirm-group <group-id>
 ```
 
-Each check opens `/admin` in a headless browser, signs the test user in on
-Clerk's page with a one-time sign-in token, and keeps the library's session
+The search worker check uses only the user ID. It signs the test editor into
+its disposable database and checks the role with Openscholar.
+The other checks open `/admin` in a headless browser, sign the test user in on
+Clerk's page with a one-time sign-in token, and keep the library's session
 cookie. `EVIDENCE_LIBRARY_ADMIN_SESSION_COOKIE` instead reuses cookies copied
 from a signed-in browser. The linked-item check signs in only when
 `EVIDENCE_LIBRARY_TEST_URL` is set. The acceptance suite signs its own admins in

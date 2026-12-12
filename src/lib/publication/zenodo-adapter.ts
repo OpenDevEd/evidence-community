@@ -45,15 +45,18 @@ import { fileCorrectionApprovalFromRow } from "./file-correction-approval";
 import { createPublicationFileReader } from "./publication-file-adapter";
 import {
 	assertPublicationJobLease,
-	claimNextPublicationJob,
+	type PublicationClaim,
+	publicationBatch,
+	type PublicationJobOptions,
 	deferPublicationJob,
+	deferInterruptedJob,
+	publicationFailure,
 	settlePublicationJob,
 	type PublicationJobResult,
 	enqueueItemSearchReprojection,
 	enqueuePublicationJobsForItem,
 	finishPublicationJob,
 	PublicationJobLeaseLostError,
-	withPublicationJobHeartbeat,
 } from "./queue";
 
 import { readPublicationRepositorySnapshot } from "./repository";
@@ -865,14 +868,9 @@ function zenodoFailureValues(
 async function auditZenodoPublishedState(
 	database: Database,
 	config: PublicationConfig,
-	input: {
-		job: NonNullable<Awaited<ReturnType<typeof claimNextPublicationJob>>>;
-		workerId: string;
+	input: PublicationClaim & {
 		built: Awaited<ReturnType<typeof buildZenodoPlan>>;
 		provider?: ZenodoPublicationProvider;
-		heartbeatIntervalMs?: number;
-		signal?: AbortSignal;
-		now: () => Date;
 	},
 ) {
 	const lastSuccess = input.built.previousState?.zenodo?.lastSuccess;
@@ -901,16 +899,7 @@ async function auditZenodoPublishedState(
 		});
 	}
 
-	const verification = await withPublicationJobHeartbeat(
-		database,
-		{
-			jobId: input.job.id,
-			workerId: input.workerId,
-			leaseSeconds: config.services.publication.worker.leaseSeconds,
-			heartbeatIntervalMs: input.heartbeatIntervalMs,
-			now: input.now,
-			signal: input.signal,
-		},
+	const verification = await input.withHeartbeat(
 		async (signal): Promise<ZenodoRemoteStateVerification> => {
 			const provider =
 				input.provider ??
@@ -1166,44 +1155,21 @@ export async function runZenodoPublicationJobsOnce(
 	database: Database,
 	config: PublicationConfig,
 	storage: EvidenceFileStorage,
-	options: {
-		heartbeatIntervalMs?: number;
-		provider?: ZenodoPublicationProvider;
-		signal?: AbortSignal;
-		workerId?: string;
-		now?: () => Date;
-	} = {},
+	options: PublicationJobOptions<ZenodoPublicationProvider> = {},
 ) {
 	const zenodo = await requireConfig(config);
-	const workerId = options.workerId ?? `zenodo-once-${process.pid}`;
-	const now = options.now ?? (() => new Date());
 	const workerConfig = config.services.publication.worker;
 	const outcomes: Array<{ jobId: number; status: string }> = [];
-	for (
-		let processed = 0;
-		processed < workerConfig.batchSize;
-		processed += 1
-	) {
-		const job = await claimNextPublicationJob(database, {
-			provider: "zenodo",
-			environment: zenodo.environment,
-			workerId,
-			leaseSeconds: workerConfig.leaseSeconds,
-			claimedAt: now(),
-		});
-		if (!job) break;
+	for await (const claim of publicationBatch(database, {
+		provider: "zenodo",
+		environment: zenodo.environment,
+		worker: workerConfig,
+		options,
+	})) {
+		const { job, workerId, now, withHeartbeat } = claim;
 		try {
 			if (job.reason !== "provider_audit") {
-				const waiting = await withPublicationJobHeartbeat(
-					database,
-					{
-						jobId: job.id,
-						workerId,
-						leaseSeconds: workerConfig.leaseSeconds,
-						heartbeatIntervalMs: options.heartbeatIntervalMs,
-						now,
-						signal: options.signal,
-					},
+				const waiting = await withHeartbeat(
 					(signal) =>
 						prepareWaitingZenodoDraft(database, config, {
 							job,
@@ -1242,44 +1208,16 @@ export async function runZenodoPublicationJobsOnce(
 					continue;
 				}
 			}
-			const built = await withPublicationJobHeartbeat(
-				database,
-				{
-					jobId: job.id,
-					workerId,
-					leaseSeconds: workerConfig.leaseSeconds,
-					heartbeatIntervalMs: options.heartbeatIntervalMs,
-					now,
-					signal: options.signal,
-				},
+			const built = await withHeartbeat(
 				// Planning reads what the deposit carries from OpenAlex and the topic catalog, which can outlast a lease.
 				() => buildZenodoPlan(database, job.itemKey, config, now()),
 			);
 			if (job.reason === "provider_audit") {
-				const audit = await auditZenodoPublishedState(
-					database,
-					config,
-					{
-						job,
-						workerId,
-						built,
-						...(options.provider
-							? { provider: options.provider }
-							: {}),
-						...(options.heartbeatIntervalMs
-							? {
-									heartbeatIntervalMs:
-										options.heartbeatIntervalMs,
-								}
-							: {}),
-						...(options.signal ? { signal: options.signal } : {}),
-						now,
-					},
-				);
-				outcomes.push({
-					jobId: job.id,
-					status: audit.status === "drifted" ? "drifted" : "audited",
-				});
+				outcomes.push(await auditZenodoPublishedState(database, config, {
+					...claim,
+					built,
+					provider: options.provider,
+				}));
 				continue;
 			}
 			if (
@@ -1293,16 +1231,7 @@ export async function runZenodoPublicationJobsOnce(
 			let results: readonly PublicationSyncOperationResult[] = [];
 			if (built.plan.status === "write_required") {
 				const runnablePlan = built.plan;
-				results = await withPublicationJobHeartbeat(
-					database,
-					{
-						jobId: job.id,
-						workerId,
-						leaseSeconds: workerConfig.leaseSeconds,
-						heartbeatIntervalMs: options.heartbeatIntervalMs,
-						now,
-						signal: options.signal,
-					},
+				results = await withHeartbeat(
 					// The token is read for each deposit: an owner's own account's (zenodo-token.ts) may end during a long batch.
 					async (signal) =>
 						executeLivePublicationSyncPlan({
@@ -1395,46 +1324,41 @@ export async function runZenodoPublicationJobsOnce(
 					PERMANENT_ZENODO_FAILURES.has(failure.failureClass) ||
 					failure.consecutiveCount >= workerConfig.retryLimit
 				: false;
-			await settleZenodoState(database, {
-				environment: zenodo.environment,
-				jobId: job.id,
-				workerId,
-				itemKey: job.itemKey,
-				canonicalRevision: job.canonicalRevision,
-				patch: settlement.statePatch,
-				previousState: durableState ?? built.previousState,
-				identifierPolicy: built.identifierPolicy,
-				settledAt,
-				jobResult: failure
-					? {
-							status: "deferred",
-							delayMs: Math.min(
-								60_000 *
-									2 **
-										Math.max(
-											failure.consecutiveCount - 1,
-											0,
-										),
-								3_600_000,
-							),
-							error: failure.summary,
-							deadLetter,
-						}
-					: recoveryOnly
+			const result = failure
+				? publicationFailure(
+						settlement.statePatch,
+						failure,
+						deadLetter,
+						operationFailure || cleanupFailure ? options.signal : undefined,
+					)
+				: {
+					patch: settlement.statePatch,
+					jobResult: recoveryOnly
 						? {
-								status: "deferred",
+								status: "deferred" as const,
 								delayMs: 0,
 								error: "Recovered saved Zenodo work. Publication will continue on the next run.",
 								deadLetter: false,
 							}
 						: {
-								status: "finished",
+								status: "finished" as const,
 								receipt: {
 									provider: "zenodo",
 									environment: zenodo.environment,
 									published: true,
 								},
 							},
+				};
+			await settleZenodoState(database, {
+				environment: zenodo.environment,
+				jobId: job.id,
+				workerId,
+				itemKey: job.itemKey,
+				canonicalRevision: job.canonicalRevision,
+				...result,
+				previousState: durableState ?? built.previousState,
+				identifierPolicy: built.identifierPolicy,
+				settledAt,
 			});
 			outcomes.push({
 				jobId: job.id,
@@ -1451,6 +1375,7 @@ export async function runZenodoPublicationJobsOnce(
 				outcomes.push({ jobId: job.id, status: "lease-lost" });
 				continue;
 			}
+			if (options.signal?.aborted) return deferInterruptedJob(database, job.id, workerId, now(), options.signal);
 			const failedAt = now();
 			const previousState = providerState(
 				await readPublicationRepositorySnapshot(
@@ -1506,22 +1431,13 @@ export async function runZenodoPublicationJobsOnce(
 					workerId,
 					itemKey: job.itemKey,
 					canonicalRevision: job.canonicalRevision,
-					patch,
+					...publicationFailure(patch, {
+						summary: error instanceof Error ? error.message : String(error),
+						consecutiveCount: count,
+					}, deadLetter),
 					previousState,
 					identifierPolicy: target.identifierPolicy,
 					settledAt: failedAt,
-					jobResult: {
-						status: "deferred",
-						delayMs: Math.min(
-							60_000 * 2 ** Math.max(count - 1, 0),
-							3_600_000,
-						),
-						error:
-							error instanceof Error
-								? error.message
-								: String(error),
-						deadLetter,
-					},
 				});
 				outcomes.push({
 					jobId: job.id,

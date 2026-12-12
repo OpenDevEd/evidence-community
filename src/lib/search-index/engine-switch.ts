@@ -6,7 +6,7 @@ import type { Database } from "@/db/database-schema";
 import { OLD_INDEX_GRACE_MS, setSearchEngine, setSearchIndexRebuildPending } from "./bootstrap-state";
 import { rebuildSearchIndex } from "./consumer";
 import { openSearchWriter } from "./engine-setup";
-import { SearchOutboxAbortError, type SearchIndexWriter } from "./writer";
+import { SearchOutboxAbortError, throwIfAborted, type SearchIndexWriter } from "./writer";
 
 type Rebuilt = Awaited<ReturnType<typeof rebuildSearchIndex>>;
 
@@ -35,13 +35,13 @@ function otherEngine(engine: SearchEngineName): SearchEngineName {
 	return engine === "elasticsearch" ? "meilisearch" : "elasticsearch";
 }
 
-async function holdsRecords(config: LibraryServerConfig, engine: SearchEngineName) {
-	return Boolean(config.services.search[engine]) && (await openSearchWriter(config, engine)).hasRecords();
+async function holdsRecords(config: LibraryServerConfig, engine: SearchEngineName, signal: AbortSignal) {
+	return Boolean(config.services.search[engine]) && (await openSearchWriter(config, engine)).hasRecords(signal);
 }
 
 /** Whether the engine holds anything of the library's left to delete, a killed rebuild's index included. */
-async function holdsIndex(config: LibraryServerConfig, engine: SearchEngineName) {
-	return Boolean(config.services.search[engine]) && (await openSearchWriter(config, engine)).holdsIndex();
+async function holdsIndex(config: LibraryServerConfig, engine: SearchEngineName, signal: AbortSignal) {
+	return Boolean(config.services.search[engine]) && (await openSearchWriter(config, engine)).holdsIndex(signal);
 }
 
 /** Deletes the old engine's index once readers left it; a failure leaves an unused index, not a broken library. */
@@ -53,6 +53,7 @@ async function removeOldIndex(config: LibraryServerConfig, engine: SearchEngineN
 		await (await openSearchWriter(config, engine)).writer.remove(signal);
 		return true;
 	} catch (error) {
+		throwIfAborted(signal);
 		console.error(`Search index: deleting the library's ${engine} index failed: ${error instanceof Error ? error.message : String(error)}`);
 		return false;
 	}
@@ -64,7 +65,8 @@ async function removeOldIndex(config: LibraryServerConfig, engine: SearchEngineN
  */
 async function removeLeftover(input: SettleInput) {
 	const leftover = otherEngine(input.writer.engine);
-	const holds = await holdsIndex(input.config, leftover).catch((error: unknown) => {
+	const holds = await holdsIndex(input.config, leftover, input.signal).catch((error: unknown) => {
+		throwIfAborted(input.signal);
 		console.error(`Search index: checking for an old ${leftover} index failed: ${error instanceof Error ? error.message : String(error)}`);
 		return false;
 	});
@@ -85,7 +87,8 @@ async function recordedOrExisting(input: SettleInput) {
 	if (input.live !== null) return input.live;
 	const other = otherEngine(input.writer.engine);
 	// An unreachable other engine can't be searched either, so readers go to the configured one.
-	const holds = await holdsRecords(input.config, other).catch((error: unknown) => {
+	const holds = await holdsRecords(input.config, other, input.signal).catch((error: unknown) => {
+		throwIfAborted(input.signal);
 		console.error(`Search index: checking the ${other} index for the library's records failed: ${error instanceof Error ? error.message : String(error)}`);
 		return false;
 	});
