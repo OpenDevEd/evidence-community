@@ -700,6 +700,24 @@ The same image can serve another library by starting another container with a
 different configuration directory, port, PostgreSQL database, and private
 Meilisearch service.
 
+## Nightly source refreshes
+
+Every community gets a stable start minute between 02:00 and 05:59 UTC
+from its library ID. The worker checks for due work on each sweep. A run
+completed since 02:00 covers that night, including a manual refresh.
+New queries, incomplete imports and overdue work can run immediately.
+The weekly full scan still counts seven nights.
+
+During an import the worker can reuse searchable totals for up to one
+minute while source state stays the same. PDF and search progress continue
+to update during that minute. The worker recounts after the import ends.
+
+On the shared Community PostgreSQL server, check `df -h /dev/shm` inside
+the database container after a restart or replacement. The expected limit
+is 1 GiB. Docker retains the original limit across restarts even if the
+saved Coolify option is now `--shm-size=1g`. Check the PostgreSQL log for
+`could not resize shared memory segment` if reports or imports fail.
+
 ## Observe health
 
 ```bash

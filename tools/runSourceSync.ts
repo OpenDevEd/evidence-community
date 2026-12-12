@@ -168,7 +168,7 @@ function startWatchLanes(
 		console.error(`Source status could not be read: ${errorMessage(error)}`);
 	// The counts that read every record are kept between the reports that come every few seconds while a source
 	// imports. The report after work ends, the idle ones and the last as the worker stops count afresh.
-	const counts = keepSourceCounts();
+	const counts = keepSourceCounts({ reuseSearchable: true });
 	const report = createSourceStatusReporter({
 		...config.authentication.openScholar,
 		read: (busy) =>

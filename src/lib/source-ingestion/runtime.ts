@@ -26,6 +26,7 @@ export function createSourceSyncRuntime(
 
 	// OpenScholar collections are OpenAlex works, so they share its PDF pipeline.
 	const openalex = {
+		libraryId: config.authentication.openScholar.libraryId,
 		attachmentProcessor: createOpenAlexAttachmentProcessor({
 			database,
 			storage,

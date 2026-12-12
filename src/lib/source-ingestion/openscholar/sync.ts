@@ -64,7 +64,7 @@ export async function syncOpenScholarCollection(
 	let collection = await read(saved?.split(RESOLVED)[0] ?? null);
 	await saveSourceDisplayName(context.database, connection, async () => collection.name);
 	if (collection.unchanged) {
-		const due = openAlexWorksAreDue(connection.syncCursor, { version: saved ?? collection.version, downloadPdfs: config.downloadPdfs }, new Date());
+		const due = openAlexWorksAreDue(connection.syncCursor, { version: saved ?? collection.version, downloadPdfs: config.downloadPdfs }, new Date(), options.libraryId);
 		if (!due) {
 			await followReports(context, options);
 			return { unchanged: true, version: collection.version };

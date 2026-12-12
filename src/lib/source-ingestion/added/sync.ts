@@ -112,7 +112,7 @@ export async function syncAddedPapers(context: SourceAdapterContext, options: Ad
 	).map((row) => row.openalexId!);
 	// The list itself is the version: a paper accepted or removed changes it, and the next sweep imports it.
 	const version = createHash("sha256").update(ids.join(",")).digest("hex").slice(0, 32);
-	if (!openAlexWorksAreDue(connection.syncCursor, { version, downloadPdfs: config.downloadPdfs }, new Date())) {
+	if (!openAlexWorksAreDue(connection.syncCursor, { version, downloadPdfs: config.downloadPdfs }, new Date(), options.libraryId)) {
 		return { unchanged: true, version, unresolved };
 	}
 	const result = await syncOpenAlexWorks(context, openAlexIdStream(ids, version, config.downloadPdfs), options);
