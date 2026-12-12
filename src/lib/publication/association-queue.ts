@@ -38,16 +38,23 @@ export async function runAssociationDeliveryCycle(
     await database.execute(sql`UPDATE ${table} SET "nextAttemptAt" = NULL, "leaseToken" = NULL, "leaseExpiresAt" = NULL, "lastError" = NULL
       WHERE "itemKey" IN (${sql.join(delivered.map(key => sql`${key}`), sql`, `)}) AND "leaseToken" = ${token}`);
   }
-  for (const [index, job] of jobs.entries()) {
+  const retries = jobs.flatMap((job, index) => {
     const error = errors[index];
-    if (error == null) continue;
+    if (error == null) return [];
     const message = error instanceof Error ? error.message : String(error);
     const attempts = job.attempts + 1;
-    console.error("Publication association delivery failed", {queue: tableName, itemKey: job.itemKey, generation: job.generation, error: message});
-    await database.execute(sql`UPDATE ${table} SET "attempts" = ${attempts},
-      "nextAttemptAt" = ${new Date(Date.now() + Math.min(3600000, 1000 * 2 ** Math.min(attempts, 12)))},
-      "leaseToken" = NULL, "leaseExpiresAt" = NULL, "lastError" = ${message.slice(0, 2000)}
-      WHERE "itemKey" = ${job.itemKey} AND "leaseToken" = ${token}`);
+    const next = new Date(Date.now() + Math.min(3600000, 1000 * 2 ** Math.min(attempts, 12)));
+    return [{itemKey: job.itemKey, generation: job.generation, attempts, next, message}];
+  });
+  if (retries.length) {
+    for (const [error, group] of Map.groupBy(retries, retry => retry.message)) {
+      console.error("Publication association delivery failed", {queue: tableName, error, records: group.map(({itemKey, generation}) => ({itemKey, generation}))});
+    }
+    const values = retries.map(row => sql`(${row.itemKey}, ${row.attempts}::integer, ${row.next}::timestamptz, ${row.message.slice(0, 2000)})`);
+    await database.execute(sql`UPDATE ${table} AS target SET "attempts" = retry.attempts, "nextAttemptAt" = retry.due,
+      "leaseToken" = NULL, "leaseExpiresAt" = NULL, "lastError" = retry.message
+      FROM (VALUES ${sql.join(values, sql`, `)}) AS retry(key, attempts, due, message)
+      WHERE target."itemKey" = retry.key AND target."leaseToken" = ${token}`);
   }
   return jobs.length;
 }

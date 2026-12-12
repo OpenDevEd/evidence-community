@@ -32,6 +32,11 @@ export function isVisiblePdfAttachment(
 	);
 }
 
+/** Readers see a PDF with a cover first, then the first linked PDF. */
+export function frontPdf<T extends AttachmentVisibilityFields>(pdfs: readonly T[]) {
+	return pdfs.find(pdf => pdf.PDFCoverPageImage) ?? pdfs[0];
+}
+
 /** The tag a supplement of an Openscholar Report carries (source-ingestion/openscholar/report-record.ts): readers never see it. */
 export const REPORT_SUPPLEMENT_TAG = "_r:supplement";
 

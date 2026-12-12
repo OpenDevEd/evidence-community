@@ -156,21 +156,35 @@ it("sends a record's PDF and its cover with it, and sends the record again when 
     const request = receiving(delivered);
     await runTopicAssociationCycle(db, config, undefined, request);
     expect(delivered.at(-1)?.metadata?.pdf).toBeNull();
+    let revision = 0;
+    async function sendAttachmentChange() {
+      const sent = delivered.length;
+      await db.insert(outbox).values({entityType: "item", entityKey: "PDFCVRAB", operation: "upsert", revision: ++revision});
+      await runTopicAssociationCycle(db, config, undefined, request);
+      expect(delivered).toHaveLength(sent + 1);
+      return delivered.at(-1)?.metadata?.pdf;
+    }
     // A stored PDF arrives, written as an attachment and its outbox entry. Without its cover it isn't public yet.
     await db.execute(sql`INSERT INTO "itemIdentity" ("key", "sourceConnectionKey", "sourceRecordKey") VALUES ('PDFCVRAB', 'native', 'PDFCVRAB')`);
     await db.execute(sql`INSERT INTO "item" ("key", "sourceConnectionKey", "sourceRecordKey", "itemType", "revision", "title", "parentItem", "linkMode", "contentType", "dateAdded", "deleted")
       VALUES ('PDFCVRAB', 'native', 'PDFCVRAB', 'Attachment', 1, 'Full text', ${draft.itemKey}, 'imported_file', 'application/pdf', now(), 0)`);
-    await db.insert(outbox).values({entityType: "item", entityKey: "PDFCVRAB", operation: "upsert", revision: 1});
-    await runTopicAssociationCycle(db, config, undefined, request);
-    expect(delivered.at(-1)?.metadata?.pdf).toBeNull();
+    expect(await sendAttachmentChange()).toBeNull();
     // Its cover drawn, the record goes again with both.
     await db.execute(sql`UPDATE "item" SET "PDFCoverPageImage" = 'https://files.example.test/covers/PDFCVRAB.png', "PDFCoverPageWidth" = 600, "PDFCoverPageHeight" = 800, "revision" = 2 WHERE key = 'PDFCVRAB'`);
-    await db.insert(outbox).values({entityType: "item", entityKey: "PDFCVRAB", operation: "upsert", revision: 2});
-    await runTopicAssociationCycle(db, config, undefined, request);
+    await sendAttachmentChange();
     expect(delivered.at(-1)).toMatchObject({publishedRevision: published.revision, metadata: {pdf: {
       url: new URL(`/lib/${draft.itemKey}/download/PDFCVRAB`, `${config.identity.baseUrl}/`).href,
       cover: "https://files.example.test/covers/PDFCVRAB.png",
     }}});
+    await db.update(item).set({fileAccess: {mode: "private"}}).where(eq(item.key, draft.itemKey));
+    expect(await sendAttachmentChange()).toBeNull();
+    // File access applies to stored files. A public external PDF still goes, unless it's a supplement.
+    const url = "https://files.example.test/report.pdf";
+    await db.update(item).set({linkMode: "linked_url", url, PDFCoverPageImage: null}).where(eq(item.key, "PDFCVRAB"));
+    expect(await sendAttachmentChange()).toMatchObject({url, cover: null});
+    await db.execute(sql`INSERT INTO "tag" (name) VALUES ('_r:supplement') ON CONFLICT DO NOTHING`);
+    await db.execute(sql`INSERT INTO "itemToTag" ("itemKey", "tagName") VALUES ('PDFCVRAB', '_r:supplement')`);
+    expect(await sendAttachmentChange()).toBeNull();
   });
 });
 
@@ -339,24 +353,31 @@ it("sends waiting records in one call and holds back only a record Openscholar r
   await withIsolatedPublicationDatabase(async db => {
     await seedTopics(db);
     const keys: string[] = [];
-    for (const title of ["First", "Second", "Third", "Fourth"]) {
+    await runTopicAssociationCycle(db, config, undefined, receiving([]));
+    for (const title of ["First", "Second", "Third", "Fourth", "Superseded"]) {
       const draft = await createNativeItemDraft(db, {itemType: "Report", title, topics: ["T12260"]}, policy);
       await publishItemDraft(db, draft.itemKey, policy);
       keys.push(draft.itemKey);
     }
     await db.update(item).set({topics: ["not-a-topic"]}).where(eq(item.key, keys[3]!));
+    await db.update(topicAssociationDelivery).set({attempts: 2}).where(eq(topicAssociationDelivery.itemKey, keys[1]!));
     const calls: string[] = [];
     await runTopicAssociationCycle(db, config, undefined, async (url, init) => {
       calls.push(new URL(String(url)).pathname);
       const {deliveries} = JSON.parse(String(init?.body)) as {deliveries: {itemKey: string; idempotencyKey: string; generation: number}[]};
-      return Response.json({contractVersion: 1, receipts: deliveries.map(({itemKey, idempotencyKey, generation}) => itemKey === keys[1]
+      // Another worker claimed a newer generation while we waited for these receipts.
+      await db.update(topicAssociationDelivery).set({
+        generation: sql`"generation" + 1`, payload: null, leaseToken: "new-owner", leaseExpiresAt: new Date(Date.now() + 60_000),
+      }).where(eq(topicAssociationDelivery.itemKey, keys[4]!));
+      return Response.json({contractVersion: 1, receipts: deliveries.map(({itemKey, idempotencyKey, generation}) => itemKey === keys[1] || itemKey === keys[4]
         ? {idempotencyKey, generation, error: {code: "CONFLICT"}}
         : {contractVersion: 1, idempotencyKey, generation, status: "applied"})});
     });
     expect(calls).toEqual(["/api/v1/evidence-libraries/topic-associations/batch"]);
     const rows = new Map((await db.select().from(topicAssociationDelivery)).map(row => [row.itemKey, row]));
-    expect(rows.get(keys[1]!)).toMatchObject({attempts: 1, lastError: "Openscholar refused the topic delivery: CONFLICT"});
-    expect(rows.get(keys[1]!)?.nextAttemptAt).not.toBeNull();
+    expect(rows.get(keys[1]!)).toMatchObject({attempts: 3, lastError: "Openscholar refused the topic delivery: CONFLICT"});
+    expect(rows.get(keys[1]!)!.nextAttemptAt!.getTime()).toBeGreaterThan(rows.get(keys[3]!)!.nextAttemptAt!.getTime());
+    expect(rows.get(keys[4]!)).toMatchObject({attempts: 0, lastError: null, payload: null, leaseToken: "new-owner"});
     for (const key of [keys[0]!, keys[2]!]) expect(rows.get(key)).toMatchObject({nextAttemptAt: null, lastError: null});
     expect(rows.get(keys[3]!)).toMatchObject({attempts: 1, payload: null});
     expect(rows.get(keys[3]!)?.lastError).toMatch(/^Topic delivery is invalid/);

@@ -14,7 +14,7 @@ export async function getCitationsForItemKey(key: string, locale: string): Promi
 	// Read only public bibliographic fields, without full text, collections or related records.
 	const item = isIndexOnly(config)
 		? await readIndexedItem(key, config)
-		: (await getPublicItemCards(await getDatabaseForConfig(config), [key], config, true))[0];
+		: (await getPublicItemCards(await getDatabaseForConfig(config), [key], config, "citation"))[0];
 	const data = item && itemToCitationData(item);
 	if (!data) return { citations: null, record: null };
 	const citations = await formatCitations(data, locale, config.citations.showUrl

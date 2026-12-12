@@ -3,7 +3,7 @@
 import { useRef, useState, type CSSProperties } from "react";
 import { useTranslations } from "next-intl";
 import type { Item, ListAttachment, ListItem } from "@/app/api/item/types";
-import { isVisiblePdfAttachment } from "@/lib/attachment-visibility";
+import { frontPdf, isVisiblePdfAttachment } from "@/lib/attachment-visibility";
 import { twMerge } from "@/lib/tw-merge";
 import { CoverImage } from "./CoverImage";
 import { OnlinePdf, TitlePage } from "./PdfCover";
@@ -62,8 +62,7 @@ const FANNED = `[--side:1] rtl:[--side:-1] [transform:translate(calc(var(--depth
 export function ResourceCover({ pdfs, title, short, parentType }: { pdfs: ListAttachment[]; title: string | undefined; short: boolean; parentType: string | undefined }) {
 	const t = useTranslations("ui");
 	const track = useTrackAttachment(parentType);
-	// A PDF the library holds goes in front of one it only links to.
-	const front = pdfs.find((pdf) => pdf.PDFCoverPageImage) ?? pdfs[0];
+	const front = frontPdf(pdfs);
 	const stored = front.PDFCoverPageImage;
 	const ratio = stored && front.PDFCoverPageWidth && front.PDFCoverPageHeight ? front.PDFCoverPageWidth / front.PDFCoverPageHeight : PORTRAIT;
 	const behind = pdfs.filter((pdf) => pdf !== front).slice(0, 2);
