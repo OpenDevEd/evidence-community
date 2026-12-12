@@ -713,6 +713,14 @@ minute between changes in run state or phase. During screening the totals
 can lag a batch by that minute. PDF, screening and search progress continue
 to update. The worker recounts after the import ends.
 
+Between idle reports the worker listens for changes to records, tags,
+source links, published files, readings and screening. Each minute it
+checks that the same database connection heard all committed changes
+before reusing those totals. A changed input, a new connection or a missing
+confirmation makes it count again. Run status, issues and search progress
+are read every time. Stop the updated worker before rolling back migration
+0118, which supplies the reading and screening notices.
+
 On the shared Community PostgreSQL server, check `df -h /dev/shm` inside
 the database container after a restart or replacement. The expected limit
 is 1 GiB. Docker retains the original limit across restarts even if the

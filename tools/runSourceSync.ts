@@ -1,5 +1,6 @@
 import { hostname } from "node:os";
 
+import type { PooledDatabase } from "../src/db/postgres";
 import { openLibraryDatabaseProcess } from "../src/config/library-config/process";
 import type { LibraryServerConfig } from "../src/config/library-config/schema";
 import { runOpenAccessLookups } from "../src/lib/open-access-lookup";
@@ -21,13 +22,10 @@ import {
 	listRunnableSourceRequests,
 	runRequestedSources,
 } from "../src/lib/source-ingestion/run-requests";
+import { hasSourceActivity } from "../src/lib/source-ingestion/source-status";
+import { workerSourceReports } from "../src/lib/source-ingestion/worker-counts";
 import {
-	hasSourceActivity,
-	keepSourceCounts,
-	publicRecordCounter,
-	readSourceStatuses,
-} from "../src/lib/source-ingestion/source-status";
-import {
+	ACTIVITY_CHECK_MS,
 	createSourceStatusReporter,
 	runSourceStatusReporter,
 } from "../src/lib/source-ingestion/status-reporter";
@@ -146,7 +144,7 @@ async function runConfiguredSweep(
 	}
 }
 
-type WorkerOptions = Parameters<typeof runActiveSourceConnections>[0];
+type WorkerOptions = Parameters<typeof runActiveSourceConnections>[0] & { database: PooledDatabase };
 
 /**
  * The lanes a watching worker runs beside its sweep: requested sources, status
@@ -166,14 +164,11 @@ function startWatchLanes(
 	const reporting = new AbortController();
 	const reportError = (error: unknown) =>
 		console.error(`Source status could not be read: ${errorMessage(error)}`);
-	// The counts that read every record are kept between the reports that come every few seconds while a source
-	// imports. The report after work ends, the idle ones and the last as the worker stops count afresh.
-	const counts = keepSourceCounts({ reuseSearchable: true });
+	// pg discards a dropped idle connection. The next report listens and recounts on its replacement.
+	database.$client.on("error", (error) => console.error(`Idle source database connection closed: ${errorMessage(error)}`));
 	const report = createSourceStatusReporter({
 		...config.authentication.openScholar,
-		read: (busy) =>
-			readSourceStatuses(database, { counts: busy ? counts : undefined, hiddenTags: config.content.tags.hidden }),
-		countRecords: publicRecordCounter(database, { hiddenTags: config.content.tags.hidden }),
+		read: workerSourceReports(database, config.content.tags.hidden),
 	});
 	const running = [
 		runRequestedSources({
@@ -222,13 +217,16 @@ async function resumeRestartedRuns(command: Command, database: WorkerOptions["da
 
 // An import's PDF stage reads and stages files for up to 48 PDFs at once
 // while a page is written and the lease heartbeat runs, which three
-// connections could not keep up with. Idle connections close after five
-// seconds, so only an active import holds these.
+// connections could not keep up with.
 const SOURCE_SYNC_DATABASE_CONNECTIONS = 6;
 
 async function main() {
 	const command = parseCommand(process.argv.slice(2));
-	const runtimeProcess = await openLibraryDatabaseProcess({ maxConnections: SOURCE_SYNC_DATABASE_CONNECTIONS });
+	const runtimeProcess = await openLibraryDatabaseProcess({
+		maxConnections: SOURCE_SYNC_DATABASE_CONNECTIONS,
+		// Keep a listener across the five-second activity check. Spare connections still expire.
+		idleTimeoutMillis: 2 * ACTIVITY_CHECK_MS,
+	});
 	const { abortController, config, databaseResource } = runtimeProcess;
 	try {
 		await reconcileConfiguredSources(

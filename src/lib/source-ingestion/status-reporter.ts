@@ -4,7 +4,7 @@ import type { SourceStatus } from "./source-status";
 
 const SOURCE_STATUS_PATH = "/api/v1/evidence-libraries/source-status";
 /** How often the worker checks for work, and the longest it goes without a report. */
-const ACTIVITY_CHECK_MS = 5_000;
+export const ACTIVITY_CHECK_MS = 5_000;
 const IDLE_REPORT_MS = 60_000;
 const REQUEST_TIMEOUT_MS = 15_000;
 // A raw error can be 32 KiB; OpenScholar only shows it folded away.
@@ -17,11 +17,9 @@ type ReporterOptions = {
 	/**
 	 * Reads every source's status. `busy` says a source is importing or its search update runs, so the next report
 	 * comes in seconds and the reader may answer from counts it keeps. A report made when work has just ended, at the
-	 * idle interval, or as the worker stops is not busy: it is counted afresh, so the finished state is never an old count.
+	 * idle interval, or as the worker stops is not busy: it checks for changes or counts afresh.
 	 */
-	read: (busy: boolean) => Promise<SourceStatus[]>;
-	/** The community's public records, each counted once however many sources hold it. */
-	countRecords: () => Promise<number>;
+	read: (busy: boolean) => Promise<{ sources: SourceStatus[]; records: number }>;
 	fetch?: typeof fetch;
 	now?: () => Date;
 	log?: (message: string) => void;
@@ -51,8 +49,8 @@ export function createSourceStatusReporter(options: ReporterOptions) {
 	return async function report(busy = false): Promise<boolean> {
 		// Timed before the read, so a slow read cannot pass for a newer one.
 		const observedAt = now().toISOString();
-		const sources = (await options.read(busy)).map(trimFailure);
-		const records = await options.countRecords();
+		const { sources: statuses, records } = await options.read(busy);
+		const sources = statuses.map(trimFailure);
 		const snapshot = JSON.stringify({ records, sources });
 		if (snapshot === sent) {
 			lastProblem = null;
