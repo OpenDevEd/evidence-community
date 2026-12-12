@@ -5,7 +5,6 @@ import { connection, NextResponse } from "next/server";
 import { getLibraryConfig } from "@/config/library-config/server";
 
 import type { LibraryServerConfig } from "@/config/library-config/schema";
-import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import { fromError } from "zod-validation-error";
 
@@ -19,8 +18,7 @@ import { getNativeFileRuntime } from "@/lib/admin/file-runtime";
 import { READER_RESPONSE_HEADERS, readerError, readJsonBody, readReaderRequest } from "@/lib/readers/http";
 import { getSignedInOpenScholarUser } from "@/lib/readers/session";
 import { paperLinkOf } from "@/lib/paper-links";
-import { publicParentVisibility } from "@/lib/public-item-visibility";
-import { item } from "@/db/schema/tables/item";
+import { publicKeys } from "@/lib/public-item-visibility";
 
 /** What suggesting these papers would find, saving nothing: the dialog shows it before the reader sends them. */
 const previewSchema = z.object({ preview: z.literal(true), papers: papersSchema }).strict();
@@ -110,8 +108,7 @@ async function paperNamed(request: Request, raw: string) {
  */
 async function openableKey(database: Parameters<typeof previewPapers>[0], config: LibraryServerConfig, itemKey: string | undefined) {
 	if (!itemKey) return undefined;
-	const [open] = await database.select({ key: item.key }).from(item).where(and(eq(item.key, itemKey), publicParentVisibility(database, config.content.tags.hidden))).limit(1);
-	return open?.key;
+	return (await publicKeys(config, database, [itemKey]))[0];
 }
 
 /**

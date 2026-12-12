@@ -1,8 +1,10 @@
+import { getDatabaseForConfig } from "@/db";
+import { publicKeys } from "@/lib/public-item-visibility";
 import { getCachedItemSmall } from "@/app/api/cache";
 import { PLATFORM_SEARCH_EMBEDDER } from "@/config/library-config/catalogs";
 import { EXCLUDED_ITEM_TYPES } from "@/constants/items";
 import { getMeilisearchForConfig } from "@/lib/meilisearch";
-import { getSearchEngine } from "@/lib/search-engines";
+import { getElasticsearchEngine, readerEngineName } from "@/lib/search-engines";
 import { PUBLIC_READ_CACHE_CONTROL } from "@/lib/http-cache";
 import { MeilisearchApiError, type Index } from "meilisearch";
 import { NextRequest, NextResponse } from "next/server";
@@ -89,26 +91,18 @@ export async function GET(
 		);
 	}
 
-	const params = await props.params;
-	const { key } = params;
-
-	const itemResponse = await getCachedItemSmall(key);
-
-	if (!itemResponse?.item) {
-		return NextResponse.json(
-			{ error: "Item not found" },
-			{
-				status: 404,
-			},
-		);
-	}
-
-	const engine = await getSearchEngine(config);
+	const { key } = await props.params;
+	const engine = await readerEngineName(config);
 	let result;
 	try {
-		result = engine.name === "meilisearch"
-			? await searchSimilar((await getMeilisearchForConfig(config)).index, key, config)
-			: await searchSimilarByStoredMeaning(engine, similarResourcesDescription(itemResponse.item), key, config);
+		if (engine === "meilisearch") {
+			// The stored vector only needs a key. Check visibility in PostgreSQL even if the index still has a hidden record.
+			const visible = await publicKeys(config, await getDatabaseForConfig(config), [key]);
+			if (visible.length) result = await searchSimilar((await getMeilisearchForConfig(config)).index, key, config);
+		} else {
+			const record = (await getCachedItemSmall(key))?.item;
+			if (record) result = await searchSimilarByStoredMeaning(await getElasticsearchEngine(config), similarResourcesDescription(record), key, config);
+		}
 	} catch (error) {
 		if (isEmbedderUnavailable(error) || error instanceof SearchMeaningUnavailableError) {
 			return NextResponse.json(
@@ -118,6 +112,8 @@ export async function GET(
 		}
 		throw error;
 	}
+
+	if (!result) return NextResponse.json({ error: "Item not found" }, { status: 404 });
 
 	// Similar records open the item page from this copy, so they carry the same fields as list results.
 	const hits = (result.hits as Item[]).map((hit) => toLightweightItem(hit, publicTagRules(config)));

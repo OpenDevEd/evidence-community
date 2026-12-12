@@ -5,7 +5,7 @@ import { notificationDelivery, notificationEdition, notificationEditionEvent, no
 import { item } from "@/db/schema/tables/item";
 import { AdminValidationError } from "@/lib/admin/errors";
 import { ItemMutationConflictError, ItemNotFoundError } from "@/lib/admin/native-item-service";
-import { publicParentVisibility } from "@/lib/public-item-visibility";
+import { publicKeys, publicParentVisibility } from "@/lib/public-item-visibility";
 import { projectPublicItems } from "@/lib/search-index/projection";
 import { checkedDigestDraft, citedKeys, digestDraftSchema } from "./digest-text";
 import { storedSynthesis } from "./digest-types";
@@ -197,8 +197,8 @@ async function assertCitationsPublic(tx: DatabaseTransaction, config: LibrarySer
     const message = `${outside.length === 1 ? "A citation points" : `${outside.length} citations point`} to a publication that is not in this digest: ${outside.join(", ")}.`;
     throw new AdminValidationError(message, { markdown: message });
   }
-  const found = await tx.select({ key: item.key }).from(item).where(and(inArray(item.key, keys), publicParentVisibility(tx, config.content.tags.hidden)));
-  const missing = keys.filter(key => !found.some(row => row.key === key));
+  const found = new Set(await publicKeys(config, tx, keys));
+  const missing = keys.filter(key => !found.has(key));
   if (missing.length) {
     const message = `${missing.length === 1 ? "A citation points" : `${missing.length} citations point`} to a publication readers cannot open: ${missing.join(", ")}.`;
     throw new AdminValidationError(message, { markdown: message });

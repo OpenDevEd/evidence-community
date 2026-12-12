@@ -23,17 +23,26 @@ function engineFor<S extends object>(service: S, create: (service: S) => SearchE
 	return engine;
 }
 
+type ReaderConfig = Pick<LibraryServerConfig, "revision" | "search" | "services" | "updatedAt">;
+
 /**
  * The engine a library's readers search (OpenDevEd/new-el#722): the one whose index holds every record. While a switch
  * builds the configured engine's index, readers keep the old engine; before the first build, and when the old engine
  * has no connection left, they search the configured one.
  */
-export async function getSearchEngine(config: Pick<LibraryServerConfig, "revision" | "search" | "services" | "updatedAt">): Promise<SearchEngine> {
+export async function readerEngineName(config: ReaderConfig) {
 	// An index-only library's database holds no record of which engine is built.
 	const live = isIndexOnly(config) ? null : await readLiveSearchEngine(config);
-	const engine = live && config.services.search[live] ? live : config.services.search.engine;
+	return live && config.services.search[live] ? live : config.services.search.engine;
+}
+
+export async function getElasticsearchEngine(config: ReaderConfig): Promise<SearchEngine> {
 	// Elasticsearch's engine keeps nothing between searches; made for each one, it has the configuration's embedder.
-	return engine === "meilisearch"
+	return elasticsearchEngine(await getSearchForConfig(config), createEmbedder(config.search.embedder));
+}
+
+export async function getSearchEngine(config: ReaderConfig): Promise<SearchEngine> {
+	return (await readerEngineName(config)) === "meilisearch"
 		? engineFor(await getMeilisearchForConfig(config), meilisearchEngine)
-		: elasticsearchEngine(await getSearchForConfig(config), createEmbedder(config.search.embedder));
+		: getElasticsearchEngine(config);
 }

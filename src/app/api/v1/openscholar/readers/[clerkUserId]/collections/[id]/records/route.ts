@@ -1,6 +1,7 @@
 import { z } from "zod";
 
-import { answerOpenScholar, publicKeys, readerCollectionChange, refusals } from "@/lib/openscholar/library-reads";
+import { answerOpenScholar, readerCollectionChange, refusals } from "@/lib/openscholar/library-reads";
+import { publicKeys } from "@/lib/public-item-visibility";
 import { changeCollectionItems } from "@/lib/readers/data";
 
 /** Most records one change takes. */
