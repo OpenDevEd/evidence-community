@@ -876,23 +876,14 @@ export function ensureSearchIndex(
  */
 const BACKLOG_REBUILD_MIN_EVENTS = 50_000;
 
-/** The number of waiting events when a rebuild should index them, else 0. */
-export async function outboxBacklogForRebuild(database: Database) {
+/** Count in PostgreSQL so the worker needn't download up to 50,000 IDs on each poll. */
+export async function searchOutboxPlan(database: Database): Promise<"empty" | "drain" | { rebuild: number }> {
 	const waiting = and(isNull(outbox.processedAt), isNull(outbox.deadLetteredAt));
-	const sample = await database
-		.select({ id: outbox.id })
-		.from(outbox)
-		.where(waiting)
-		.limit(BACKLOG_REBUILD_MIN_EVENTS);
-	if (sample.length < BACKLOG_REBUILD_MIN_EVENTS) return 0;
-	const [[{ pending }], [{ records }]] = await Promise.all([
-		database.select({ pending: count() }).from(outbox).where(waiting),
-		database
-			.select({ records: count() })
-			.from(item)
-			.where(isNull(item.parentItem)),
-	]);
-	return pending * 4 >= records ? pending : 0;
+	const [{ pending }] = await database.select({ pending: count() }).from(outbox).where(waiting);
+	if (pending === 0) return "empty";
+	if (pending < BACKLOG_REBUILD_MIN_EVENTS) return "drain";
+	const [{ records }] = await database.select({ records: count() }).from(item).where(isNull(item.parentItem));
+	return pending * 4 >= records ? { rebuild: pending } : "drain";
 }
 
 /**
