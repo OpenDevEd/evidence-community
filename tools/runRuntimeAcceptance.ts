@@ -1748,26 +1748,27 @@ function publicExpectations(profile: Profile) {
 }
 
 function browserSuiteRuns(profile: Profile) {
-	const suites: Array<[label: string, files: string[], project: string]> = [
+	// The Playwright projects already select desktop and mobile files. Keep the
+	// integration suite separate because it empties the shared mailbox.
+	const suites: Array<[label: string, files: string[]]> = [
 		[
-			"smoke",
+			"reader",
 			[
 				"tests/e2e/smoke.spec.ts",
 				"tests/e2e/email-form.spec.ts",
 				"tests/e2e/subscription.spec.ts",
 				"tests/e2e/digest-loading.spec.ts",
 				"tests/e2e/brand-logo.spec.ts",
+				"tests/e2e/ai-chat.spec.ts",
+				"tests/e2e/consent-gate.spec.ts",
+				"tests/e2e/runtime-mobile.spec.ts",
 			],
-			"chromium",
 		],
-		["ai-chat", ["tests/e2e/ai-chat.spec.ts"], "chromium"],
-		["consent-gate", ["tests/e2e/consent-gate.spec.ts"], "chromium"],
-		["integrations", ["tests/e2e/runtime-integrations.spec.ts"], "chromium"],
-		["mobile", ["tests/e2e/runtime-mobile.spec.ts"], "mobile-chromium"],
+		["integrations", ["tests/e2e/runtime-integrations.spec.ts"]],
 	];
-	return suites.map(([suite, files, project]) => ({
+	return suites.map(([suite, files]) => ({
 		label: `${profile.name}-${suite}`,
-		args: ["playwright", "test", ...files, "--project", project, ...smokeFilter],
+		args: ["playwright", "test", ...files, ...smokeFilter],
 		environment: playwrightEnvironment(`${profile.name}-${suite}`, {
 			...commandEnvironment,
 			...publicExpectations(profile),
