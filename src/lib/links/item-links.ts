@@ -1,5 +1,6 @@
 import { and, asc, eq, inArray, notExists, or, sql } from "drizzle-orm";
 
+import { replaceSourcePairs, type SourcePair } from "./source-pairs";
 import type { Database, DatabaseTransaction } from "@/db/database-schema";
 import { item } from "@/db/schema/tables/item";
 import { itemToTag } from "@/db/schema/tables/itemToTag";
@@ -168,61 +169,18 @@ export async function replaceSourceLinks(
 	input: {
 		sourceConnectionKey: string;
 		kind: ItemLinkKind;
-		fromKeys: string[];
-		links: { fromKey: string; toKey: string }[];
+		fromKeys: string[] | "all";
+		links: SourcePair[];
 	},
 ): Promise<{ changedItemKeys: string[]; inserted: number; removed: number }> {
-	if (input.fromKeys.length === 0) {
-		return { changedItemKeys: [], inserted: 0, removed: 0 };
-	}
-	const origin = sourceItemLinkOrigin(input.sourceConnectionKey);
-	const removedRows = await tx
-		.delete(itemLink)
-		.where(
-			and(
-				eq(itemLink.origin, origin),
-				eq(itemLink.kind, input.kind),
-				inArray(itemLink.fromKey, input.fromKeys),
-			),
-		)
-		.returning({ fromKey: itemLink.fromKey, toKey: itemLink.toKey });
-	const candidates = uniquePairs(input.links).filter(
-		(link) => link.fromKey !== link.toKey,
+	const { added, removed } = await replaceSourcePairs(
+		tx,
+		{ origin: sourceItemLinkOrigin(input.sourceConnectionKey), kind: input.kind },
+		input.fromKeys,
+		input.links.filter((link) => link.fromKey !== link.toKey),
 	);
-	if (candidates.length > 0) {
-		await tx.insert(itemLink).values(
-			candidates.map((link) => ({
-				fromKey: link.fromKey,
-				toKey: link.toKey,
-				kind: input.kind,
-				origin,
-			})),
-		);
-	}
-	const pairId = (link: { fromKey: string; toKey: string }) =>
-		`${link.fromKey}\u0000${link.toKey}`;
-	const before = new Set(removedRows.map(pairId));
-	const after = new Set(candidates.map(pairId));
-	const changedItemKeys = new Set<string>();
-	for (const row of removedRows) {
-		if (!after.has(pairId(row))) {
-			changedItemKeys.add(row.fromKey);
-			changedItemKeys.add(row.toKey);
-		}
-	}
-	for (const link of candidates) {
-		if (!before.has(pairId(link))) {
-			changedItemKeys.add(link.fromKey);
-			changedItemKeys.add(link.toKey);
-		}
-	}
-	return {
-		changedItemKeys: [...changedItemKeys].sort((left, right) =>
-			left.localeCompare(right),
-		),
-		inserted: candidates.length,
-		removed: removedRows.length,
-	};
+	const changed = new Set([...removed, ...added].flatMap((pair) => [pair.fromKey, pair.toKey]));
+	return { changedItemKeys: [...changed].sort(), inserted: added.length, removed: removed.length };
 }
 
 /**
@@ -343,16 +301,6 @@ export async function existingItemKeys(
 		.from(item)
 		.where(inArray(item.key, keys));
 	return new Set(rows.map((row) => row.key));
-}
-
-function uniquePairs(links: { fromKey: string; toKey: string }[]) {
-	const seen = new Set<string>();
-	return links.filter((link) => {
-		const id = `${link.fromKey}\u0000${link.toKey}`;
-		if (seen.has(id)) return false;
-		seen.add(id);
-		return true;
-	});
 }
 
 /**

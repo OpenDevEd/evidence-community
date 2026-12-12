@@ -17,7 +17,7 @@ import {
 } from "../src/lib/search-index/bootstrap-state";
 import {
 	drainSearchOutbox,
-	outboxBacklogForRebuild,
+	searchOutboxPlan,
 	ensureSearchIndex,
 	requeueSearchOutboxDeadLetters,
 	rebuildForOutboxBacklog,
@@ -234,9 +234,7 @@ async function main() {
 		);
 
 		let backlogRebuildFailed = false;
-		const rebuildLargeBacklog = async () => {
-			const backlog = await outboxBacklogForRebuild(databaseResource.database);
-			if (backlog === 0) return 0;
+		const rebuildLargeBacklog = async (backlog: number) => {
 			await writeWorkerState(
 				{
 					currentBatchProgress: null,
@@ -265,9 +263,10 @@ async function main() {
 				// failed backlog rebuild only the drain runs, because only the
 				// drain can set a rejected document aside.
 				let acknowledged = 0;
-				if (!backlogRebuildFailed) {
+				const plan = backlogRebuildFailed ? "drain" : await searchOutboxPlan(databaseResource.database);
+				if (typeof plan === "object") {
 					try {
-						acknowledged = await rebuildLargeBacklog();
+						acknowledged = await rebuildLargeBacklog(plan.rebuild);
 					} catch (error) {
 						if (
 							error instanceof SearchOutboxAbortError &&
@@ -281,7 +280,8 @@ async function main() {
 						);
 					}
 				}
-				const results = await drainSearchOutbox({
+				// A rebuild can race with new events, so only an empty poll can skip the claims.
+				const results = plan === "empty" ? [] : await drainSearchOutbox({
 					config,
 					database: databaseResource.database,
 					maxEvents: command.maxEvents,

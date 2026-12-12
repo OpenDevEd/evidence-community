@@ -1031,6 +1031,10 @@ export function createSourceRecordTables() {
 			primaryKey({
 				columns: [table.itemKey, table.sourceConnectionKey],
 			}),
+			// Match takeDownWithdrawnOrphans and migration 0116.
+			index("sourceSnapshot_live_report_idx")
+				.on(table.itemKey)
+				.where(sql`${table.payload} ? 'pageUrl' AND ${table.payload} ->> 'state' = 'live'`),
 			foreignKey({
 				name: "sourceSnapshot_item_source_link_fk",
 				columns: [table.itemKey, table.sourceConnectionKey],

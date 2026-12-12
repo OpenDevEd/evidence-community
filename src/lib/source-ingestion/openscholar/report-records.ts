@@ -116,7 +116,7 @@ async function unpublishReport(database: SourceAdapterContext["database"], itemK
 }
 
 async function takeDownWithdrawnOrphans(context: SourceAdapterContext, service: OpenScholarService, fetch: typeof globalThis.fetch | undefined) {
-	// All of them, a few DOIs a request: a community has few reports no source holds.
+	// Keep the payload conditions aligned with sourceSnapshot_live_report_idx (migration 0116).
 	const orphans = await context.database.execute<{ itemKey: string; doi: string }>(sql`
 		SELECT DISTINCT i.key AS "itemKey", snapshot.payload ->> 'doi' AS doi
 		FROM "item" i JOIN "sourceSnapshot" snapshot ON snapshot."itemKey" = i.key

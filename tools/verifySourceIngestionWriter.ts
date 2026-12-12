@@ -14,6 +14,7 @@ import {
 import { and, eq, inArray, isNull } from "drizzle-orm";
 
 import { createPostgresDatabaseResource } from "../src/db/postgres";
+import { itemSourceValue, sourceReference } from "../src/db/schema/topics";
 import { itemLink } from "../src/db/schema/tables/itemLink";
 import { itemCitationMetric } from "../src/db/schema/tables/itemCitationMetric";
 import {
@@ -2151,6 +2152,16 @@ async function verify() {
 			kind: "cites",
 			origin: "manual",
 		});
+		// Linked records can be queued again at the same revision. A fresh event ID invalidates the cached page.
+		const latestSearchEvent = async (key: string) => {
+			const rows = await db
+				.select({ id: outbox.id, revision: outbox.revision, processedAt: outbox.processedAt })
+				.from(outbox)
+				.where(and(eq(outbox.entityType, "item"), eq(outbox.entityKey, key)))
+				.orderBy(outbox.id);
+			return rows.at(-1)!;
+		};
+		const beforeRemoval = await latestSearchEvent(relbKey);
 		const linksBatchTwo = await writeSourceIngestionBatch(db, {
 			...baseBatch({
 				connectionKey: "zotero-links-writer",
@@ -2198,16 +2209,12 @@ async function verify() {
 				),
 			`Resync must drop the source's stale related row and keep manual rows: ${JSON.stringify(linksAfterTwo)}`,
 		);
-		const relbOutbox = await db
-			.select({ revision: outbox.revision })
-			.from(outbox)
-			.where(eq(outbox.entityKey, relbKey))
-			.orderBy(outbox.id);
+		const requeued = await latestSearchEvent(relbKey);
 		assert(
-			relbOutbox.length >= 2 &&
-				relbOutbox.at(-1)!.revision === relbAfterRemoval.revision &&
-				linksBatchTwo.written.outboxEvents >= 2,
-			`Removing a source link must reindex the other record: ${JSON.stringify({ outbox: relbOutbox, revisionAfter: relbAfterRemoval.revision, written: linksBatchTwo.written })}`,
+			requeued.id > beforeRemoval.id &&
+				requeued.processedAt === null &&
+				requeued.revision === relbAfterRemoval.revision,
+			`Removing a source link must reindex the other record: ${JSON.stringify({ beforeRemoval, requeued, relbAfterRemoval })}`,
 		);
 
 		const openAlexBatchOne = await writeSourceIngestionBatch(db, {
@@ -2451,10 +2458,8 @@ async function verify() {
 			`Source citation statistics did not use the selected metric: ${JSON.stringify({ citationStats: openAlexCitationStats, citationsByYear: openAlexCitationsByYear, institutions: openAlexInstitutions, institutionsByYear: openAlexInstitutionsByYear, authorCountries: openAlexAuthorCountries, authors: openAlexAuthors, topics: openAlexTopics, topicsByYear: openAlexTopicsByYear })}`,
 		);
 
-		const openAlexBeforeUpdate = await db
-			.select({ key: item.key, revision: item.revision })
-			.from(item)
-			.where(inArray(item.key, [openAlexA, openAlexB]));
+		const linked = [openAlexA, openAlexB];
+		const beforeUpdate = await Promise.all(linked.map(latestSearchEvent));
 		await writeSourceIngestionBatch(db, {
 			...baseBatch({
 				connectionKey: "openalex-citations-writer",
@@ -2494,13 +2499,7 @@ async function verify() {
 					),
 				),
 			);
-		const openAlexAfterUpdate = await db
-			.select({ key: item.key, revision: item.revision })
-			.from(item)
-			.where(inArray(item.key, [openAlexA, openAlexB]));
-		const beforeRevision = new Map(
-			openAlexBeforeUpdate.map((row) => [row.key, row.revision]),
-		);
+		const afterUpdate = await Promise.all(linked.map(latestSearchEvent));
 		assert(
 			updatedMetric?.citedByCount === 18 &&
 				(
@@ -2514,9 +2513,7 @@ async function verify() {
 							),
 						)
 				).length === 0 &&
-				openAlexAfterUpdate.every(
-					(row) => row.revision > (beforeRevision.get(row.key) ?? 0),
-				),
+				afterUpdate.every((event, index) => event.id > beforeUpdate[index]!.id && event.processedAt === null),
 			"Replacing source metrics and citations must update the metric, remove stale links, and reindex both records",
 		);
 		await writeSourceIngestionBatch(db, {
@@ -2585,12 +2582,9 @@ async function verify() {
 				.delete(publicationTarget)
 				.where(inArray(publicationTarget.itemKey, itemKeys));
 			await db.delete(outbox).where(inArray(outbox.entityKey, itemKeys));
-			await db
-				.delete(itemToCollection)
-				.where(inArray(itemToCollection.itemKey, itemKeys));
-			await db
-				.delete(itemToTag)
-				.where(inArray(itemToTag.itemKey, itemKeys));
+			for (const table of [itemToCollection, itemToTag, sourceReference, itemSourceValue]) {
+				await db.delete(table).where(inArray(table.itemKey, itemKeys));
+			}
 			await db.delete(item).where(inArray(item.key, itemKeys));
 		}
 		const collectionIdentities = await db
