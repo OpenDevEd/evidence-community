@@ -447,7 +447,7 @@ test("keeps server-component redirects out of page caches", async ({ request }) 
 	expect(response.headers()["cache-control"]).toBe("private, no-store");
 });
 
-test("enforces runtime locales, default, detection, order, and switcher visibility", async ({
+test("enforces runtime locales, default, detection, order, and switcher visibility", { tag: "@smoke" }, async ({
 	page,
 	request,
 }) => {
@@ -664,7 +664,9 @@ async function openLanguages(page: Page) {
 	const row = page.locator('[role="menuitem"][data-key="language"]');
 	if (await row.isVisible()) {
 		const current = await row.innerText();
-		await row.click();
+		// A click retry during the opening animation can scroll the header
+		// out of view and dismiss the menu. The row must already be reachable.
+		await row.click({ scroll: "none" });
 		return current;
 	}
 	if ((await page.locator('[role="menuitem"][lang]').count()) > 0) return trigger.innerText();
