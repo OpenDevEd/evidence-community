@@ -709,14 +709,25 @@ New queries, incomplete imports and overdue work can run immediately.
 The weekly full scan still counts seven nights.
 
 During an import the worker can reuse searchable totals for up to one
-minute while source state stays the same. PDF and search progress continue
-to update during that minute. The worker recounts after the import ends.
+minute between changes in run state or phase. During screening the totals
+can lag a batch by that minute. PDF, screening and search progress continue
+to update. The worker recounts after the import ends.
 
 On the shared Community PostgreSQL server, check `df -h /dev/shm` inside
 the database container after a restart or replacement. The expected limit
 is 1 GiB. Docker retains the original limit across restarts even if the
 saved Coolify option is now `--shm-size=1g`. Check the PostgreSQL log for
 `could not resize shared memory segment` if reports or imports fail.
+
+Until the original container is replaced, the host's temporary
+`community-postgres-shm.path` checks for a restart and the matching timer
+checks every minute. The limit can briefly return to 64 MiB before the
+service raises it. The service only acts on the original container ID.
+After replacement, verify 1 GiB inside the new container, disable both
+units with `systemctl disable --now community-postgres-shm.{path,timer}`
+in Bash, remove the three `community-postgres-shm` units from
+`/etc/systemd/system` and the script from `/usr/local/sbin`, then run
+`systemctl daemon-reload`.
 
 ## Observe health
 

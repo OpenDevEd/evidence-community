@@ -13,6 +13,9 @@ import { syncOpenAlexSource } from "@/lib/source-ingestion/openalex/sync";
 import { createOpenAlexSourceAdapter } from "@/lib/source-ingestion/openalex/adapter";
 import { SourceAdapterRegistry } from "@/lib/source-ingestion/adapter";
 import { runActiveSourceConnections, runSourceConnection } from "@/lib/source-ingestion/orchestrator";
+import { createSourceSyncRuntime } from "@/lib/source-ingestion/runtime";
+import { libraryConfigSchema } from "@/config/library-config/schema";
+import { maximalLibraryConfig } from "../fixtures/library-config";
 import { withIsolatedPublicationDatabase } from "../helpers/isolated-publication-database";
 
 const settings = (search: string) => ({
@@ -302,6 +305,20 @@ it("resolves a citation when its target later arrives through another OpenAlex q
 		expect(after.get("W101")!.revision).toBe(before.get("W101")!.revision + 1);
 	});
 }, 120_000);
+
+it("uses the community's start minute in the worker registry", async () => {
+	await withIsolatedPublicationDatabase(async (db) => {
+		await addSource(db, "oa");
+		await run(db, "oa", async () => page([work(1)]));
+		const [saved] = await db.select().from(sourceConnection).where(eq(sourceConnection.key, "oa"));
+		const connection = { ...saved!, syncCursor: { ...saved!.syncCursor, completedAt: "2026-09-28T04:00:00Z" } };
+		const config = libraryConfigSchema.parse(maximalLibraryConfig);
+		config.authentication.openScholar.libraryId = "communityb";
+		const adapter = createSourceSyncRuntime(config, db).registry.get("openalex");
+		expect(adapter.isDue!(connection, new Date("2026-09-29T05:06:00Z"))).toBe(false);
+		expect(adapter.isDue!(connection, new Date("2026-09-29T05:07:00Z"))).toBe(true);
+	});
+});
 
 it("leaves a source the sweep refreshed tonight until the next night, but runs it when asked", async () => {
 	await withIsolatedPublicationDatabase(async (db) => {
