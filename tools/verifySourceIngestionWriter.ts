@@ -34,21 +34,8 @@ import { itemToTag } from "../src/db/schema/tables/itemToTag";
 import { tag } from "../src/db/schema/tables/tag";
 import type { EvidenceFileStorage } from "../src/lib/admin/file-storage";
 import { removeNativeItem } from "../src/lib/admin/native-item-service";
-import { citationCountForItem } from "../src/app/[locale]/statistics/queries/citation-measure";
-import {
-	getAuthorCountries,
-	getDetailedAuthorStats,
-} from "../src/app/[locale]/statistics/queries/author-stats";
-import { getCitationsByYear } from "../src/app/[locale]/statistics/queries/basic-stats";
-import { getCitationStats } from "../src/app/[locale]/statistics/queries/citation-stats";
-import {
-	getInstitutionStats,
-	getInstitutionStatsByYear,
-} from "../src/app/[locale]/statistics/queries/institution-stats";
-import {
-	getTopicStats,
-	getTopicStatsByYear,
-} from "../src/app/[locale]/statistics/queries/topic-stats";
+import { counted, withCitationCounts } from "../src/app/[locale]/statistics/queries/citation-measure";
+import { getStatisticsSnapshot } from "../src/app/[locale]/statistics/queries";
 import { getSourceCitationMetrics } from "../src/lib/links/citation-metrics";
 import { generateSearchProjectionPlans } from "../src/lib/search-index/projection";
 import {
@@ -2333,19 +2320,10 @@ async function verify() {
 				)
 				.then((rows) => rows[0]),
 			getSourceCitationMetrics(db, openAlexA),
-			db
-				.select({
-					count: citationCountForItem(
-						{
-							kind: "library",
-							key: "library",
-						},
-						[],
-					),
-				})
-				.from(item)
-				.where(eq(item.key, openAlexB))
-				.then((rows) => rows[0]?.count),
+			withCitationCounts(db, { kind: "library", key: "library" }, [], async ({ tx }) => {
+				const [row] = await tx.select().from(counted).where(eq(counted.key, openAlexB));
+				return row?.citations;
+			}),
 		]);
 		assert(
 			openAlexMetrics.length === 2 &&
@@ -2400,25 +2378,16 @@ async function verify() {
 		};
 		// Topics are the collections a library shows, named by title.
 		const citationTopics = new Map([[openAlexBatchOne.collectionKeys.CITATION_TOPIC!, { title: "Citation topic" }]]);
-		const [
-			openAlexCitationStats,
-			openAlexCitationsByYear,
-			openAlexInstitutions,
-			openAlexInstitutionsByYear,
-			openAlexAuthorCountries,
-			openAlexAuthors,
-			openAlexTopics,
-			openAlexTopicsByYear,
-		] = await Promise.all([
-			getCitationStats(db, sourceCitationMeasure, []),
-			getCitationsByYear(db, sourceCitationMeasure, []),
-			getInstitutionStats(db, sourceCitationMeasure, []),
-			getInstitutionStatsByYear(db, sourceCitationMeasure, []),
-			getAuthorCountries(db, sourceCitationMeasure, []),
-			getDetailedAuthorStats(db, sourceCitationMeasure, []),
-			getTopicStats(db, sourceCitationMeasure, citationTopics, []),
-			getTopicStatsByYear(db, sourceCitationMeasure, citationTopics, []),
-		]);
+		const {
+			citationStats: openAlexCitationStats,
+			citationsByYear: openAlexCitationsByYear,
+			institutions: openAlexInstitutions,
+			institutionsByYear: openAlexInstitutionsByYear,
+			authorCountries: openAlexAuthorCountries,
+			authorStats: openAlexAuthors,
+			collections: openAlexTopics,
+		} = await getStatisticsSnapshot(db, sourceCitationMeasure, [], citationTopics, false);
+		const openAlexTopicsByYear = openAlexTopics.topicsByYear;
 		assert(
 			openAlexCitationStats.totalCitations === 21 &&
 				openAlexCitationStats.maxCitations >= 17 &&

@@ -56,10 +56,14 @@ function LevelBadge({ level }: { level: number }) {
 }
 
 /** The first 200 entries whose text holds the search. */
-function firstMatches<T>(entries: T[], search: string, text: (entry: T) => string[]) {
+function firstMatches<Key extends string, T extends Record<Key, string>>(entries: T[], search: string, ...fields: Key[]) {
 	const wanted = search.trim().toLowerCase();
-	const matching = wanted ? entries.filter((entry) => text(entry).some((part) => part.toLowerCase().includes(wanted))) : entries;
-	return matching.slice(0, 200);
+	const matches: T[] = [];
+	for (const entry of entries) {
+		if (!wanted || fields.some((key) => entry[key].toLowerCase().includes(wanted))) matches.push(entry);
+		if (matches.length === 200) break;
+	}
+	return matches;
 }
 
 function datedInOrder<T extends { year: string }>(rows: readonly T[]) {
@@ -150,19 +154,21 @@ function countryNameOf(code: string | undefined | null) {
 
 type StatisticsTranslator = ReturnType<typeof useTranslations<"statistics">>;
 
-function institutionOptions(rows: CitationsByYearProps["institutionsByYear"], t: StatisticsTranslator, locale: string) {
-	const counts = new Map<string, number>();
-	for (const item of rows) counts.set(item.institution, (counts.get(item.institution) ?? 0) + item.itemCount);
-	return Array.from(counts.entries())
-		.map(([name, count]) => ({ value: name, label: t("label", { name, count: count.toLocaleString(locale) }), count }))
-		.sort((a, b) => b.count - a.count);
+function institutionOptions(rows: CitationsByYearProps["institutionsByYear"]) {
+	const counts = new Map<string, { value: string; countryCode: string; count: number }>();
+	for (const { institution, countryCode, itemCount } of rows) {
+		const entry = counts.get(institution) ?? { value: institution, countryCode, count: 0 };
+		entry.count += itemCount;
+		counts.set(institution, entry);
+	}
+	return Array.from(counts.values()).sort((a, b) => b.count - a.count);
 }
 
-function topicOptions(rows: CitationsByYearProps["topicsByYear"], t: StatisticsTranslator, locale: string) {
+function topicOptions(rows: CitationsByYearProps["topicsByYear"], t: StatisticsTranslator, numbers: Intl.NumberFormat) {
 	const counts = new Map<string, { topic: string; level: number; count: number }>();
 	for (const item of rows) counts.set(item.id, { topic: item.topic, level: item.level, count: (counts.get(item.id)?.count ?? 0) + item.itemCount });
 	return Array.from(counts.entries())
-		.map(([id, { topic, level, count }]) => ({ value: id, topic, level, label: t("label2", { topic, count: count.toLocaleString(locale) }), count }))
+		.map(([id, { topic, level, count }]) => ({ value: id, topic, level, label: t("label2", { topic, count: numbers.format(count) }), count }))
 		.sort((a, b) => b.count - a.count);
 }
 
@@ -183,33 +189,31 @@ function chartRows(all: CitationsByYearProps["citationsByYear"], institutions: C
 	return all;
 }
 
-function itemsLine(t: StatisticsTranslator, countryName: string | undefined | null, count: number, locale: string) {
-	const value = count.toLocaleString(locale);
+function itemsLine(t: StatisticsTranslator, countryName: string | undefined | null, value: string) {
 	return countryName ? t("items", { countryName, value }) : t("items2", { value });
 }
 
-export function CitationsByYear({ citationsByYear, institutionsByYear, topicsByYear }: CitationsByYearProps) {
+function useCitationOptions({ institutionsByYear, topicsByYear }: CitationsByYearProps, labels: StatisticsTranslator, numbers: Intl.NumberFormat) {
+	const [institutionSearch, setInstitutionSearchTerm] = useState("");
+	const [topicSearch, setTopicSearchTerm] = useState("");
+	const institutions = useMemo(() => institutionOptions(institutionsByYear), [institutionsByYear]);
+	const topics = useMemo(() => topicOptions(topicsByYear, labels, numbers), [topicsByYear, labels, numbers]);
+	const filteredInstitutions = useMemo(() => firstMatches(institutions, institutionSearch, "value"), [institutions, institutionSearch]);
+	const filteredTopics = useMemo(() => firstMatches(topics, topicSearch, "value", "label"), [topics, topicSearch]);
+	return { filteredInstitutions, filteredTopics, setInstitutionSearchTerm, setTopicSearchTerm };
+}
+
+function CitationsByYear(props: CitationsByYearProps) {
+	const { citationsByYear, institutionsByYear, topicsByYear } = props;
 	const locale = useLocale();
 	const tLabels = useTranslations("statistics");
 	const t = useTranslations("ui");
 	const { resolvedTheme: theme } = useTheme();
 	const [selectedInstitution, setSelectedInstitution] = useState<string>("all");
 	const [selectedTopic, setSelectedTopic] = useState<string>("all");
-	
-	// Get all institutions with their counts (don't limit here)
-	const allInstitutions = useMemo(() => institutionOptions(institutionsByYear, tLabels, locale), [institutionsByYear, tLabels, locale]);
-
-	// Get all topics with their counts (don't limit here)
-	const allTopics = useMemo(() => topicOptions(topicsByYear, tLabels, locale), [topicsByYear, tLabels, locale]);
-
-	// Filter institutions based on search, then limit to 200
-	const [institutionSearchTerm, setInstitutionSearchTerm] = useState("");
-	const [topicSearchTerm, setTopicSearchTerm] = useState("");
-
-	const filteredInstitutions = useMemo(() => firstMatches(allInstitutions, institutionSearchTerm, (inst) => [inst.value]), [allInstitutions, institutionSearchTerm]);
-
-	// Filter topics based on search, then limit to 200
-	const filteredTopics = useMemo(() => firstMatches(allTopics, topicSearchTerm, (topic) => [topic.value, topic.label]), [allTopics, topicSearchTerm]);
+	const numbers = useMemo(() => new Intl.NumberFormat(locale), [locale]);
+	const { filteredInstitutions, filteredTopics, setInstitutionSearchTerm, setTopicSearchTerm } =
+		useCitationOptions(props, tLabels, numbers);
 
 	// Process chart data based on filters
 	const chartData = useMemo(() => {
@@ -269,8 +273,7 @@ export function CitationsByYear({ citationsByYear, institutionsByYear, topicsByY
 									{t("allInstitutions")}
 								</AutocompleteItem>
 								{filteredInstitutions.map((institution) => {
-									const institutionData = institutionsByYear.find(inst => inst.institution === institution.value);
-									const countryCode = institutionData?.countryCode;
+									const { countryCode } = institution;
 									const countryName = countryNameOf(countryCode);
 									
 									return (
@@ -282,7 +285,7 @@ export function CitationsByYear({ citationsByYear, institutionsByYear, topicsByY
 													<HugeiconsIcon icon={Building02Icon} className="text-black/40 dark:text-white/40" />
 												</div>
 											}
-											description={itemsLine(tLabels, countryName, institution.count, locale)}
+											description={itemsLine(tLabels, countryName, numbers.format(institution.count))}
 										>
 											{institution.value}
 										</AutocompleteItem>
@@ -327,7 +330,7 @@ export function CitationsByYear({ citationsByYear, institutionsByYear, topicsByY
 													<LevelBadge level={level} />
 												</div>
 											}
-											description={itemsLine(tLabels, undefined, topic.count, locale)}
+											description={itemsLine(tLabels, undefined, numbers.format(topic.count))}
 										>
 											{displayName}
 										</AutocompleteItem>
@@ -342,7 +345,7 @@ export function CitationsByYear({ citationsByYear, institutionsByYear, topicsByY
 				<motion.div variants={itemVariants} className="grid grid-cols-1 md:grid-cols-4 gap-6">
 					<div className="text-center p-6 rounded-2xl bg-gradient-to-br from-blue-500/10 to-blue-600/5 border border-blue-500/20">
 						<div className="text-3xl font-bold text-blue-600 dark:text-blue-400 mb-2">
-							{stats.totalCitations.toLocaleString(locale)}
+							{numbers.format(stats.totalCitations)}
 						</div>
 						<div className="text-sm font-medium text-black/60 dark:text-white/60">
 							{t("totalCitations")}
@@ -350,7 +353,7 @@ export function CitationsByYear({ citationsByYear, institutionsByYear, topicsByY
 					</div>
 					<div className="text-center p-6 rounded-2xl bg-gradient-to-br from-emerald-500/10 to-emerald-600/5 border border-emerald-500/20">
 						<div className="text-3xl font-bold text-emerald-600 dark:text-emerald-400 mb-2">
-							{stats.totalItems.toLocaleString(locale)}
+							{numbers.format(stats.totalItems)}
 						</div>
 						<div className="text-sm font-medium text-black/60 dark:text-white/60">
 							{t("totalItems")}
@@ -399,7 +402,7 @@ export function CitationsByYear({ citationsByYear, institutionsByYear, topicsByY
 										className="text-black/60 dark:text-white/60"
 										tick={{ fontSize: 12 }}
 										axisLine={false}
-										tickFormatter={(value) => value.toLocaleString(locale)}
+										tickFormatter={numbers.format}
 									/>
 									<YAxis
 										yAxisId="avg"
@@ -415,7 +418,7 @@ export function CitationsByYear({ citationsByYear, institutionsByYear, topicsByY
 										className="text-black/60 dark:text-white/60"
 										tick={{ fontSize: 12 }}
 										axisLine={false}
-										tickFormatter={(value) => value.toLocaleString(locale)}
+										tickFormatter={numbers.format}
 									/>
 									<Tooltip
 										contentStyle={{

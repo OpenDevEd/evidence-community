@@ -5,7 +5,7 @@ import type { LibraryServerConfig } from "@/config/library-config/schema";
 import type { ShownCollections } from "./topic-stats";
 
 /** Part of the cache key: raise it when the statistics change what they count, so a deployment never serves figures cached by the code before it. */
-const STATISTICS_VERSION = 6;
+const STATISTICS_VERSION = 7;
 
 /**
  * Names the figures by what they count: the database they read, the records hidden from readers, whether topics are on,

@@ -1,27 +1,5 @@
-import {
-	type ComprehensiveStats,
-	getInstitutionStats,
-	getInstitutionStatsByYear,
-	getTotalItems,
-	getAvailableYears,
-	getItemTypeStats,
-	getYearDistribution,
-	getCitationStats,
-	getCreatorStats,
-	getFieldCompleteness,
-	getAttachmentStats,
-	getPublishersAndJournals,
-	getRecentActivity,
-	getAuthorCountries,
-	getAuthorProductivityStats,
-	getAuthorCollaborationStats,
-	getDetailedAuthorStats,
-	getCollaborationStats,
-	getTopicStats,
-	getTopicStatsByYear,
-	getOpenAlexTopicStats,
-	getCitationsByYear,
-} from "./index";
+import { type ComprehensiveStats, getStatisticsSnapshot } from "./index";
+import { getOpenAlexTopicStats } from "./openalex-topic-stats";
 import { peekComputedCache, withComputedCache } from "@/lib/cache-utils";
 import { getLibraryConfig } from "@/config/library-config/server";
 import { getDatabaseForConfig } from "@/db";
@@ -30,18 +8,6 @@ import { getCachedCollections } from "@/app/api/cache";
 import type { Collection } from "@/app/api/collections/types";
 import type { ShownCollections } from "./topic-stats";
 import { statisticsCacheKey } from "./statistics-cache-key";
-
-/**
- * Runs the statistics queries one at a time. The web process has three database connections; a large library's
- * queries take seconds each, and run together they held every connection until page requests timed out waiting.
- */
-async function inTurn<const T extends readonly (() => Promise<unknown>)[]>(
-	tasks: T,
-): Promise<{ -readonly [K in keyof T]: Awaited<ReturnType<T[K]>> }> {
-	const results: unknown[] = [];
-	for (const task of tasks) results.push(await task());
-	return results as { -readonly [K in keyof T]: Awaited<ReturnType<T[K]>> };
-}
 
 /** Figures older than this are recounted behind the ones shown, so a library that grows every night catches up. */
 const STATISTICS_MAX_AGE_MS = 24 * 60 * 60 * 1000;
@@ -78,84 +44,20 @@ async function statisticsRequest(requestedCitationMeasure?: string) {
 		key: statisticsCacheKey(config, shown, measure.key),
 		citationMeasure: { selectedKey: measure.key, options },
 		compute: async () => {
-			const totalItems = await getTotalItems(db, hidden);
-
-			const [
-				institutions,
-				institutionsByYear,
-				availableYears,
-				itemTypes,
-				yearDistribution,
-				citationStats,
-				creatorStats,
-				fieldCompleteness,
-				attachmentStats,
-				publishersAndJournals,
-				recentActivity,
-				authorCountries,
-				authorProductivityStats,
-				authorCollaborationStats,
-				detailedAuthorStats,
-				topicData,
-				collectionsByYear,
-				openAlexTopicData,
-				citationsByYear,
-			] = await inTurn([
-				() => getInstitutionStats(db, measure, hidden),
-				() => getInstitutionStatsByYear(db, measure, hidden),
-				() => getAvailableYears(db, hidden),
-				() => getItemTypeStats(db, totalItems, hidden),
-				() => getYearDistribution(db, hidden),
-				() => getCitationStats(db, measure, hidden),
-				() => getCreatorStats(db, hidden),
-				() => getFieldCompleteness(db, totalItems, hidden),
-				() => getAttachmentStats(db, totalItems, hidden),
-				() => getPublishersAndJournals(db, hidden),
-				() => getRecentActivity(db, hidden),
-				() => getAuthorCountries(db, measure, hidden),
-				() => getAuthorProductivityStats(db, hidden),
-				() => getAuthorCollaborationStats(db, hidden),
-				() => getDetailedAuthorStats(db, measure, hidden),
-				() => getTopicStats(db, measure, shown, hidden),
-				() => getTopicStatsByYear(db, measure, shown, hidden),
-				() => getOpenAlexTopicStats(db, config, measure, hidden),
-				() => getCitationsByYear(db, measure, hidden),
-			] as const);
-
-			const collaborationStats = await getCollaborationStats(
-				db,
-				authorCountries,
-				hidden,
+			const { collections, topicRecords, ...stats } = await getStatisticsSnapshot(
+				db, measure, hidden, shown, config.topics.enabled,
 			);
-
+			// Releasing the connection first keeps a catalog request from tying up the pool.
+			const openAlex = await getOpenAlexTopicStats(db, config, topicRecords);
 			return {
+				...stats,
 				computedAt: new Date().toISOString(),
-				institutions,
-				institutionsByYear,
-				collectionsByYear,
-				openAlexTopicsByYear: openAlexTopicData.topicsByYear,
-				availableYears,
-				itemTypes,
-				yearDistribution,
-				citationStats,
-				creatorStats,
-				fieldCompleteness,
-				attachmentStats,
-				authorCountries,
-				collaborationStats,
-				authorStats: detailedAuthorStats,
-				authorProductivityStats,
-				authorCollaborationStats,
-				topPublishers: publishersAndJournals.topPublishers,
-				topJournals: publishersAndJournals.topJournals,
-				languageDistribution:
-					publishersAndJournals.languageDistribution,
-				recentActivity,
-				topicStats: topicData.topicStats,
-				topicOverview: topicData.topicOverview,
-				openAlexTopicStats: openAlexTopicData.topicStats,
-				openAlexTopicOverview: openAlexTopicData.topicOverview,
-				citationsByYear,
+				collectionsByYear: collections.topicsByYear,
+				topicStats: collections.topicStats,
+				topicOverview: collections.topicOverview,
+				openAlexTopicsByYear: openAlex.topicsByYear,
+				openAlexTopicStats: openAlex.topicStats,
+				openAlexTopicOverview: openAlex.topicOverview,
 			};
 		},
 	};
