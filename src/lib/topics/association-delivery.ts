@@ -86,7 +86,7 @@ async function deliveriesOf(tx: Transaction, config: LibraryServerConfig, jobs: 
   if (!jobs.length) return [];
   const keys = jobs.map(job => job.itemKey);
   // Topics off, the record still goes, without its topics (the card leaves them out), so its paper page lists this community.
-  const cards = new Map((await getPublicItemCards(tx, keys, config, "topics")).map(card => [card.key, card]));
+  const cards = new Map((await getPublicItemCards(tx, keys, config, "pdf")).map(card => [card.key, card]));
   const sources = new Map<string, string>();
   for (const row of await tx.select({itemKey: itemSourceLink.itemKey, id: itemSourceLink.sourceRecordKey}).from(itemSourceLink)
     .innerJoin(sourceConnection, eq(sourceConnection.key, itemSourceLink.sourceConnectionKey))

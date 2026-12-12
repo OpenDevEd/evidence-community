@@ -10,6 +10,11 @@ type Reader = Pick<Database, "select">;
 type ItemRow = { deleted: AnyColumn; key: AnyColumn };
 type ParentRow = ItemRow & { itemType: AnyColumn; parentItem: AnyColumn };
 
+/** One array parameter keeps prepared reads stable for any batch of record keys. */
+export function matchesItemKeys(column: AnyColumn, keys: readonly string[]) {
+	return sql`${column} = any(${sql.param(keys)}::varchar[])`;
+}
+
 function passesTagsAndScreening(database: Reader, hiddenTags: readonly string[], row: ItemRow) {
 	return and(
 		hiddenTags.length ? notExists(database.select({ key: itemToTag.itemKey }).from(itemToTag).where(and(

@@ -22,7 +22,8 @@ import { GET as readCitation } from "@/app/api/item/[key]/citation/route";
 import { readCitationRecordsByKeys, readPublicLibraryKeys } from "@/lib/library-export-records";
 import { exportCitationItems } from "@/lib/citation-export";
 import { publicKeys } from "@/lib/public-item-visibility";
-import { getPublicItemCard, getPublicItemCards } from "@/lib/public-item-card";
+import { getPublicItemCard, getPublicItemCards, getPublicItemCovers } from "@/lib/public-item-card";
+import { readPublicIdentifiers } from "@/lib/publication/public-identifiers";
 import { publicationTestConfig } from "../fixtures/publication-config";
 import { getPublicItemLinksForKeys } from "@/lib/links/item-links";
 import { generateFullSearchProjectionPlans, readPublicItems } from "@/lib/search-index/projection";
@@ -125,8 +126,13 @@ it("reads committed publications before indexing, and immediately respects edits
 		// A reused single-key query must see a different hidden tag even when the number of tags stays the same.
 		const changed = structuredClone(config);
 		changed.content.tags.hidden = ["education"];
-		expect(await publicKeys(config, database, ["PUBAAAAA"])).toEqual(["PUBAAAAA"]);
-		expect(await publicKeys(changed, database, ["PUBAAAAA"])).toEqual([]);
+		await database.transaction(async tx => {
+			expect(await publicKeys(config, tx, ["PUBAAAAA"])).toEqual(["PUBAAAAA"]);
+			expect(await publicKeys(changed, tx, ["PUBAAAAA"])).toEqual([]);
+			expect((await getPublicItemCard(tx, "PUBAAAAA", config))?.DOI).toBe("10.5555/childddd");
+			changed.content.tags.hidden = ["_r:doi"];
+			expect((await getPublicItemCard(tx, "PUBAAAAA", changed))?.DOI).toBeNull();
+		});
 		for (const key of ["HIDDENNN", "CHILDDDD", "DELETEDD", "MISSINGG"]) {
 			expect(await publicKeys(config, database, [key])).toEqual([]);
 			const missing = await read(key);
@@ -178,7 +184,18 @@ it("uses current registered identifiers across public records, citations, cards 
 		const doi = "10.5072/zenodo.700002";
 		expect((await (await read("ZENDAAAA")).json()).item.DOI).toBe(doi);
 		expect(await citation("ZENDAAAA")).toContain(doi);
-		expect((await getPublicItemCard(database, "ZENDAAAA", config))?.DOI).toBe(doi);
+		await client.query(`INSERT INTO "publicationSyncState" ("itemKey", provider, environment, "identifierPolicy", "zenodoRecordId", "zenodoParentId") VALUES
+			('ZENDAAAA', 'zenodo', 'sandbox', 'mint-zenodo', '700002', '700001'),
+			('ZENDAAAA', 'zenodo', 'production', 'mint-zenodo', '900002', '900001')`);
+		await database.transaction(async tx => {
+			const selected = structuredClone(config);
+			for (const [environment, recordId, expected] of [["sandbox", "700002", doi], ["production", "900002", "10.5281/zenodo.900002"]] as const) {
+				selected.services.publication.zenodo.environment = environment;
+				expect((await getPublicItemCard(tx, "ZENDAAAA", selected))?.DOI).toBe(expected);
+				const ids = await readPublicIdentifiers(tx, [{ key: "ZENDAAAA" }], selected.services.publication);
+				expect(ids.get("ZENDAAAA")?.zenodo?.recordId).toBe(recordId);
+			}
+		});
 		const exported = await readCitationRecordsByKeys(config, await readPublicLibraryKeys(config, 10));
 		expect(exported.map((record) => [record.key, record.DOI])).toEqual([["IMPRTAAA", "10.5555/external"], ["RESERVAA", null], ["ZENDAAAA", doi]]);
 		const reserved = (await (await read("RESERVAA")).json()).item;
@@ -223,6 +240,45 @@ it("indexes whether a record has a readable PDF, stored or linked, even without 
 			["LINKEDAA", true],
 			["WEBPUBAA", false],
 		]);
+
+		// A covered stored file takes precedence over the linked PDF, in key order.
+		for (const key of ["FILEZZZZ", "FILEAAAA"]) {
+			await client.query(`INSERT INTO "itemIdentity" ("key", "sourceConnectionKey", "sourceRecordKey") VALUES ($1, 'native', $1)`, [key]);
+			await client.query(`INSERT INTO item (key, "sourceConnectionKey", "sourceRecordKey", "itemType", "parentItem", deleted,
+				"linkMode", "contentType", "PDFCoverPageImage", "PDFCoverPageWidth", "PDFCoverPageHeight")
+				VALUES ($1, 'native', $1, 'Attachment', 'LINKEDAA', 0, 'imported_file', 'application/pdf', $2, 600, 800)`,
+				[key, `https://files.example.org/${key}.png`]);
+		}
+		const cover = await getPublicItemCard(database, "LINKEDAA", config);
+		expect(cover).toMatchObject({ PDFCoverPageImage: "https://files.example.org/FILEAAAA.png", PDFCoverPageWidth: 600, PDFCoverPageHeight: 800 });
+		expect(cover).not.toHaveProperty("pdf");
+		await client.query(`INSERT INTO "itemToTag" ("itemKey", "tagName") VALUES ('FILEAAAA', 'Hidden')`);
+		await database.transaction(async tx => {
+			const selected = structuredClone(config);
+			for (const [tag, key] of [["hidden", "FILEZZZZ"], ["other", "FILEAAAA"]]) {
+				selected.content.tags.hidden = [tag];
+				const image = `https://files.example.org/${key}.png`;
+				expect((await getPublicItemCard(tx, "LINKEDAA", selected))?.PDFCoverPageImage).toBe(image);
+				expect(await getPublicItemCovers(tx, ["LINKEDAA"], selected)).toEqual({ LINKEDAA: image });
+			}
+		});
+		await client.query(`UPDATE item SET "fileAccess" = '{"mode":"private"}' WHERE key = 'LINKEDAA'`);
+		expect((await getPublicItemCard(database, "LINKEDAA", config))?.PDFCoverPageImage).toBeNull();
+		expect(await getPublicItemCovers(database, ["LINKEDAA"], config)).toEqual({});
+		expect((await getPublicItemCards(database, ["LINKEDAA"], config, "pdf"))[0]?.pdf?.key).toBe("LINKPDFA");
+		await client.query(`UPDATE item SET "fileAccess" = '{"mode":"embargo","until":"2020-01-01"}' WHERE key = 'LINKEDAA'`);
+		expect((await getPublicItemCard(database, "LINKEDAA", config))?.PDFCoverPageImage).toBe("https://files.example.org/FILEZZZZ.png");
+		await client.query(`UPDATE item SET "linkMode" = 'linked_url', url = 'https://files.example.org/supplement.pdf' WHERE key = 'FILEZZZZ'`);
+		await client.query(`INSERT INTO tag (name) VALUES ('_r:supplement')`);
+		await client.query(`INSERT INTO "itemToTag" ("itemKey", "tagName") VALUES ('FILEZZZZ', '_r:supplement')`);
+		expect(await getPublicItemCovers(database, ["LINKEDAA"], config)).toEqual({});
+		expect((await getPublicItemCard(database, "LINKEDAA", config))?.PDFCoverPageImage).toBeNull();
+		await client.query(`INSERT INTO "itemReading" ("itemKey", "studyType", "typeConfidence", "typedBy", "pooled", "region", "effects", "input", "contentHash", "questionSet", "model", "screenedOut")
+			VALUES ('LINKEDAA', 'review', 0.9, 'metadata', 0.6, 'UK', 0.2, 'abstract', 'test', 1, 'fixture', true)`);
+		const visibleFiles = structuredClone(config);
+		visibleFiles.content.tags.hidden = [];
+		expect(await getPublicItemCovers(database, ["LINKEDAA"], visibleFiles)).toEqual({});
+		expect(await getPublicItemCard(database, "LINKEDAA", visibleFiles)).toBeNull();
 	});
 }, 120_000);
 

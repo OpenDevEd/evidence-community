@@ -1,5 +1,4 @@
-import { getPublicItemCards } from "@/lib/public-item-card";
-import { getDatabaseForConfig } from "@/db";
+import { readCitationRecordsByKeys } from "@/lib/library-export-records";
 import { getLibraryConfig } from "@/config/library-config/server";
 import { itemToCitationData } from "@/lib/citation-data";
 import { formatCitations } from "@/lib/citation-formatter";
@@ -14,7 +13,7 @@ export async function getCitationsForItemKey(key: string, locale: string): Promi
 	// Read only public bibliographic fields, without full text, collections or related records.
 	const item = isIndexOnly(config)
 		? await readIndexedItem(key, config)
-		: (await getPublicItemCards(await getDatabaseForConfig(config), [key], config, "citation"))[0];
+		: (await readCitationRecordsByKeys(config, [key]))[0];
 	const data = item && itemToCitationData(item);
 	if (!data) return { citations: null, record: null };
 	const citations = await formatCitations(data, locale, config.citations.showUrl

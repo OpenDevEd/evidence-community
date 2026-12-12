@@ -23,7 +23,7 @@ import type { PdfProperties } from "@/lib/admin/pdf-record-mapping";
 import type { ImportFlowState } from "./import-flow";
 import { LicenceInput } from "./LicenceInput";
 import { FileAccessInput } from "./FileAccessInput";
-import { licenceComplete, licenceLabel, licenceShortName, recordLicenceSchema, type RecordLicence, fileAccessSchema } from "@/lib/licences";
+import { licenceComplete, licenceLabel, licenceShortName, readRecordLicence, type RecordLicence, readFileAccess } from "@/lib/licences";
 
 const ROWS_PER_PAGE = 8;
 
@@ -412,16 +412,13 @@ function licenceSummary(licence: RecordLicence | null, needed: boolean) {
 	return <span className={needed ? "text-danger" : undefined}>{licence ? "Needs its name and link" : "None found"}</span>;
 }
 
-/** The record's licence as the review has it: what its PDF named, or what the editor picked. */
-const licenceIn = (edited: Record<string, unknown>) => recordLicenceSchema.safeParse(edited.licence).data ?? null;
-
 /** The chosen records that would go out with a DOI and no licence. */
 function withoutLicence(flow: ImportFlowState) {
 	if (!sendsWithDoi(flow)) return [];
 	return flow.rows.filter((row) => {
 		if (!flow.selected.has(row.id) || row.state !== "read") return false;
 		const edited = recordPayload(row, flow.appliedFor(row), flow.licenceOf(row));
-		return makesRecord(row, edited) && !licenceComplete(licenceIn(edited));
+		return makesRecord(row, edited) && !licenceComplete(readRecordLicence(edited.licence));
 	});
 }
 
@@ -436,7 +433,7 @@ function missingWords(count: number, defaultLicence: string) {
 function LicencePart({ edited, flow, row }: PartProps) {
 	const { defaultLicence } = useAdminSession();
 	if (!makesRecord(row, edited)) return null;
-	const licence = licenceIn(edited);
+	const licence = readRecordLicence(edited.licence);
 	const needed = sendsWithDoi(flow);
 	return (
 		<Setting defaultOpen={needed && !licenceComplete(licence)} icon={LicenseIcon} summary={licenceSummary(licence, needed)} title="Licence">
@@ -453,7 +450,7 @@ function RowFileAccess({ edited, flow, licence, row }: { edited: Record<string, 
 	const { defaultFileAccess } = useAdminSession();
 	if (!licence) return null;
 	// Nobody chose for this row: it gets the community's default, as it will once imported.
-	return <FileAccessInput licence={licence} value={fileAccessSchema.safeParse(edited.fileAccess).data ?? defaultFileAccess} disabled={flow.locked} onChange={(access) => flow.setFileAccess(row.id, access)} />;
+	return <FileAccessInput licence={licence} value={readFileAccess(edited.fileAccess) ?? defaultFileAccess} disabled={flow.locked} onChange={(access) => flow.setFileAccess(row.id, access)} />;
 }
 
 /** The chosen records a DOI would go out without a licence for, with the default offered for all of them at once. */

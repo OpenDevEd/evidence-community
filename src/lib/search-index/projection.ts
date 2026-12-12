@@ -234,8 +234,7 @@ async function authorCountriesByItem(
  * count as none, though a link to a PDF elsewhere still does; the record is indexed again when an embargo ends
  * (`settleRecordFiles`).
  */
-function readablePdf(parent: ItemRow, children: readonly ItemRow[], tagsOf: (child: ItemRow) => string[] | undefined, hiddenTags: readonly string[]) {
-	const hidden = filesHiddenFor(parent);
+function readablePdf(hidden: boolean, children: readonly ItemRow[], tagsOf: (child: ItemRow) => string[] | undefined, hiddenTags: readonly string[]) {
 	return children.some((child) => {
 		// With its tags: a report's supplement isn't its record's PDF.
 		const tags = tagsOf(child);
@@ -526,8 +525,9 @@ async function buildSearchProjectionPlanForKeys(
 			// Without full-text search nothing can reach the page text, so only
 			// page numbers are indexed: they still mark records with a PDF. Files a record
 			// keeps from readers index none of their text either.
+			const filesHidden = filesHiddenFor(parent);
 			const fullTextPDFs = parentChildren
-				.filter((child) => child.deleted !== 1 && shownFile(child, filesHiddenFor(parent)))
+				.filter((child) => child.deleted !== 1 && shownFile(child, filesHidden))
 				.map((child) => ({
 					key: child.key,
 					fullTextPDF: config.search.fullText
@@ -560,7 +560,7 @@ async function buildSearchProjectionPlanForKeys(
 				// A stored PDF or a linked one: the AI can read either, even
 				// when no text was extracted. The library's hidden tags always
 				// apply, because the search filter cannot see attachment tags.
-				[PDF_PRESENCE_ATTRIBUTE]: readablePdf(parent, parentChildren, (child) => tagsByItem.get(child.key), hiddenTags),
+				[PDF_PRESENCE_ATTRIBUTE]: readablePdf(filesHidden, parentChildren, (child) => tagsByItem.get(child.key), hiddenTags),
 				...bibliographicDateSearchFields(parent.date),
 				attachmentsData: attachments,
 				citationMetrics,
