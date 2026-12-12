@@ -117,9 +117,9 @@ describe("source status reporter", () => {
 	it("tries a failed report again at the next check, then waits out the idle interval", async () => {
 		const controller = new AbortController();
 		const report = vi
-			.fn<() => Promise<boolean>>()
-			.mockResolvedValueOnce(false)
-			.mockResolvedValue(true);
+			.fn<ReturnType<typeof createSourceStatusReporter>>()
+			.mockResolvedValueOnce("retry")
+			.mockResolvedValue("current");
 		const wait = vi.fn(async () => {
 			if (wait.mock.calls.length === 3) controller.abort();
 		});
@@ -137,11 +137,39 @@ describe("source status reporter", () => {
 		expect(report).toHaveBeenCalledTimes(2);
 	});
 
+	it("backs off repeated credential rejections, then reports fresh progress at the normal pace", async () => {
+		const controller = new AbortController();
+		const responses = [401, 401, 401, 401, 401, 401, 503, 401, 204];
+		const totals: number[] = [];
+		const fetch = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+			totals.push(JSON.parse(String(init?.body)).records);
+			return new Response(null, { status: responses.shift() ?? 204 });
+		});
+		let elapsed = 0;
+		const waits: number[] = [];
+		const { report } = reporter(async () => [], fetch, async () => elapsed);
+		await runSourceStatusReporter({
+			isActive: async () => true,
+			now: () => elapsed,
+			onError: vi.fn(),
+			report,
+			signal: controller.signal,
+			wait: async (ms) => {
+				waits.push(ms);
+				elapsed += ms;
+				if (waits.length === 10) controller.abort();
+			},
+		});
+
+		expect(waits).toEqual([5_000, 10_000, 20_000, 40_000, 60_000, 60_000, 5_000, 5_000, 5_000, 5_000]);
+		expect(totals.slice(-2)).toEqual([205_000, 210_000]);
+	});
+
 	it("reports once more when work stops, so the finished state shows at once", async () => {
 		const controller = new AbortController();
 		const activity = [true, false, false];
 		const isActive = vi.fn(async () => activity.shift() ?? false);
-		const report = vi.fn(async (_busy: boolean) => true);
+		const report = vi.fn<ReturnType<typeof createSourceStatusReporter>>().mockResolvedValue("current");
 		const wait = vi.fn(async () => {
 			if (wait.mock.calls.length === 3) controller.abort();
 		});
@@ -165,7 +193,7 @@ describe("source status reporter", () => {
 		const controller = new AbortController();
 		const activity = [true, false, false];
 		const isActive = vi.fn(async () => activity.shift() ?? false);
-		const report = vi.fn<() => Promise<boolean>>().mockResolvedValueOnce(false).mockResolvedValue(true);
+		const report = vi.fn<ReturnType<typeof createSourceStatusReporter>>().mockResolvedValueOnce("retry").mockResolvedValue("current");
 		const wait = vi.fn(async () => {
 			if (wait.mock.calls.length === 3) controller.abort();
 		});

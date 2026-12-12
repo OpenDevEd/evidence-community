@@ -10,6 +10,9 @@ const REQUEST_TIMEOUT_MS = 15_000;
 // A raw error can be 32 KiB; OpenScholar only shows it folded away.
 const MAX_FAILURE_DETAILS = 4_096;
 
+/** OpenScholar has this snapshot, a transient failure needs a retry, or the credential was rejected (401). */
+type ReportResult = "current" | "retry" | "unauthorized";
+
 type ReporterOptions = {
 	convexSiteUrl: string;
 	libraryId: string;
@@ -45,8 +48,13 @@ export function createSourceStatusReporter(options: ReporterOptions) {
 	let sent: string | null = null;
 	let lastProblem: string | null = null;
 
-	/** Resolves true once OpenScholar has this status, false when the post failed. */
-	return async function report(busy = false): Promise<boolean> {
+	function failed(problem: string) {
+		// One line per distinct failure, not one every few seconds.
+		if (problem !== lastProblem) log(`Source status report to ${url.href} failed: ${problem}`);
+		lastProblem = problem;
+	}
+
+	return async function report(busy = false): Promise<ReportResult> {
 		// Timed before the read, so a slow read cannot pass for a newer one.
 		const observedAt = now().toISOString();
 		const { sources: statuses, records } = await options.read(busy);
@@ -54,7 +62,7 @@ export function createSourceStatusReporter(options: ReporterOptions) {
 		const snapshot = JSON.stringify({ records, sources });
 		if (snapshot === sent) {
 			lastProblem = null;
-			return true;
+			return "current";
 		}
 		try {
 			const response = await request(url, {
@@ -74,17 +82,15 @@ export function createSourceStatusReporter(options: ReporterOptions) {
 			});
 			if (!response.ok) {
 				const body = (await response.text().catch(() => "")).slice(0, 500);
-				throw new Error(`Openscholar answered ${response.status}${body ? `: ${body}` : ""}`);
+				failed(`Openscholar answered ${response.status}${body ? `: ${body}` : ""}`);
+				return response.status === 401 ? "unauthorized" : "retry";
 			}
 			sent = snapshot;
 			lastProblem = null;
-			return true;
+			return "current";
 		} catch (error) {
-			const problem = error instanceof Error ? error.message : String(error);
-			// One line per distinct failure, not one every few seconds.
-			if (problem !== lastProblem) log(`Source status report to ${url.href} failed: ${problem}`);
-			lastProblem = problem;
-			return false;
+			failed(error instanceof Error ? error.message : String(error));
+			return "retry";
 		}
 	};
 }
@@ -94,7 +100,7 @@ export function createSourceStatusReporter(options: ReporterOptions) {
  * or its search update runs, and at least once a minute otherwise.
  */
 export async function runSourceStatusReporter(options: {
-	report: (busy: boolean) => Promise<boolean>;
+	report: (busy: boolean) => Promise<ReportResult>;
 	/** A cheap check for work under way, run every few seconds. */
 	isActive: () => Promise<boolean>;
 	onError: (error: unknown) => void;
@@ -108,20 +114,27 @@ export async function runSourceStatusReporter(options: {
 	// Owed from the moment work is seen until a report after it goes through,
 	// so the end of the work shows at once even when a post failed on the way.
 	let owed = false;
-	while (!options.signal.aborted) {
-		try {
-			const active = await options.isActive();
-			if (active) owed = true;
-			const due = owed || now() - lastReport >= IDLE_REPORT_MS;
-			const checkedAt = now();
-			// A failed post stays due, so the next check tries again.
-			if (due && (await options.report(active))) {
-				lastReport = checkedAt;
-				owed = active;
-			}
-		} catch (error) {
-			options.onError(error);
+	async function check() {
+		const active = await options.isActive();
+		if (active) owed = true;
+		const checkedAt = now();
+		if (!owed && checkedAt - lastReport < IDLE_REPORT_MS) return;
+		const result = await options.report(active);
+		if (result === "current") {
+			lastReport = checkedAt;
+			owed = active;
 		}
-		await wait(ACTIVITY_CHECK_MS, options.signal).catch(() => undefined);
+		return result;
+	}
+
+	let retryAfterRejection = ACTIVITY_CHECK_MS;
+	while (!options.signal.aborted) {
+		const result = await check().catch(options.onError);
+		// The credential is fixed until restart. After a second rejection,
+		// avoid rereading and posting a whole snapshot every five seconds.
+		const rejected = result === "unauthorized";
+		const pause = rejected ? retryAfterRejection : ACTIVITY_CHECK_MS;
+		retryAfterRejection = rejected ? Math.min(2 * pause, IDLE_REPORT_MS) : ACTIVITY_CHECK_MS;
+		await wait(pause, options.signal).catch(() => undefined);
 	}
 }
