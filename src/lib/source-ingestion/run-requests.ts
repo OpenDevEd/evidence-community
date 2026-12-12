@@ -4,7 +4,7 @@ import {
 	sourceConnection,
 	sourceSyncState,
 } from "@opendeved/evidence-library-core";
-import { and, asc, eq, inArray, isNotNull, isNull, lte, ne, or } from "drizzle-orm";
+import { and, asc, eq, exists, inArray, isNotNull, isNull, lte, ne, or, sql } from "drizzle-orm";
 
 import type { Database } from "@/db/database-schema";
 import { NATIVE_SOURCE_CONNECTION_KEY } from "@/lib/admin/constants";
@@ -50,22 +50,15 @@ export async function listRunnableSourceRequests(
 	const now = options.now ?? new Date();
 	// A request left on a source paused or removed since is dropped, so
 	// turning the source back on later does not run it by surprise.
-	await database
-		.update(sourceSyncState)
-		.set({ runRequestedAt: null })
-		.where(
-			and(
-				isNotNull(sourceSyncState.runRequestedAt),
-				inArray(
-					sourceSyncState.sourceConnectionKey,
-					database
-						.select({ key: sourceConnection.key })
-						.from(sourceConnection)
-						.where(ne(sourceConnection.status, "active")),
-				),
-			),
-		);
-	const rows = await database
+	const paused = and(
+		isNotNull(sourceSyncState.runRequestedAt),
+		inArray(
+			sourceSyncState.sourceConnectionKey,
+			database.select({ key: sourceConnection.key }).from(sourceConnection).where(ne(sourceConnection.status, "active")),
+		),
+	);
+	const obsolete = database.select({ key: sourceSyncState.sourceConnectionKey }).from(sourceSyncState).where(paused);
+	const runnable = database
 		.select({ key: sourceSyncState.sourceConnectionKey })
 		.from(sourceSyncState)
 		.innerJoin(sourceConnection, eq(sourceConnection.key, sourceSyncState.sourceConnectionKey))
@@ -79,7 +72,13 @@ export async function listRunnableSourceRequests(
 		)
 		.orderBy(asc(sourceSyncState.runRequestedAt))
 		.limit(20);
-	return rows.map(({ key }) => key);
+	// Check for cleanup in the same read. An empty UPDATE would still run the statement
+	// triggers on every poll. Check for a pause again at the write in case the source resumed.
+	const { rows: [result] } = await database.execute<{ keys: string[]; cleanup: boolean }>(sql`
+		select array(${runnable}) as keys, ${exists(obsolete)} as cleanup
+	`);
+	if (result.cleanup) await database.update(sourceSyncState).set({ runRequestedAt: null }).where(paused);
+	return result.keys;
 }
 
 /**

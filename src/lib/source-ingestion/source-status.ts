@@ -20,10 +20,12 @@ import {
 	ne,
 	sql,
 } from "drizzle-orm";
+import { unionAll } from "drizzle-orm/pg-core";
 
 import type { Database } from "@/db/database-schema";
 import { countScreeningGrades, readScreeningProgress, screeningStatuses, type ScreeningCounts, type ScreeningStatus } from "@/lib/readings/screening";
 import { itemFilePublication } from "@/db/schema/source";
+import { itemReadingQueue } from "@/db/schema/readings";
 import { item } from "@/db/schema/tables/item";
 import { NATIVE_SOURCE_CONNECTION_KEY } from "@/lib/admin/constants";
 import { publicParentVisibility } from "@/lib/public-item-visibility";
@@ -544,6 +546,12 @@ export async function readSourceStatuses(
 	}));
 }
 
+const pendingSourceSearch = and(
+	isNotNull(outbox.sourceSyncRunId),
+	isNull(outbox.processedAt),
+	isNull(outbox.deadLetteredAt),
+);
+
 /** Search work queued by each source's runs that still have some waiting: all the events of those runs. */
 export async function readSearchProgress(database: Database): Promise<Record<string, SearchProgress>> {
 	const rows = await database
@@ -563,24 +571,19 @@ export async function readSearchProgress(database: Database): Promise<Record<str
 				database
 					.selectDistinct({ id: outbox.sourceSyncRunId })
 					.from(outbox)
-					.where(
-						and(
-							isNotNull(outbox.sourceSyncRunId),
-							isNull(outbox.processedAt),
-							isNull(outbox.deadLetteredAt),
-						),
-					),
+					.where(pendingSourceSearch),
 			),
 		)
 		.groupBy(sourceSyncRun.sourceConnectionKey);
 	return Object.fromEntries(rows.map(({ key, ...progress }) => [key, progress]));
 }
 
-/** Whether any source is importing or has search work waiting: cheap enough to ask every few seconds. */
+/** Whether an import, a reading due within a minute or a search update needs frequent reports. */
 export async function hasSourceActivity(database: Database, now = new Date()) {
+	const found = { active: sql`1` };
 	// A dead worker's lease on a source paused since is not work under way.
-	const [running] = await database
-		.select({ key: sourceSyncState.sourceConnectionKey })
+	const running = database
+		.select(found)
 		.from(sourceSyncState)
 		.innerJoin(sourceConnection, eq(sourceConnection.key, sourceSyncState.sourceConnectionKey))
 		.where(
@@ -589,25 +592,14 @@ export async function hasSourceActivity(database: Database, now = new Date()) {
 				gt(sourceSyncState.leaseExpiresAt, now),
 				eq(sourceConnection.status, "active"),
 			),
-		)
-		.limit(1);
-	if (running) return true;
+		);
 	// Records due to be read within the minute: screening reports its progress as often as an import does, and a read
 	// waiting out a long retry doesn't keep the reports frequent.
-	const reading = await database.execute(sql`SELECT 1 FROM "itemReadingQueue" WHERE "nextAttemptAt" <= now() + interval '1 minute' LIMIT 1`);
-	if (reading.rows.length) return true;
-	const [waiting] = await database
-		.select({ id: outbox.id })
-		.from(outbox)
-		.where(
-			and(
-				isNotNull(outbox.sourceSyncRunId),
-				isNull(outbox.processedAt),
-				isNull(outbox.deadLetteredAt),
-			),
-		)
-		.limit(1);
-	return waiting !== undefined;
+	const reading = database.select(found).from(itemReadingQueue)
+		.where(sql`${itemReadingQueue.nextAttemptAt} <= now() + interval '1 minute'`);
+	const waiting = database.select(found).from(outbox).where(pendingSourceSearch);
+	const rows = await unionAll(running, reading, waiting).limit(1).prepare("source_activity").execute();
+	return rows.length > 0;
 }
 
 /**
