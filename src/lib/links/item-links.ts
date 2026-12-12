@@ -1,9 +1,10 @@
-import { and, asc, eq, inArray, notExists, or, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, or, sql } from "drizzle-orm";
+import { unionAll } from "drizzle-orm/pg-core";
 
 import { replaceSourcePairs, type SourcePair } from "./source-pairs";
+import { matchesItemKeys, noHiddenTag, prepareSingleRecord } from "@/lib/public-item-visibility";
 import type { Database, DatabaseTransaction } from "@/db/database-schema";
 import { item } from "@/db/schema/tables/item";
-import { itemToTag } from "@/db/schema/tables/itemToTag";
 import {
 	itemLink,
 	type ItemLinkKind,
@@ -91,40 +92,27 @@ export async function getPublicItemLinksForKeys(
 ): Promise<Map<string, PublicItemLinks>> {
 	const result = new Map<string, PublicItemLinks>();
 	if (keys.length === 0) return result;
-	const hiddenTags = (options.hiddenTags ?? []).map((tag) => tag.toLowerCase());
-	const rows = await db
-		.select({
-			fromKey: itemLink.fromKey,
-			kind: itemLink.kind,
-			toKey: itemLink.toKey,
-			visibleKey: item.key,
-		})
-		.from(itemLink)
-		.innerJoin(
-			item,
-			or(
-				and(
-					inArray(itemLink.fromKey, [...keys]),
-					eq(item.key, itemLink.toKey),
-				),
-				and(
-					inArray(itemLink.toKey, [...keys]),
-					eq(item.key, itemLink.fromKey),
-				),
-			),
-		)
-		.where(and(
-			eq(item.deleted, 0),
-			hiddenTags.length ? notExists(db.select({ one: sql`1` }).from(itemToTag).where(and(
-				eq(itemToTag.itemKey, item.key),
-				inArray(sql`lower(${itemToTag.tagName})`, hiddenTags),
-			))) : undefined,
-		))
-		.orderBy(
-			asc(itemLink.createdAt),
-			asc(itemLink.fromKey),
-			asc(itemLink.toKey),
-		);
+	// Each direction follows its own index. When both ends are wanted the
+	// link contributes to both records, with visibility checked on the other end.
+	const edges = (outgoing: boolean) => db.select({
+		fromKey: itemLink.fromKey,
+		kind: itemLink.kind,
+		toKey: itemLink.toKey,
+		createdAt: itemLink.createdAt,
+		other: sql<string>`${outgoing ? itemLink.toKey : itemLink.fromKey}`.as("other"),
+	}).from(itemLink).where(matchesItemKeys(outgoing ? itemLink.fromKey : itemLink.toKey, keys));
+	const links = unionAll(edges(true), edges(false)).as("links");
+	const hiddenTags = options.hiddenTags ?? [];
+	const query = db.select({
+		fromKey: links.fromKey,
+		kind: links.kind,
+		toKey: links.toKey,
+		visibleKey: item.key,
+	}).from(links)
+		.innerJoin(item, eq(item.key, links.other))
+		.where(and(eq(item.deleted, 0), noHiddenTag(db, hiddenTags, item.key)))
+		.orderBy(asc(links.createdAt), asc(links.fromKey), asc(links.toKey));
+	const rows = await prepareSingleRecord(keys, `record_links_${hiddenTags.length}`, query);
 	const sets = new Map<
 		string,
 		{ cites: Set<string>; citedBy: Set<string>; related: Set<string> }

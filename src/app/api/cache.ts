@@ -1,6 +1,6 @@
 import { cache } from "react";
 import { getDatabase, getDatabaseForConfig } from "@/db";
-import { getItem, withoutFullText } from "./item/[key]/route";
+import { getItem } from "./item/[key]/route";
 import { and, eq, sql } from "drizzle-orm";
 import { outbox } from "@opendeved/evidence-library-core";
 import { isIndexOnly } from "@/lib/search-index/index-only";
@@ -107,13 +107,13 @@ async function readCachedPublicItem(key: string, _configRevision: string, _versi
 	"use cache";
 	cacheLife("max");
 	cacheTag(`item:${key}`, "library");
-	return withoutFullText(await getItem(key));
+	return getItem(key);
 }
 
 export const getCachedItemSmall = cache(async (key: string) => {
 	const config = await getLibraryConfig();
 	// Nothing tells an index-only library's cache that a load replaced a record, and reading the index is quick.
-	if (isIndexOnly(config)) return withoutFullText(await getItem(key));
+	if (isIndexOnly(config)) return getCachedItem(key);
 	return readCachedPublicItem(key, config.revision, await readItemVersion(key));
 });
 

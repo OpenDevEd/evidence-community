@@ -6,7 +6,7 @@ import { Suspense, type ReactNode } from "react";
 import { z } from "zod";
 
 import { getCachedCollections } from "@/app/api/cache";
-import { withCollectionsData, withoutFullText } from "@/app/api/item/[key]/route";
+import { withCollectionsData } from "@/app/api/item/[key]/route";
 import ItemPage from "@/components/features/newlib/ItemPage";
 import { getLibraryConfig } from "@/config/library-config/server";
 import { getDatabaseForConfig } from "@/db";
@@ -87,7 +87,7 @@ async function DraftPreview(props: Props) {
 	if (!item) return <PreviewMessage>After publishing, this record would be hidden from the public community.</PreviewMessage>;
 	return (
 		<LookOnly>
-			<ItemPage data={await withTopicNames(withoutFullText({ item }))} loading={false} />
+			<ItemPage data={await withTopicNames({ item })} loading={false} />
 		</LookOnly>
 	);
 }

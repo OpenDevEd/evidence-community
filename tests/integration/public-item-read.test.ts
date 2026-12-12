@@ -30,7 +30,7 @@ import { lookUpOpenAccess } from "@/lib/open-access-lookup";
 import { OpenAlexClient } from "@/lib/source-ingestion/openalex/client";
 import { publicationTestConfig } from "../fixtures/publication-config";
 import { getPublicItemLinksForKeys } from "@/lib/links/item-links";
-import { generateFullSearchProjectionPlans, readPublicItems } from "@/lib/search-index/projection";
+import { generateFullSearchProjectionPlans, publicItemFrom, readPublicItems } from "@/lib/search-index/projection";
 import { createNativeCollection } from "@/lib/admin/native-collection-service";
 import { createNativeItemDraft } from "@/lib/admin/native-item-service";
 
@@ -126,6 +126,7 @@ it("reads committed publications before indexing, and immediately respects edits
 		const root = await createNativeCollection(database, { name: "Root", parentCollection: null });
 		const child = await createNativeCollection(database, { name: "Child", parentCollection: root.key });
 		await createNativeCollection(database, { name: "Unrelated", parentCollection: null });
+		await client.query(`UPDATE item SET "fullTextPDF" = 'Stray text on a parent' WHERE key = 'PUBAAAAA'`);
 		await client.query('INSERT INTO "itemToCollection" ("itemKey", "collectionKey") VALUES ($1, $2)', ["PUBAAAAA", child.key]);
 		await client.query('INSERT INTO "itemInstitution" ("itemKey", "institutionName") VALUES (\'PUBAAAAA\', \'Learning Lab\')');
 		const response = await read("PUBAAAAA");
@@ -158,10 +159,19 @@ it("reads committed publications before indexing, and immediately respects edits
 		expect(publication.attachmentsData.map((attachment: { key: string }) => attachment.key)).toEqual(["CHILDDDD", "NTEPUBAA"]);
 		expect(JSON.stringify(publication)).not.toContain("Private note");
 		expect(publication.fullTextPDFs).toBeUndefined();
-		expect((await getItem("PUBAAAAA")).item?.fullTextPDFs).toEqual([{ key: "CHILDDDD", fullTextPDF: [{ page: 1, text: "Published PDF text" }] }]);
+		expect(publication).not.toHaveProperty("fullTextPDF");
+		expect(batch[0]).not.toHaveProperty("fullTextPDFs");
+		expect((await getItem("PUBAAAAA")).item).not.toHaveProperty("fullTextPDFs");
+		const indexedPages = async (fullText: boolean) => {
+			const library = { ...config, search: { ...config.search, fullText } };
+			for await (const plan of generateFullSearchProjectionPlans(database, library)) {
+				const record = plan.documents.find(row => row.key === "PUBAAAAA");
+				if (record) return publicItemFrom(record, library)?.fullTextPDFs;
+			}
+		};
+		expect(await indexedPages(true)).toEqual([{ key: "CHILDDDD", fullTextPDF: [{ page: 1, text: "Published PDF text" }] }]);
 		// Without full-text search the page text is not indexed; page numbers still mark the PDF.
-		const withoutFullTextSearch = await readPublicItems(database, ["PUBAAAAA"], { ...config, search: { ...config.search, fullText: false } });
-		expect(withoutFullTextSearch.map(record => record.fullTextPDFs)).toEqual([[{ key: "CHILDDDD", fullTextPDF: [{ page: 1 }] }]]);
+		expect(await indexedPages(false)).toEqual([{ key: "CHILDDDD", fullTextPDF: [{ page: 1 }] }]);
 		expect(response.headers.get("cache-control")).toBe("no-store");
 		await client.query(`UPDATE item SET "DOI" = '10.5555/conflicting-parent' WHERE key = 'PUBAAAAA'`);
 		expect((await (await read("PUBAAAAA")).json()).item.DOI).toBeNull();
@@ -175,6 +185,10 @@ it("reads committed publications before indexing, and immediately respects edits
 		await database.transaction(async tx => {
 			expect(await publicKeys(config, tx, ["PUBAAAAA"])).toEqual(["PUBAAAAA"]);
 			expect(await publicKeys(changed, tx, ["PUBAAAAA"])).toEqual([]);
+			const related = async (tag: string) =>
+				(await getPublicItemLinksForKeys(tx, ["PUBAAAAA"], { hiddenTags: [tag] })).get("PUBAAAAA")?.related ?? [];
+			expect(await related("Hidden")).toEqual([]);
+			expect(await related("education")).toEqual(["HIDDENNN"]);
 			expect((await getPublicItemCard(tx, "PUBAAAAA", config))?.DOI).toBe("10.5555/childddd");
 			changed.content.tags.hidden = ["_r:doi"];
 			expect((await getPublicItemCard(tx, "PUBAAAAA", changed))?.DOI).toBeNull();
@@ -348,6 +362,10 @@ it("indexes the higher of the library's citation count and OpenAlex's, which the
 
 		const indexed = [];
 		for await (const plan of generateFullSearchProjectionPlans(database, config)) indexed.push(...plan.documents);
+		// A batch containing both ends must report the link in both directions.
+		const links = new Map(indexed.map(document => [document.key, document.links]));
+		expect(links.get("LIBCITED")).toMatchObject({ citedBy: ["CITINGAA", "CITINGBB"] });
+		expect(links.get("CITINGBB")).toMatchObject({ cites: ["LIBCITED"] });
 		expect(Object.fromEntries(indexed.map((document) => [document.key, document.citationCount]))).toMatchObject({
 			LIBCITED: 2,
 			ALXCITED: 40,

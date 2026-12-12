@@ -1,9 +1,10 @@
-import { and, asc, eq, inArray, ne } from "drizzle-orm";
+import { and, asc, eq, ne } from "drizzle-orm";
 
 import type { Database, DatabaseTransaction } from "@/db/database-schema";
 import { itemSourceLink, sourceConnection } from "@/db/schema/source";
 import { NATIVE_SOURCE_CONNECTION_KEY } from "@/lib/admin/constants";
 import { chunkValues } from "@/lib/chunk-values";
+import { matchesItemKeys } from "@/lib/public-item-visibility";
 import { isOpenAlexWorkProvider } from "@/lib/source-providers";
 
 /**
@@ -22,8 +23,9 @@ export async function readItemSources(
 			.select({ itemKey: itemSourceLink.itemKey, source: itemSourceLink.sourceConnectionKey, provider: sourceConnection.provider, recordKey: itemSourceLink.sourceRecordKey, remoteDeleted: itemSourceLink.remoteDeleted, status: sourceConnection.status })
 			.from(itemSourceLink)
 			.innerJoin(sourceConnection, eq(sourceConnection.key, itemSourceLink.sourceConnectionKey))
-			.where(and(inArray(itemSourceLink.itemKey, chunk), ne(sourceConnection.key, NATIVE_SOURCE_CONNECTION_KEY)))
-			.orderBy(asc(itemSourceLink.itemKey), asc(itemSourceLink.sourceConnectionKey));
+			.where(and(matchesItemKeys(itemSourceLink.itemKey, chunk), ne(sourceConnection.key, NATIVE_SOURCE_CONNECTION_KEY)))
+			.orderBy(asc(itemSourceLink.itemKey), asc(itemSourceLink.sourceConnectionKey))
+			.prepare("record_sources").execute();
 		for (const row of rows) {
 			if (!row.remoteDeleted && row.status !== "removed") sources.set(row.itemKey, [...(sources.get(row.itemKey) ?? []), row.source]);
 			// The work a record is stays when its source is removed or no longer finds it, as the record does.

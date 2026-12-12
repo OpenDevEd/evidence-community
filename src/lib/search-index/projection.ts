@@ -6,7 +6,7 @@ import {
 	isPublicTopLevelItem,
 	LIBRARY_OWNED_PAYLOAD_FIELDS,
 } from "@/lib/admin/item-fields";
-import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, getTableColumns, inArray, isNull, sql } from "drizzle-orm";
 
 import type { Database } from "@/db/database-schema";
 import {
@@ -22,7 +22,8 @@ import {
 	institutionNameKey,
 } from "@/config/library-config/institutions";
 import { itemToCollection } from "@/db/schema/tables/itemToCollection";
-import { itemToTag } from "@/db/schema/tables/itemToTag";
+import { readItemTags } from "@/lib/item-tags";
+import { matchesItemKeys } from "@/lib/public-item-visibility";
 import { itemReading } from "@/db/schema/readings";
 import { studyReadingOf } from "@/lib/readings/reading";
 import { SURE, UNCERTAIN } from "@/lib/readings/study-types";
@@ -78,6 +79,10 @@ type CollectionRow = Pick<
 	"key" | "parentCollection" | "deleted"
 >;
 type ItemRow = typeof item.$inferSelect;
+type RecordContent = "full" | "metadata";
+// Keep the row shape and the PDF indicators without transferring extracted pages to the web process.
+const columns = getTableColumns(item);
+const metadataColumns = { ...columns, fullTextPDF: sql<null>`null` };
 type SearchProjectionDatabase = Pick<Database | DatabaseTransaction, "select">;
 
 /**
@@ -176,6 +181,20 @@ function fullTextPages(value: string | null) {
 	return pages.length > 0 ? pages : [{ page: 1, text: value.trim() }];
 }
 
+// A search document still needs page numbers when full-text search is off.
+// In a metadata response even those are omitted.
+function projectedText(children: ItemRow[], filesHidden: boolean, content: RecordContent, fullText: boolean) {
+	if (content === "metadata") return {};
+	const fullTextPDFs = children
+		.filter(child => child.deleted !== 1 && shownFile(child, filesHidden))
+		.map(child => {
+			const pages = fullTextPages(child.fullTextPDF);
+			return { key: child.key, fullTextPDF: fullText ? pages : pages.map(({ page }) => ({ page })) };
+		})
+		.filter(entry => entry.fullTextPDF.length > 0);
+	return { fullTextPDFs };
+}
+
 function jsonValue(value: unknown): unknown {
 	if (value instanceof Date) return value.toISOString();
 	if (Array.isArray(value)) return value.map(jsonValue);
@@ -196,11 +215,11 @@ function institutionNamesByItem(
 	rows: readonly { itemKey: string; institutionName: string }[],
 ) {
 	const names = new Map<string, string[]>();
-	for (const row of rows)
-		names.set(row.itemKey, [
-			...(names.get(row.itemKey) ?? []),
-			row.institutionName,
-		]);
+	for (const row of rows) {
+		const list = names.get(row.itemKey);
+		if (list) list.push(row.institutionName);
+		else names.set(row.itemKey, [row.institutionName]);
+	}
 	return (itemKey: string) => names.get(itemKey) ?? [];
 }
 
@@ -245,18 +264,16 @@ function readablePdf(hidden: boolean, children: readonly ItemRow[], tagsOf: (chi
 /** A record made here is open access by its licence and who may get its files; any other is looked up. */
 const openAccessFor = (parent: ItemRow, lookedUp: () => boolean | null | undefined) => ownOpenAccess(parent) ?? lookedUp();
 
+/** Keep the extracted text of attachments in the separate search field only. */
 export function cleanRow(row: ItemRow) {
-	return Object.fromEntries(
-		Object.entries(row)
-			.filter(
-				([field, value]) =>
-					!LIBRARY_OWNED_PAYLOAD_FIELDS.has(field) &&
-					value !== null &&
-					value !== undefined &&
-					value !== "",
-			)
-			.map(([key, value]) => [key, jsonValue(value)]),
-	);
+	const fields: [string, unknown][] = [];
+	for (const field of Object.keys(row) as (keyof ItemRow)[]) {
+		const value = row[field];
+		if (value == null || value === "" || LIBRARY_OWNED_PAYLOAD_FIELDS.has(field)) continue;
+		if (field === "fullTextPDF") continue;
+		fields.push([field, jsonValue(value)]);
+	}
+	return Object.fromEntries(fields);
 }
 
 const NON_METADATA_SEARCH_FIELDS = new Set([
@@ -273,26 +290,23 @@ const NON_METADATA_SEARCH_FIELDS = new Set([
 	"updatedAt",
 ]);
 
-function searchableValues(value: unknown): string[] {
-	if (typeof value === "string") return value.trim() ? [value.trim()] : [];
-	if (typeof value === "number" || typeof value === "boolean") {
-		return [String(value)];
+function addSearchableValues(values: Set<string>, value: unknown) {
+	if (typeof value === "string") {
+		const text = value.trim();
+		if (text) values.add(text);
+	} else if (typeof value === "number" || typeof value === "boolean") {
+		values.add(String(value));
+	} else if (value && typeof value === "object") {
+		for (const child of Array.isArray(value) ? value : Object.values(value)) addSearchableValues(values, child);
 	}
-	if (Array.isArray(value)) return value.flatMap(searchableValues);
-	if (value && typeof value === "object") {
-		return Object.values(value).flatMap(searchableValues);
-	}
-	return [];
 }
 
-export function metadataSearchValues(row: ItemRow) {
-	return uniqueSorted(
-		Object.entries(cleanRow(row)).flatMap(([field, value]) =>
-			NON_METADATA_SEARCH_FIELDS.has(field)
-				? []
-				: searchableValues(value),
-		),
-	);
+export function metadataSearchValues(fields: ReturnType<typeof cleanRow>) {
+	const values = new Set<string>();
+	for (const [field, value] of Object.entries(fields)) {
+		if (!NON_METADATA_SEARCH_FIELDS.has(field)) addSearchableValues(values, value);
+	}
+	return [...values].sort();
 }
 
 export async function resolveTopLevelItemKeys(
@@ -351,22 +365,16 @@ export async function resolveTopLevelItemKeys(
 	);
 }
 
-async function buildSearchProjectionPlanForKeys(
-	database: SearchProjectionDatabase,
-	config: LibraryServerConfig,
-	topLevelKeys: readonly string[],
-	collections: readonly CollectionRow[],
-	catalogDatabase?: Database,
-): Promise<SearchProjectionPlan> {
-	const hiddenTags = config.content.tags.hidden;
-	const publication = config.services.publication;
-	if (topLevelKeys.length === 0) {
-		return { deleteKeys: [], documents: [] };
-	}
-
+async function readProjectionRows(database: SearchProjectionDatabase, topLevelKeys: readonly string[], content: RecordContent) {
+	const fields = content === "metadata" ? metadataColumns : columns;
 	const itemRows = await database
 		.select({
-			item,
+			item: metadataColumns,
+			reading: {
+				screenedOut: itemReading.screenedOut, studyType: itemReading.studyType,
+				typeConfidence: itemReading.typeConfidence, typedBy: itemReading.typedBy,
+				input: itemReading.input, contentHash: itemReading.contentHash,
+			},
 			provider: sourceConnection.provider,
 			sourceExternalScopeKey: sourceConnection.externalScopeKey,
 		})
@@ -375,86 +383,79 @@ async function buildSearchProjectionPlanForKeys(
 			sourceConnection,
 			eq(item.sourceConnectionKey, sourceConnection.key),
 		)
-		.where(inArray(item.key, topLevelKeys))
-		.orderBy(asc(item.key));
-	const readings = new Map(
-		(await database
-			.select({
-				key: itemReading.itemKey, screenedOut: itemReading.screenedOut, studyType: itemReading.studyType,
-				typeConfidence: itemReading.typeConfidence, typedBy: itemReading.typedBy, input: itemReading.input, contentHash: itemReading.contentHash,
-			})
-			.from(itemReading)
-			.where(inArray(itemReading.itemKey, topLevelKeys)))
-			.map((row) => [row.key, row]),
-	);
+		.leftJoin(itemReading, eq(itemReading.itemKey, item.key))
+		.where(matchesItemKeys(item.key, topLevelKeys))
+		.orderBy(asc(item.key))
+		.prepare("projection_parents").execute();
 	// A record its sources screen out leaves the index, and comes back if a grade or source lets it in again.
 	const activeParents = itemRows.filter(
-		(row) => isPublicTopLevelItem(row.item) && row.item.deleted !== 1 && !readings.get(row.item.key)?.screenedOut,
+		(row) => isPublicTopLevelItem(row.item) && row.item.deleted !== 1 && !row.reading?.screenedOut,
 	);
-	const activeParentKeys = activeParents.map(({ item }) => item.key);
-	const children =
-		activeParentKeys.length > 0
-			? await database
-					.select()
-					.from(item)
-					.where(inArray(item.parentItem, activeParentKeys))
-					.orderBy(asc(item.key))
-			: [];
-	const allDocumentItemKeys = [
-		...activeParentKeys,
-		...children.map((child) => child.key),
-	];
-	const [tagRows, membershipRows, institutionRows, identifiersByItem] =
-		allDocumentItemKeys.length > 0
-			? await Promise.all([
-					database
-						.select()
-						.from(itemToTag)
-						.where(inArray(itemToTag.itemKey, allDocumentItemKeys))
-						.orderBy(
-							asc(itemToTag.itemKey),
-							asc(itemToTag.tagName),
-						),
-					database
-						.select()
-						.from(itemToCollection)
-						.where(
-							inArray(itemToCollection.itemKey, activeParentKeys),
-						)
-						.orderBy(
-							asc(itemToCollection.itemKey),
-							asc(itemToCollection.collectionKey),
-						),
-					database
-						.select()
-						.from(itemInstitution)
-						.where(
-							inArray(itemInstitution.itemKey, activeParentKeys),
-						)
-						.orderBy(
-							asc(itemInstitution.itemKey),
-							asc(itemInstitution.institutionName),
-						),
-					readPublicIdentifiers(
-						database,
-						activeParents.map(({ item }) => item),
-						publication,
-					),
-				])
-			: [[], [], [], new Map()];
+	const activeParentKeys = activeParents.map(row => row.item.key);
+	const children = activeParentKeys.length ? await database.select(fields)
+		.from(item)
+		.where(matchesItemKeys(item.parentItem, activeParentKeys))
+		.orderBy(asc(item.key))
+		.prepare(`projection_children_${content}`).execute() : [];
+	const recordKeys = new Set(itemRows.filter(row => row.item.parentItem === null).map(row => row.item.key));
+	return { activeParents, activeParentKeys, children, recordKeys };
+}
 
-	const tagsByItem = new Map<string, string[]>();
-	for (const row of tagRows) {
-		const tags = tagsByItem.get(row.itemKey) ?? [];
-		tags.push(row.tagName);
-		tagsByItem.set(row.itemKey, tags);
-	}
-	const collectionsByItem = new Map<string, string[]>();
-	for (const row of membershipRows) {
-		const keys = collectionsByItem.get(row.itemKey) ?? [];
-		keys.push(row.collectionKey);
-		collectionsByItem.set(row.itemKey, keys);
-	}
+async function readMemberships(database: DatabaseTransaction, keys: readonly string[], catalog?: readonly CollectionRow[]) {
+	const memberships = await database
+		.select({ itemKey: itemToCollection.itemKey, collectionKey: itemToCollection.collectionKey })
+		.from(itemToCollection)
+		.where(matchesItemKeys(itemToCollection.itemKey, keys))
+		.prepare("projection_collections").execute();
+	const byItem = Map.groupBy(memberships, row => row.itemKey);
+	// The indexer has the catalog already. For a public request follow only
+	// the memberships we just read, and skip the tree entirely if there are none.
+	const collections = catalog ?? await readAncestors(database, memberships.map(row => row.collectionKey));
+	const byKey = new Map(collections.map(row => [row.key, row]));
+	return (key: string) => {
+		const direct = uniqueSorted((byItem.get(key) ?? []).map(row => row.collectionKey));
+		return { collections: direct, collectionsAncestry: collectionAncestry(direct, byKey) };
+	};
+}
+
+async function readAncestors(database: DatabaseTransaction, keys: string[]) {
+	if (!keys.length) return [];
+	const { rows } = await database.execute<CollectionRow>(sql`
+		WITH RECURSIVE ancestors AS (
+			SELECT key, "parentCollection", deleted FROM ${collection}
+			WHERE ${matchesItemKeys(collection.key, [...new Set(keys)])}
+			UNION
+			SELECT parent.key, parent."parentCollection", parent.deleted
+			FROM ${collection} parent
+			JOIN ancestors child ON parent.key = child."parentCollection"
+		)
+		SELECT * FROM ancestors
+	`);
+	return rows;
+}
+
+async function buildSearchProjectionPlanForKeys(
+	database: DatabaseTransaction,
+	config: LibraryServerConfig,
+	topLevelKeys: readonly string[],
+	index?: { catalogDatabase: Database; collections: readonly CollectionRow[] },
+): Promise<SearchProjectionPlan> {
+	if (!topLevelKeys.length) return { deleteKeys: [], documents: [] };
+	// Only the indexer needs to read and split the text of PDF attachments.
+	const content = index ? "full" : "metadata";
+	const hiddenTags = config.content.tags.hidden;
+	const { activeParents, activeParentKeys, children, recordKeys } = await readProjectionRows(database, topLevelKeys, content);
+	if (!activeParentKeys.length) return projectionPlan(topLevelKeys, recordKeys, []);
+	const records = activeParents.map(row => row.item);
+	const [tagsByItem, membershipsOf, institutionRows, identifiersByItem] = await Promise.all([
+		readItemTags(database, [...activeParentKeys, ...children.map(child => child.key)]),
+		readMemberships(database, activeParentKeys, index?.collections),
+		database.select().from(itemInstitution)
+			.where(matchesItemKeys(itemInstitution.itemKey, activeParentKeys))
+			.orderBy(asc(itemInstitution.itemKey), asc(itemInstitution.institutionName))
+			.prepare("projection_institutions").execute(),
+		readPublicIdentifiers(database, records, config.services.publication),
+	]);
 	// The record's own institutions, and those plus its authors' affiliations.
 	const institutionsOf = institutionNamesByItem(
 		institutionRows.filter((row) => row.source === "record"),
@@ -467,24 +468,17 @@ async function buildSearchProjectionPlanForKeys(
 	const [linksByItem, citationMetricsByItem, openAccessOf, { sourcesOf, workOf }] = await Promise.all([
 		getPublicItemLinksForKeys(database, activeParentKeys, { hiddenTags }),
 		getSourceCitationMetricsForKeys(database, activeParentKeys),
-		readOpenAccess(database, activeParentKeys),
+		readOpenAccess(database, { records }),
 		readItemSources(database, activeParentKeys),
 	]);
-	const childrenByParent = new Map<string, ItemRow[]>();
-	for (const child of children) {
-		if (!child.parentItem) continue;
-		const siblings = childrenByParent.get(child.parentItem) ?? [];
-		siblings.push(child);
-		childrenByParent.set(child.parentItem, siblings);
-	}
-	const collectionsByKey = new Map(collections.map((row) => [row.key, row]));
+	const childrenByParent = Map.groupBy(children, child => child.parentItem);
 	const directTopicIds = uniqueSorted(
 		activeParents.flatMap(({ item: parent }) => parent.topics),
 	);
 	const topicNodes =
-		config.topics.enabled && catalogDatabase && directTopicIds.length > 0
+		config.topics.enabled && index && directTopicIds.length > 0
 			? await resolveTopicAncestry(directTopicIds, {
-					database: catalogDatabase,
+					database: index.catalogDatabase,
 					config,
 				})
 			: [];
@@ -504,10 +498,7 @@ async function buildSearchProjectionPlanForKeys(
 	};
 
 	const documents = activeParents.map(
-		({ item: parent, provider, sourceExternalScopeKey }) => {
-			const directCollections = uniqueSorted(
-				collectionsByItem.get(parent.key) ?? [],
-			);
+		({ item: parent, reading, provider, sourceExternalScopeKey }) => {
 			const parentChildren = childrenByParent.get(parent.key) ?? [];
 			const citationMetrics = citationMetricsByItem.get(parent.key) ?? [];
 			const links = linksByItem.get(parent.key) ?? {
@@ -515,26 +506,12 @@ async function buildSearchProjectionPlanForKeys(
 				citedBy: [],
 				related: [],
 			};
+			const fields = cleanRow(parent);
 			const attachments = parentChildren.map((child) => ({
-				...cleanRow({
-					...child,
-					fullTextPDF: null,
-				}),
+				...cleanRow(child),
 				tags: uniqueSorted(tagsByItem.get(child.key) ?? []),
 			}));
-			// Without full-text search nothing can reach the page text, so only
-			// page numbers are indexed: they still mark records with a PDF. Files a record
-			// keeps from readers index none of their text either.
 			const filesHidden = filesHiddenFor(parent);
-			const fullTextPDFs = parentChildren
-				.filter((child) => child.deleted !== 1 && shownFile(child, filesHidden))
-				.map((child) => ({
-					key: child.key,
-					fullTextPDF: config.search.fullText
-						? fullTextPages(child.fullTextPDF)
-						: fullTextPages(child.fullTextPDF).map(({ page }) => ({ page })),
-				}))
-				.filter((entry) => entry.fullTextPDF.length > 0);
 			const publicationIdentifiers = identifiersByItem.get(parent.key);
 			const doi = resolvePublicDoi({
 				DOI: parent.DOI, extra: parent.extra,
@@ -545,7 +522,7 @@ async function buildSearchProjectionPlanForKeys(
 			}, hiddenTags);
 
 			return {
-				...cleanRow(parent),
+				...fields,
 				DOI: doi,
 				// A stored PDF or a linked one: the AI can read either, even
 				// when no text was extracted. The library's hidden tags always
@@ -560,16 +537,12 @@ async function buildSearchProjectionPlanForKeys(
 					links.citedBy.length,
 					...citationMetrics.map((metric) => metric.citedByCount ?? 0),
 				),
-				collections: directCollections,
-				collectionsAncestry: collectionAncestry(
-					directCollections,
-					collectionsByKey,
-				),
+				...membershipsOf(parent.key),
 				country: resolveCountryFocus(parent),
 				authorCountry: authorCountriesOf(parent.key),
 				deleted: parent.deleted ?? 0,
 				fullNames: creatorNames(parent.creators),
-				fullTextPDFs,
+				...projectedText(parentChildren, filesHidden, content, config.search.fullText),
 				institution: institutionsOf(parent.key),
 				// A name on the record and on an author is one facet value.
 				[INSTITUTION_FILTER_FIELD]: [
@@ -586,7 +559,7 @@ async function buildSearchProjectionPlanForKeys(
 				licence: parent.licence,
 				// Who may get its files, which decides whether readers see them (`filesHiddenFor`) when it is read.
 				fileAccess: parent.fileAccess,
-				metadataSearch: metadataSearchValues(parent),
+				metadataSearch: metadataSearchValues(fields),
 				// A record made here is open access by its own licence and who may get its files; any other is looked up.
 				openAccess: openAccessFor(parent, () => openAccessOf(parent.key, doi)),
 				openalexId: workOf(parent.key),
@@ -597,7 +570,7 @@ async function buildSearchProjectionPlanForKeys(
 				...(publicationIdentifiers ? { publicationIdentifiers } : {}),
 				revision: parent.revision,
 				// What kind of work it is, once read: filtered and counted by `studyType`, shown from `reading`.
-				...readingFields(readings.get(parent.key), parent),
+				...readingFields(reading ?? undefined, parent),
 				sourceConnectionKey: parent.sourceConnectionKey,
 				sourceExternalScopeKey,
 				sourceRecordKey: parent.sourceRecordKey,
@@ -606,9 +579,12 @@ async function buildSearchProjectionPlanForKeys(
 			} satisfies ItemSearchDocument;
 		},
 	);
+	return projectionPlan(topLevelKeys, recordKeys, documents);
+}
+
+function projectionPlan(topLevelKeys: readonly string[], recordKeys: Set<string>, documents: ItemSearchDocument[]) {
 	const documentKeys = new Set(documents.map((document) => document.key));
 	const deleteKeys = topLevelKeys.filter((key) => !documentKeys.has(key));
-	const recordKeys = new Set(itemRows.filter((row) => row.item.parentItem === null).map((row) => row.item.key));
 	return {
 		deleteKeys,
 		documents,
@@ -633,8 +609,7 @@ async function* plansForKeys(
 					transaction,
 					config,
 					keyChunk,
-					collections,
-					database,
+					{ catalogDatabase: database, collections },
 				),
 		);
 	}
@@ -748,29 +723,7 @@ export async function projectPublicItems(
 	keys: readonly string[],
 	config: LibraryServerConfig,
 ): Promise<Item[]> {
-	const { rows: collections } =
-		await transaction.execute<CollectionRow>(sql`
-	WITH RECURSIVE ancestors AS (
-		SELECT current.key, current."parentCollection", current.deleted
-		FROM ${collection} current
-		JOIN ${itemToCollection} membership ON membership."collectionKey" = current.key
-		WHERE membership."itemKey" IN (${sql.join(
-			keys.map((key) => sql`${key}`),
-			sql`, `,
-		)})
-		UNION
-		SELECT parent.key, parent."parentCollection", parent.deleted
-		FROM ${collection} parent
-		JOIN ancestors child ON parent.key = child."parentCollection"
-	)
-	SELECT * FROM ancestors
-`);
-	const plan = await buildSearchProjectionPlanForKeys(
-		transaction,
-		config,
-		keys,
-		collections,
-	);
+	const plan = await buildSearchProjectionPlanForKeys(transaction, config, keys);
 	const documents = new Map(
 		plan.documents.map((document) => [document.key, document]),
 	);
@@ -789,11 +742,9 @@ export function publicItemFrom(document: Pick<ItemSearchDocument, "tags">, confi
 	// Read before the files readers can't have are taken out.
 	result.heldPdf = heldPdf(result, rules);
 	result.attachmentsData = filterPublicAttachments(result, rules);
-	const attachmentKeys = new Set(
-		result.attachmentsData?.map((attachment) => attachment.key),
-	);
-	result.fullTextPDFs = result.fullTextPDFs?.filter(
-		(attachment) => attachmentKeys.has(attachment.key),
-	);
+	if (result.fullTextPDFs) {
+		const attachmentKeys = new Set(result.attachmentsData?.map((attachment) => attachment.key));
+		result.fullTextPDFs = result.fullTextPDFs.filter(attachment => attachmentKeys.has(attachment.key));
+	}
 	return result;
 }

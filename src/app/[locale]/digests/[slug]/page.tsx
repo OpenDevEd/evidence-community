@@ -62,7 +62,7 @@ async function readEditionCards(db: Database, config: LibraryServerConfig, keys:
   const onPage = new Set(keys);
   // Each card keeps what a result card keeps of its files, so it shows its PDF's first page.
   const rules = publicTagRules(config);
-  const cards = items.filter(item => onPage.has(item.key)).map(({fullTextPDFs: _text, ...card}) => toLightweightItem(card, rules));
+  const cards = items.filter(item => onPage.has(item.key)).map(card => toLightweightItem(card, rules));
   return {
     cards,
     cited: Object.fromEntries(items.map(item => [item.key, {openAccess: item.openAccess}])),
