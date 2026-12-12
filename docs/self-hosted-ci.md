@@ -134,16 +134,17 @@ Other pull requests use two light runners and one runtime runner:
   run (02:23 UTC, which runs this job alone) and a dispatched run it runs everything: both libraries, every
   browser spec and the publication interface, with the Indigo browser suite in the
   background while the Amber checks run. A failed nightly run reopens or opens
-  "[EL-15] Nightly CI fails on main". The database integration tests run beside
-  it against their own PostgreSQL container. Vitest migrates a fresh database once
+  "[EL-15] Nightly CI fails on main". The integration tests run alongside acceptance
+  in a disposable PostgreSQL container with a 2 GiB tmpfs for its data.
+  Vitest migrates a fresh database once
   per run and clones it for each case. The deployment checks (the repository
   Compose stack and a root-owned config) run on `main` and on pull requests that
   change a deployment file.
 
 The aggregate `CI` job records the tree a passing pull request run tested as an
-artifact named `ci-passed-<tree>`. A push to `main` whose tree matches skips the
-static checks and unit tests and still runs the full runtime suite, whose success
-publishes the runtime image.
+artifact named `ci-passed-<tree>`. A push to `main` with a verified match reuses
+static, unit and integration results. Missing or unverifiable results run again.
+The full acceptance suite still runs on both libraries before publication.
 
 Each runner user keeps its last two installed dependency trees under
 `~/.cache/evidence-library-install`, keyed by Node's version and the Git

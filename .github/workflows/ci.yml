@@ -25,8 +25,8 @@ concurrency:
 
 jobs:
   # A pull request run tests the merge result. When it passed, it records the
-  # tree it tested. A push whose tree matches skips the static checks and unit
-  # tests; the runtime job still runs the full suite.
+  # tree it tested. A matching push reuses static, unit and integration results.
+  # Only acceptance has a smaller scope on pull requests.
   tested:
     name: Tested tree
     # A larger PR cannot consist of the four allowlisted files. Let its jobs start immediately.
@@ -189,6 +189,7 @@ jobs:
     timeout-minutes: 45
     env:
       EVIDENCE_LIBRARY_ACCEPTANCE_SCOPE: ${{ github.event_name == 'pull_request' && 'smoke' || 'full' }}
+      REUSE_INTEGRATION: ${{ needs.tested.outputs.passed == 'true' }}
       # The public suites flake above four. On the 8-vCPU guest the admin suite takes the same
       # time and CPU with four workers as with eight.
       PLAYWRIGHT_WORKERS: "4"
@@ -208,6 +209,7 @@ jobs:
       # random port can collide with another job's. The integration database takes a port
       # the guest reports free, and tries another if a job takes it first.
       - name: Start the integration database
+        if: env.REUSE_INTEGRATION != 'true'
         run: |
           set -euo pipefail
           # A job that died before its cleanup leaves its database holding a port. This Docker
@@ -217,7 +219,9 @@ jobs:
           echo "INTEGRATION_DB_CONTAINER=$name" >> "$GITHUB_ENV"
           for attempt in 1 2 3 4 5; do
             port="$(node -e 'const s=require("net").createServer().listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})')"
-            if docker run -d --name "$name" -e POSTGRES_PASSWORD=integration -p "127.0.0.1:$port:5432" \
+            # Only this disposable database clones a schema for every test case.
+            if docker run -d --name "$name" --tmpfs /var/lib/postgresql/data:rw,size=2g \
+              -e POSTGRES_PASSWORD=integration -p "127.0.0.1:$port:5432" \
               --health-cmd "pg_isready -U postgres" --health-interval 2s --health-retries 30 pgvector/pgvector:pg17 > /dev/null; then
               break
             fi
@@ -265,9 +269,13 @@ jobs:
 
       - name: Run end-to-end and integration tests
         run: |
+          if [[ "$REUSE_INTEGRATION" == true ]]; then
+            echo "The pull request passed integration on this tree. Running full acceptance."
+            exec npm run test:acceptance
+          fi
           # The integration tests need only their own database, so they run
           # beside the acceptance suite instead of holding a second runner.
-          DATABASE_URL_POST="$INTEGRATION_DATABASE_URL" npm run test:integration \
+          DATABASE_URL_POST="${INTEGRATION_DATABASE_URL:?}" npm run test:integration \
             > "$RUNNER_TEMP/integration.log" 2>&1 &
           integration=$!
           acceptance_status=0
@@ -297,8 +305,8 @@ jobs:
           retention-days: 7
 
       - name: Remove the integration database
-        if: always()
-        run: docker rm -fv "${INTEGRATION_DB_CONTAINER:-}" > /dev/null 2>&1 || true
+        if: always() && env.INTEGRATION_DB_CONTAINER != ''
+        run: docker rm -fv "$INTEGRATION_DB_CONTAINER" > /dev/null 2>&1 || true
 
   ci:
     name: CI
@@ -332,7 +340,7 @@ jobs:
             test "$RUNTIME" = skipped
             exit 0
           elif [ "$TESTED" = true ]; then
-            echo "A pull request run already passed the static checks and unit tests on this tree."
+            echo "A pull request run already passed the static checks, unit and integration tests on this tree."
           elif [ "$GITHUB_EVENT_NAME" = schedule ]; then
             echo "The nightly run checks what changes without a commit, so it runs the runtime job alone."
           else
