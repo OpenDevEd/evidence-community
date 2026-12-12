@@ -38,6 +38,7 @@ jobs:
     permissions:
       actions: read
       contents: read
+      pull-requests: read
     outputs:
       passed: ${{ steps.lookup.outputs.passed }}
       instructions_only: ${{ steps.instructions.outputs.only }}
@@ -54,16 +55,22 @@ jobs:
           # Any lookup failure runs the full suite.
           passed=false
           tree="$(curl -fsS -H "$auth" "$api/git/commits/$GITHUB_SHA" | jq -r .tree.sha)" || tree=""
+          # A matching artifact name alone cannot identify who tested the tree.
+          # The merged PR also supplies the original head for squash merges.
+          head="$(curl -fsS -H "$auth" "$api/commits/$GITHUB_SHA/pulls" |
+            jq -er --arg sha "$GITHUB_SHA" --arg branch "$GITHUB_REF_NAME" \
+              '.[] | select(.merged_at and .merge_commit_sha == $sha and .base.ref == $branch) | .head.sha // empty')" || head=""
           runs=""
-          if [ -n "$tree" ]; then
+          if [[ "$tree" =~ ^[0-9a-f]{40}$ && "$head" =~ ^[0-9a-f]{40}$ ]]; then
             runs="$(curl -fsS -H "$auth" "$api/actions/artifacts?name=ci-passed-$tree" \
               | jq -r '.artifacts[] | select(.expired | not) | .workflow_run.id')" || runs=""
           fi
           # Only a successful pull request run of this workflow from this
           # repository counts. A fork could upload the same artifact name.
           for run in $runs; do
-            if curl -fsS -H "$auth" "$api/actions/runs/$run" | jq -e --arg repository "$GITHUB_REPOSITORY" \
-              '.path == ".github/workflows/ci.yml" and .event == "pull_request" and .conclusion == "success" and .head_repository.full_name == $repository' > /dev/null; then
+            if curl -fsS -H "$auth" "$api/actions/runs/$run" | jq -e --arg repository "$GITHUB_REPOSITORY" --arg head "$head" \
+              '.path == ".github/workflows/ci.yml" and .event == "pull_request" and .conclusion == "success"
+                and .head_sha == $head and .head_repository.full_name == $repository' > /dev/null; then
               passed=true
               echo "Pull request run $run already passed tree $tree."
               break
@@ -204,6 +211,11 @@ jobs:
       - name: Install Chromium
         run: ./node_modules/.bin/playwright install chromium
 
+      # A cancelled run can leave its tmpfs and port occupied. This Docker
+      # serves only this runner, which runs one job at a time.
+      - name: Remove abandoned integration databases
+        run: docker ps -aq --filter "name=^integration-db-" | xargs -r docker rm -fv > /dev/null
+
       # Each runtime runner has its own rootless Docker, and each daemon hands out host ports
       # from the same range without knowing the others' bindings, so a service container's
       # random port can collide with another job's. The integration database takes a port
@@ -212,9 +224,6 @@ jobs:
         if: env.REUSE_INTEGRATION != 'true'
         run: |
           set -euo pipefail
-          # A job that died before its cleanup leaves its database holding a port. This Docker
-          # serves only this runner, which runs one job at a time, so any such container is stale.
-          docker ps -aq --filter "name=^integration-db-" | xargs -r docker rm -fv > /dev/null
           name="integration-db-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${RUNNER_NAME}"
           echo "INTEGRATION_DB_CONTAINER=$name" >> "$GITHUB_ENV"
           for attempt in 1 2 3 4 5; do
