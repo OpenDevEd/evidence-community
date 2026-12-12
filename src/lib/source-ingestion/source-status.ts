@@ -336,18 +336,21 @@ type CountsFor = { sources: string; standing: string };
  * counted behind it, and `onChange` is called when they differ, so whoever shows them reads again. Without `onChange`
  * a reader waits for counts that are due. Either reader waits when there are no counts for its sources yet.
  */
-export function keepSourceCounts(options: { onChange?: () => void } = {}) {
-	type Read = () => Promise<SourceCounts>;
-	let kept: (CountsFor & { counts: SourceCounts; at: number; took: number }) | null = null;
+export function keepSourceCounts(options: { onChange?: () => void; reuseSearchable?: boolean } = {}) {
+	type Read = (searchable?: SourceCounts["searchable"]) => Promise<SourceCounts>;
+	let kept: (CountsFor & { counts: SourceCounts; at: number; took: number; searchableAt: number }) | null = null;
 	let counting: (CountsFor & { run: Promise<void> }) | null = null;
 	/** The latest reader that found a count for other sources, or another standing, under way: counted for next. */
 	let wanted: { counted: CountsFor; read: Read } | null = null;
 	const count = (counted: CountsFor, read: Read) => {
 		const started = Date.now();
-		const run = read()
+		// Busy workers still need fresh search, PDF and screening progress on each report.
+		const reuse = options.reuseSearchable && kept?.sources === counted.sources && kept.standing === counted.standing
+			&& started - kept.searchableAt < SEARCHABLE_MAX_AGE_MS ? kept : null;
+		const run = read(reuse?.counts.searchable)
 			.then((counts) => {
 				const changed = kept !== null && JSON.stringify(kept.counts) !== JSON.stringify(counts);
-				kept = { ...counted, counts, at: Date.now(), took: Date.now() - started };
+				kept = { ...counted, counts, at: Date.now(), took: Date.now() - started, searchableAt: reuse?.searchableAt ?? started };
 				if (changed) options.onChange?.();
 			})
 			.finally(() => {
@@ -513,15 +516,16 @@ export async function readSourceStatuses(
 	const standing = statusesWith(null);
 	// Every record is read to count them, so a source mid-import is left out.
 	const counted = standing.filter((status) => !isImporting(status)).map(({ key }) => key);
-	const count = async (): Promise<SourceCounts> => ({
+	const pdfSources = known.filter((source) => source.missedPdfs !== null).map(({ key }) => key);
+	const count = async (searchable?: SourceCounts["searchable"]): Promise<SourceCounts> => ({
 		// One after the other, so counting holds one database connection however many ask at once.
 		search: await readSearchProgress(database),
-		pdfsAdded: await countPublishedPdfs(database),
-		searchable: await countSearchable(database, counted, hiddenTags),
+		pdfsAdded: await countPublishedPdfs(database, pdfSources),
+		searchable: searchable ?? await countSearchable(database, counted, hiddenTags),
 		screening: screens ? await countScreeningGrades(database) : null,
 	});
 	const countsFor = {
-		sources: JSON.stringify([hiddenTags, screens, counted]),
+		sources: JSON.stringify([hiddenTags, screens, counted, pdfSources]),
 		// A run that ended since the last count, a failure, a new subject or a request to grade: each moves this.
 		standing: JSON.stringify([
 			standing.map((status) => [status.key, status.state, status.state === "running" ? status.phase : null]),
@@ -660,7 +664,7 @@ async function countSearchable(
 	return Object.fromEntries(rows.map((row) => [row.key, row.count]));
 }
 
-/** How long the community's own count of public records is reused. */
+/** How long workers reuse the community and per-source public record counts. */
 const SEARCHABLE_MAX_AGE_MS = 60_000;
 
 /**
@@ -760,13 +764,14 @@ function addsPdfs(provider: SourceProvider, config: unknown) {
 
 const PDF_ISSUE_CODES = ["openalex_pdf_download_failed", "openalex_pdf_invalid", "openalex_pdf_storage_failed"];
 
-/** The PDFs published on each source's records. This reads every record's source and file. */
-async function countPublishedPdfs(database: Database): Promise<Record<string, number>> {
+/** Count published files only for sources that report PDF totals. */
+async function countPublishedPdfs(database: Database, sourceKeys: string[]): Promise<Record<string, number>> {
+	if (sourceKeys.length === 0) return {};
 	const rows = await database
 		.select({ count: sql<number>`count(*)::int`, key: itemSourceLink.sourceConnectionKey })
 		.from(itemSourceLink)
 		.innerJoin(itemFilePublication, eq(itemFilePublication.itemKey, itemSourceLink.itemKey))
-		.where(eq(itemSourceLink.remoteDeleted, false))
+		.where(and(inArray(itemSourceLink.sourceConnectionKey, sourceKeys), eq(itemSourceLink.remoteDeleted, false)))
 		.groupBy(itemSourceLink.sourceConnectionKey);
 	return Object.fromEntries(rows.map((row) => [row.key, row.count]));
 }

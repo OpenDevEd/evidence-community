@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mapWithConcurrency } from "@/lib/map-with-concurrency";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -67,6 +68,8 @@ const cursorSchema = z
 	.strict();
 
 export type OpenAlexSourceOptions = {
+	/** Stable across restarts, domain changes and config revisions. */
+	libraryId?: string;
 	fetch?: typeof fetch;
 	sleep?: (milliseconds: number) => Promise<void>;
 	attachmentProcessor?: RecordProcessor & {
@@ -115,10 +118,15 @@ const DAY_MS = 24 * 3600_000;
 /** When OpenAlex sources refresh each night: incrementally, and in full once a week. */
 const OPENALEX_NIGHTLY_UTC_TIME = "02:00";
 
-/** The most recent nightly refresh time at or before `now`. */
-function lastNightlyRefresh(now: Date) {
+/**
+ * Spread scheduled starts across 02:00–05:59 UTC. Keep 02:00 as the cutoff for
+ * completed work, so an early manual run or a run on the old schedule covers
+ * tonight. Work still owed from yesterday stays due throughout the window.
+ */
+function lastNightlyRefresh(now: Date, libraryId?: string) {
 	const tonight = nightlyScheduleForDate(OPENALEX_NIGHTLY_UTC_TIME, now).getTime();
-	return now.getTime() < tonight ? tonight - DAY_MS : tonight;
+	const minutes = libraryId ? createHash("sha256").update(libraryId).digest().readUInt32BE() % (4 * 60) : 0;
+	return now.getTime() < tonight + minutes * 60_000 ? tonight - DAY_MS : tonight;
 }
 
 /**
@@ -253,11 +261,11 @@ function startCursor(saved: Cursor | null, stream: OpenAlexWorkStream): Cursor {
  * The regular sweep refreshes a source once a night. A new source, a changed
  * query and an unfinished run go ahead straight away.
  */
-export function openAlexSyncIsDue(connection: SourceConnection, now: Date) {
+export function openAlexSyncIsDue(connection: SourceConnection, now: Date, libraryId?: string) {
 	const config = openAlexConnectionConfigSchema.safeParse(connection.config);
 	// Let the run report what is wrong with a configuration it cannot read.
 	if (!config.success) return true;
-	return openAlexWorksAreDue(connection.syncCursor, { version: config.data.approvedQuery.version, downloadPdfs: config.data.downloadPdfs }, now);
+	return openAlexWorksAreDue(connection.syncCursor, { version: config.data.approvedQuery.version, downloadPdfs: config.data.downloadPdfs }, now, libraryId);
 }
 
 /**
@@ -266,14 +274,14 @@ export function openAlexSyncIsDue(connection: SourceConnection, now: Date) {
  * time counts as tonight's, however long ago it started: the next refresh reads
  * from that start anyway, so nothing is missed by waiting.
  */
-export function openAlexWorksAreDue(syncCursor: unknown, stream: Pick<OpenAlexWorkStream, "version" | "downloadPdfs">, now: Date) {
+export function openAlexWorksAreDue(syncCursor: unknown, stream: Pick<OpenAlexWorkStream, "version" | "downloadPdfs">, now: Date, libraryId?: string) {
 	// Let the run report what is wrong with a cursor it cannot read.
 	const saved = cursorSchema.safeParse(syncCursor);
 	if (!saved.success) return true;
 	if (!saved.data.completedAt) return true;
 	if (saved.data.queryVersion !== stream.version) return true;
 	if (pdfsOwed(stream, saved.data) || pdfsDropped(stream, saved.data)) return true;
-	return Date.parse(saved.data.completedAt) < lastNightlyRefresh(now);
+	return Date.parse(saved.data.completedAt) < lastNightlyRefresh(now, libraryId);
 }
 
 /** The query narrowed to works updated since a day, for an incremental refresh. */

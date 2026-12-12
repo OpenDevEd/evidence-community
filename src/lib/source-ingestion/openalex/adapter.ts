@@ -10,7 +10,7 @@ export function createOpenAlexSourceAdapter(
 ): SourceAdapter {
 	return {
 		provider: "openalex",
-		isDue: openAlexSyncIsDue,
+		isDue: (connection, now) => openAlexSyncIsDue(connection, now, options.libraryId),
 		sync: (context) => syncOpenAlexSource(context, options),
 	};
 }

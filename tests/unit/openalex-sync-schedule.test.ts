@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { SourceConnection } from "@/lib/source-ingestion/adapter";
+import { createOpenAlexSourceAdapter } from "@/lib/source-ingestion/openalex/adapter";
 import { openAlexFullScanDue, openAlexSyncIsDue } from "@/lib/source-ingestion/openalex/sync";
 
 const config = {
@@ -32,8 +33,20 @@ const connection = (syncCursor: Record<string, unknown>, approvedVersion = "v1")
 		syncCursor,
 	}) as unknown as SourceConnection;
 
-// The regular sweep runs every minute; OpenAlex sources refresh once a night at 02:00 UTC.
+// The nightly window opens at 02:00 UTC. Each community starts at its own minute.
 describe("openAlexSyncIsDue", () => {
+	it("spreads communities over the morning without repeating a refresh or delaying work already owed", () => {
+		const due = (libraryId: string, time: string, saved = cursor()) =>
+			createOpenAlexSourceAdapter({ libraryId }).isDue!(connection(saved), new Date(`2026-09-29T${time}:00Z`));
+		expect(due("testlibrary", "03:00")).toBe(false);
+		expect(due("testlibrary", "03:01")).toBe(true);
+		expect(due("testcommunity", "04:25")).toBe(false);
+		expect(due("testcommunity", "04:26")).toBe(true);
+		expect(due("testcommunity", "05:00", cursor({ completedAt: "2026-09-29T02:20:00Z" }))).toBe(false);
+		expect(due("testcommunity", "02:01", cursor({ completedAt: "2026-09-27T06:00:00Z" }))).toBe(true);
+		expect(due("testcommunity", "02:01", cursor({ completedAt: null, nextCursor: "page-3" }))).toBe(true);
+	});
+
 	it("runs a source that never ran, stopped part-way, or has a new query straight away", () => {
 		const midday = new Date("2026-09-28T12:00:00Z");
 		expect(openAlexSyncIsDue(connection({}), midday)).toBe(true);

@@ -371,6 +371,22 @@ describe("keepSourceCounts", () => {
 		expect(runs()).toBe(2);
 	});
 
+	it("reuses only the searchable total across busy reports for a minute or until a run ends", async () => {
+		const keep = keepSourceCounts({ reuseSearchable: true });
+		const busy = standing("downloading");
+		let reports = 0;
+		const read = async (searchable?: Record<string, number>) => {
+			const fresh = counts(++reports);
+			return { ...fresh, searchable: searchable ?? fresh.searchable, pdfsAdded: { "oa-main": reports } };
+		};
+		await keep(busy, read);
+		later(55_000);
+		expect(await keep(busy, read)).toMatchObject({ searchable: { "oa-main": 1 }, pdfsAdded: { "oa-main": 2 } });
+		later(5_000);
+		expect((await keep(busy, read)).searchable).toEqual({ "oa-main": 3 });
+		expect((await keep(idle, read)).searchable).toEqual({ "oa-main": 4 });
+	});
+
 	it("counts again at once for a reader that waits when a source starts, finishes or fails", async () => {
 		const keep = keepSourceCounts();
 		const { read } = counter(3_000);
