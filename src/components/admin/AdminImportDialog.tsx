@@ -7,6 +7,7 @@ import { useState } from "react";
 
 import { HugeiconsIcon } from "@/components/icons/Hugeicon";
 import { Button } from "@/components/nextui/Button";
+import { DialogLayer } from "@/components/nextui/Popover";
 
 import { useAdminSession } from "./AdminSessionProvider";
 import { publishView } from "./ImportDone";
@@ -50,7 +51,9 @@ function ImportHost({ isOpen, ...props }: ImportFlowProps & { isOpen: boolean })
 			placement="right"
 			size="2xl"
 		>
-			<DrawerContent>{isOpen ? <ImportSheet flow={flow} /> : null}</DrawerContent>
+			<DialogLayer>
+				<DrawerContent>{isOpen ? <ImportSheet flow={flow} /> : null}</DrawerContent>
+			</DialogLayer>
 		</Drawer>
 	);
 }

@@ -1,6 +1,7 @@
 "use client";
 
 import { Modal, ModalContent } from "@nextui-org/react";
+import { DialogLayer } from "@/components/nextui/Popover";
 import { useLocale, useTranslations } from "next-intl";
 import { useReducedMotion } from "framer-motion";
 import { getLangDir } from "rtl-detect";
@@ -102,45 +103,47 @@ export default function ExploreModal({
 				),
 			}}
 		>
-			<ModalContent>
-				{(onClose: any) => (
-					<>
-						<GenericHeader onClose={onClose}>
-							{t("explore")}
-						</GenericHeader>
-						<div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-							<CollectionsList
-								data={itemsContext.collectionsData}
-								handleCheckboxChange={
-									itemsContext.handleCheckboxChange
-								}
-								selectedCollections={
-									itemsContext.selectedCollections
-								}
-								hierarchy={itemsContext.hierarchy!}
-								isModal
-								range={itemsContext.queryParams.range}
-								handleRangeChange={
-									itemsContext.handleRangeChange
-								}
-								facetDistribution={
-									itemsContext.facetDistribution
-								}
-								queryParams={itemsContext.queryParams}
-								handleInstitutionSelect={
-									itemsContext.handleInstitutionSelect
-								}
-								handleCountrySelect={
-									itemsContext.handleCountrySelect
-								}
-								handleTopicsChange={
-									itemsContext.handleTopicsChange
-								}
-							/>
-						</div>
-					</>
-				)}
-			</ModalContent>
+			<DialogLayer>
+				<ModalContent>
+					{(onClose: any) => (
+						<>
+							<GenericHeader onClose={onClose}>
+								{t("explore")}
+							</GenericHeader>
+							<div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+								<CollectionsList
+									data={itemsContext.collectionsData}
+									handleCheckboxChange={
+										itemsContext.handleCheckboxChange
+									}
+									selectedCollections={
+										itemsContext.selectedCollections
+									}
+									hierarchy={itemsContext.hierarchy!}
+									isModal
+									range={itemsContext.queryParams.range}
+									handleRangeChange={
+										itemsContext.handleRangeChange
+									}
+									facetDistribution={
+										itemsContext.facetDistribution
+									}
+									queryParams={itemsContext.queryParams}
+									handleInstitutionSelect={
+										itemsContext.handleInstitutionSelect
+									}
+									handleCountrySelect={
+										itemsContext.handleCountrySelect
+									}
+									handleTopicsChange={
+										itemsContext.handleTopicsChange
+									}
+								/>
+							</div>
+						</>
+					)}
+				</ModalContent>
+			</DialogLayer>
 		</Modal>
 	);
 }

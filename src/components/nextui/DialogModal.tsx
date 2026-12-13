@@ -1,4 +1,5 @@
 import { Modal, type ModalProps } from "@nextui-org/react";
+import { DialogLayer } from "./Popover";
 import { twMerge } from "@/lib/tw-merge";
 
 export default function DialogModal({
@@ -27,7 +28,7 @@ export default function DialogModal({
 			size={size}
 			{...props}
 		>
-			{props.children}
+			<DialogLayer>{props.children}</DialogLayer>
 		</Modal>
 	);
 }
