@@ -4,11 +4,11 @@ import { useEffect, useState } from "react";
 import useSWR, { useSWRConfig } from "swr";
 import useSWRInfinite from "swr/infinite";
 import {
-	Autocomplete,
 	AutocompleteItem,
 	AutocompleteSection,
 	Chip,
 } from "@nextui-org/react";
+import { Autocomplete } from "@/components/nextui/Autocomplete";
 import { Spinner } from "@/components/nextui/Spinner";
 import {
 	Add01Icon,

@@ -1,5 +1,5 @@
 diff --git a/node_modules/@nextui-org/use-aria-modal-overlay/dist/index.js b/node_modules/@nextui-org/use-aria-modal-overlay/dist/index.js
-index 866fec9..2146259 100644
+index 866fec9c..c4876555 100644
 --- a/node_modules/@nextui-org/use-aria-modal-overlay/dist/index.js
 +++ b/node_modules/@nextui-org/use-aria-modal-overlay/dist/index.js
 @@ -1,4 +1,5 @@
@@ -8,7 +8,7 @@ index 866fec9..2146259 100644
  var __defProp = Object.defineProperty;
  var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
  var __getOwnPropNames = Object.getOwnPropertyNames;
-@@ -29,7 +30,7 @@ var import_react = require("react");
+@@ -29,9 +30,10 @@ var import_react = require("react");
  function useAriaModalOverlay(props = {
    shouldBlockScroll: true
  }, state, ref) {
@@ -16,9 +16,12 @@ index 866fec9..2146259 100644
 +  let { overlayProps, underlayProps } = (0, import_overlay_fix.useAriaOverlay)(
      {
        ...props,
++      shouldCloseOnInteractOutside: (el) => !el.closest("[data-dialog-overlay]") && (props.shouldCloseOnInteractOutside?.(el) ?? true),
        isOpen: state.isOpen,
+       onClose: state.close
+     },
 diff --git a/node_modules/@nextui-org/use-aria-modal-overlay/dist/index.mjs b/node_modules/@nextui-org/use-aria-modal-overlay/dist/index.mjs
-index d49c81b..7d3c6d4 100644
+index d49c81ba..fb25b4cc 100644
 --- a/node_modules/@nextui-org/use-aria-modal-overlay/dist/index.mjs
 +++ b/node_modules/@nextui-org/use-aria-modal-overlay/dist/index.mjs
 @@ -1,7 +1,7 @@
@@ -30,7 +33,7 @@ index d49c81b..7d3c6d4 100644
    usePreventScroll,
    useOverlayFocusContain
  } from "@react-aria/overlays";
-@@ -10,7 +10,7 @@ import { useEffect } from "react";
+@@ -10,9 +10,10 @@ import { useEffect } from "react";
  function useAriaModalOverlay(props = {
    shouldBlockScroll: true
  }, state, ref) {
@@ -38,7 +41,10 @@ index d49c81b..7d3c6d4 100644
 +  let { overlayProps, underlayProps } = useAriaOverlay(
      {
        ...props,
++      shouldCloseOnInteractOutside: (el) => !el.closest("[data-dialog-overlay]") && (props.shouldCloseOnInteractOutside?.(el) ?? true),
        isOpen: state.isOpen,
+       onClose: state.close
+     },
 diff --git a/node_modules/@nextui-org/use-aria-modal-overlay/package.json b/node_modules/@nextui-org/use-aria-modal-overlay/package.json
 index b7d4b32..2ce10a4 100644
 --- a/node_modules/@nextui-org/use-aria-modal-overlay/package.json

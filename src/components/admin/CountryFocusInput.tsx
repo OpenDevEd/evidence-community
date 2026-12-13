@@ -1,7 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { Autocomplete, AutocompleteItem, Chip } from "@nextui-org/react";
+import { AutocompleteItem, Chip } from "@nextui-org/react";
+import { Autocomplete } from "@/components/nextui/Autocomplete";
 import {
 	Cancel01Icon,
 	Globe02Icon,

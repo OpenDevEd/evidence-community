@@ -7,23 +7,22 @@ export { PopoverContent, PopoverTrigger } from "@nextui-org/react";
 
 const InDialog = createContext(false);
 
-/** What a dialog or sheet draws, so the popovers and menus opened from it stay readable (`useTopLayer`). */
+/** What a dialog or sheet draws, so the popovers and menus opened from it stay readable (`useDialogOverlay`). */
 export function DialogLayer({ children }: { children: ReactNode }) {
 	return <InDialog.Provider value={true}>{children}</InDialog.Provider>;
 }
 
-const TOP_LAYER = { "data-react-aria-top-layer": "true" } as const;
+const DIALOG_OVERLAY = { "data-dialog-overlay": "true" } as const;
 
 /**
- * An open dialog hides from screen readers everything added to the page outside it, and NextUI never takes that back
- * from a popover or menu opened inside the dialog, so its choices were unreadable. A top layer, as React Aria marks its
- * own, is left visible. Only inside a dialog: React Aria counts no click inside a top layer as one outside, so a list
- * opened from a popover elsewhere stayed open when the rest of the popover was clicked.
+ * The dialog hides new portals from screen readers. Our ariaHideOutside patch exempts its own menus
+ * and popovers. React Aria's top-layer marker would also ignore clicks back into the parent popover,
+ * leaving a nested list open over it.
  */
-export function useTopLayer() {
-	return useContext(InDialog) ? TOP_LAYER : undefined;
+export function useDialogOverlay() {
+	return useContext(InDialog) ? DIALOG_OVERLAY : undefined;
 }
 
 export function Popover(props: ComponentProps<typeof NextUIPopover>) {
-	return <NextUIPopover {...useTopLayer()} {...props} />;
+	return <NextUIPopover {...useDialogOverlay()} {...props} />;
 }

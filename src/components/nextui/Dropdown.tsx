@@ -1,7 +1,7 @@
 import type { ComponentProps } from "react";
 import { extendVariants } from "@nextui-org/react";
 import { Dropdown as NextUIDropdown } from "@nextui-org/react";
-import { useTopLayer } from "./Popover";
+import { useDialogOverlay } from "./Popover";
 
 const StyledDropdown = extendVariants(NextUIDropdown, {
 	variants: {
@@ -37,7 +37,7 @@ const StyledDropdown = extendVariants(NextUIDropdown, {
 	},
 });
 
-/** A menu stays readable inside a dialog, as a popover does (`useTopLayer`). */
+/** A menu stays readable inside a dialog, as a popover does (`useDialogOverlay`). */
 export function Dropdown(props: ComponentProps<typeof StyledDropdown>) {
-	return <StyledDropdown {...useTopLayer()} motionProps={{ className: "max-h-[inherit]" }} {...props} />;
+	return <StyledDropdown {...useDialogOverlay()} motionProps={{ className: "max-h-[inherit]" }} {...props} />;
 }

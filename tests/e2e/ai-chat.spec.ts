@@ -215,10 +215,10 @@ test("opens the chat from the keyboard without leaving the search field", async 
 	).toBeVisible();
 });
 
-function answerStream(answer: string) {
+function answerStream(answer: string, messageId = "publication-answer") {
 	return (
 		[
-			{ type: "start", messageId: "publication-answer" },
+			{ type: "start", messageId },
 			{ type: "text-start", id: "answer" },
 			{ type: "text-delta", id: "answer", delta: answer },
 			{ type: "text-end", id: "answer" },
@@ -258,6 +258,63 @@ async function openPublicationAI(page: Page, feature: RegExp) {
 	await expect(trigger).toHaveAttribute("aria-expanded", "true");
 	await page.getByRole("menuitem", { name: feature }).click();
 }
+
+test("keeps screening menus readable and closes just the style list on Copy citation", { tag: "@smoke" }, async ({
+	page,
+	context,
+}) => {
+	await page.route("**/api/ai/questions", (route) => route.fulfill({ json: [] }));
+	await openPublicationAI(page, /^Ask AI/);
+	const key = new URL(page.url()).pathname.split("/").at(-1)!;
+	const screening = {
+		fields: [{ label: "Eligible", type: "boolean" }],
+		result: { [key]: { title: "Study", screeningFields: { Eligible: true } } },
+	};
+	await page.route("**/api/ai/chat", (route) =>
+		route.fulfill({
+			contentType: "text/event-stream",
+			body: answerStream(JSON.stringify(screening), "screening-result"),
+		}),
+	);
+	const composer = page.getByRole("textbox", { name: "Ask AI" });
+	await composer.fill("Screen this publication");
+	await composer.press("Enter");
+	const dialog = page.getByRole("dialog").filter({ has: composer });
+	await expect(dialog.getByRole("heading", { name: "Smart Screening" })).toBeVisible();
+	const exportButton = dialog.getByRole("button", { name: "Export", exact: true }).first();
+	await exportButton.press("Enter");
+	const text = page.getByRole("menuitem", { name: "Export as .txt" });
+	await expect(text).toBeFocused();
+	await page.keyboard.press("Escape");
+	await expect(text).toHaveCount(0);
+	await expect(exportButton).toBeFocused();
+	if (process.env.PLAYWRIGHT_EXPECTED_CITATIONS_ENABLED === "false") return;
+
+	await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+	await dialog.getByRole("button", { name: "Cite", exact: true }).click();
+	const style = page.getByRole("button", { name: /^Citation style/ });
+	await style.press("Enter");
+	const list = page.getByRole("listbox", { name: "Citation style" });
+	await expect(list).toBeVisible();
+	await expect(page.getByRole("combobox", { name: /Search styles or journals/ })).toBeFocused();
+	await page.keyboard.press("Escape");
+	await expect(list).toHaveCount(0);
+	await expect(style).toBeFocused();
+
+	await style.click();
+	await expect(list).toBeVisible();
+	const copy = page.getByRole("button", { name: "Copy citation", exact: true });
+	await expect(copy).toBeEnabled();
+	const citation = page.getByRole("dialog").filter({ has: copy });
+	const displayed = (await citation.locator('[aria-live="polite"]').innerText()).trim();
+	expect(displayed).not.toBe("");
+	await page.evaluate(() => navigator.clipboard.writeText(""));
+	await copy.click();
+	await expect(list).toHaveCount(0);
+	await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(displayed);
+	await expect(style).toBeVisible();
+	await expect(composer).toBeVisible();
+});
 
 for (const feature of ["Summarise", "Explain"]) {
 	test(`keeps the pending ${feature} request in history until the reader deletes it`, async ({

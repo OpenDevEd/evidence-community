@@ -722,7 +722,7 @@ test.describe("overlay lifecycle", () => {
 		await expect(search).toBeFocused();
 	});
 
-	test("dismisses only the nested select and keeps its parent usable", async ({ page }) => {
+	test("dismisses only the nested select and keeps its parent usable", { tag: "@smoke" }, async ({ page }) => {
 		await page.getByRole("button", { name: "Filters", exact: true }).click();
 		const filters = page.getByRole("dialog", { name: "Filter records" });
 		const add = filters.locator('button[aria-label="Add filter"]');

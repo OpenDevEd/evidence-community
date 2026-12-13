@@ -38,6 +38,17 @@ use one stack without upgrading React Aria or the theme. Its added dependencies
 already exist at the specified versions in the lockfile. Both ESM and CommonJS
 entry points are patched, along with their type declarations.
 
+NextUI's modal hook pins `@react-aria/overlays` to 3.24.0. Its `ariaHideOutside`
+observer leaves newly opened `data-dialog-overlay` portals readable while the
+dialog is open. Keeping them visible separately from React Aria's top layer
+lets a click back in a parent popover close its nested menu. This matters for
+the citation style picker in a screening result. The modal hook also ignores
+clicks inside those portals while they fade out, so a second tap on a choice
+cannot dismiss the whole dialog. NextUI has its own visibility observer for
+modal popovers. Our popovers are non-modal. Check all three builds on
+upgrade and remove the patch when the modal and popover share React Aria's
+`keepVisible` support.
+
 The existing Select disabled-button fix and FreeSoloPopover exit cleanup remain.
 The old Popover accessibility-hiding workaround is superseded by upstream's
 removal of the redundant effect.
