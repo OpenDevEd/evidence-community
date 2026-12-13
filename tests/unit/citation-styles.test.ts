@@ -42,7 +42,7 @@ describe("additional citation styles", () => {
 	});
 	it("downloads a selected style once, shares concurrent loads, and formats each record separately", async () => {
 		vi.resetModules();
-		const { formatAdditionalCitation } = await import(
+		const { formatCitation } = await import(
 			"@/lib/citation-formatter"
 		);
 		const style = (await loadCitationStyles()).find(
@@ -51,8 +51,8 @@ describe("additional citation styles", () => {
 		const fetch = vi.fn(bytesFor);
 		vi.stubGlobal("fetch", fetch);
 		const [first, second] = await Promise.all([
-			formatAdditionalCitation(record, "en-GB", style),
-			formatAdditionalCitation(
+			formatCitation(record, "en-GB", style),
+			formatCitation(
 				{ ...record, title: "Changed evidence" },
 				"en-GB",
 				style,
@@ -63,26 +63,26 @@ describe("additional citation styles", () => {
 		expect(first.text).toContain("Evidence and education");
 		expect(second.text).toContain("Changed evidence");
 		expect(second.text).not.toContain("Evidence and education");
-		await formatAdditionalCitation(record, "en-GB", style);
+		await formatCitation(record, "en-GB", style);
 		expect(fetch).toHaveBeenCalledTimes(1);
 	});
 	it("renders a full note for a style without a bibliography", async () => {
 		vi.resetModules();
-		const { formatAdditionalCitation } = await import(
+		const { formatCitation } = await import(
 			"@/lib/citation-formatter"
 		);
 		const style = (await loadCitationStyles()).find(
 			(style) => style.id === "chicago-notes-no-url",
 		)!;
 		vi.stubGlobal("fetch", bytesFor);
-		const text = await formatAdditionalCitation(record, "en-GB", style);
+		const text = await formatCitation(record, "en-GB", style);
 		expect(text.text).toContain("Jane Smith");
 		expect(text.text).toContain("Evidence and Education");
 		expect(text.text).toContain("2026");
 	});
 	it("retries a failed style download instead of caching the rejection", async () => {
 		vi.resetModules();
-		const { formatAdditionalCitation } = await import(
+		const { formatCitation } = await import(
 			"@/lib/citation-formatter"
 		);
 		const style = (await loadCitationStyles()).find(
@@ -93,10 +93,10 @@ describe("additional citation styles", () => {
 			.mockRejectedValueOnce(new Error("Offline"));
 		vi.stubGlobal("fetch", fetch);
 		await expect(
-			formatAdditionalCitation(record, "en-GB", style),
+			formatCitation(record, "en-GB", style),
 		).rejects.toThrow("Offline");
 		expect(
-			(await formatAdditionalCitation(record, "en-GB", style)).text,
+			(await formatCitation(record, "en-GB", style)).text,
 		).toContain("Evidence and education");
 		expect(fetch).toHaveBeenCalledTimes(2);
 	});

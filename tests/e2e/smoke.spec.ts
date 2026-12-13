@@ -834,6 +834,10 @@ for (const profileAvailable of [true, false]) {
 test("copies the selected citation style from a result card without opening the item", { tag: "@smoke" }, async ({ page, context }) => {
 	test.skip(!expectedSearchItemKey, "Requires a public record in this runtime.");
 	await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+	let requests = 0;
+	page.on("request", (request) => {
+		if (new URL(request.url()).pathname === `/api/item/${expectedSearchItemKey}/citation`) requests++;
+	});
 	await page.goto(`/en-GB/lib?search=${encodeURIComponent(expectedSearchItemTitle)}&scope=title`);
 	await dismissConsent(page);
 	const card = page.getByRole("listitem").filter({
@@ -879,6 +883,11 @@ test("copies the selected citation style from a result card without opening the 
 	// At the field's start: its Clear button follows the typed words and can sit over the middle.
 	await page.getByRole("textbox", { name: "Search", exact: true }).click({ position: { x: 8, y: 12 } });
 	await expect(panel).toHaveCount(0);
+	await cite.hover();
+	await cite.click();
+	await expect(text).toContainText(expectedSearchItemKey);
+	await expect(text).toHaveText(/^@\w+\{[\s\S]+/);
+	expect(requests).toBe(1);
 });
 
 test("reports a clipboard failure and retries copying clean citation text", async ({ page, context }) => {

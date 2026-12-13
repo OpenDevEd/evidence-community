@@ -266,12 +266,14 @@ function StyleMenu({
 export function CitationStylePicker({
 	selected,
 	onSelect,
+	onOpen,
   excludeBibtex = false,
   className,
   isDisabled = false,
 }: {
 	selected: CitationStyle | undefined;
 	onSelect: (style: CitationStyle) => void;
+	onOpen?: () => void;
   excludeBibtex?: boolean;
   className?: string;
   isDisabled?: boolean;
@@ -281,7 +283,10 @@ export function CitationStylePicker({
 	return (
 		<Popover
 			isOpen={open}
-			onOpenChange={setOpen}
+			onOpenChange={(next) => {
+				setOpen(next);
+				if (next) onOpen?.();
+			}}
 			placement="bottom-end"
 			shouldCloseOnScroll={false}
 			classNames={{ base: "max-h-[inherit]" }}

@@ -2,13 +2,12 @@ import "server-only";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
-import assets from "./citation-assets/csl.json";
-import { CITATION_FORMATS, type CitationData } from "./citation-formats";
+import { commonCitationStyle, type CitationData, type CitationStyle } from "./citation-formats";
 import {
 	loadCitationStyles,
 	type CitationStyleAssets,
 } from "./citation-styles";
-import { formatBibliography } from "./citation-formatter";
+import { cslStyle, formatBibliography } from "./citation-csl";
 import {
 	buildCitationDocument,
 	type CitationDocumentFormat,
@@ -28,29 +27,20 @@ export async function resolveCitationDownload(
 	const params = new URL(request.url).searchParams;
 	const format = params.get("format");
 	if (format !== "txt" && format !== "html") return null;
-	const selected = (await loadCitationStyles()).find(
-		(style) => style.id === params.get("style"),
-	);
-	if (!selected || selected.id === "bibtex") return null;
-	const common = CITATION_FORMATS.find((style) => style.id === selected.id);
-	let style: unknown;
-	let locales: Record<string, unknown> = {};
-	if (common?.style) {
-		style = assets.styles[common.style];
-	} else if (selected.asset) {
-		// Only catalog-owned paths can reach the filesystem.
-		const extra: CitationStyleAssets = JSON.parse(
-			gunzipSync(
-				await readFile(
-					join(process.cwd(), "public", selected.asset.slice(1)),
-				),
-			).toString("utf8"),
-		);
-		style = extra.styles[selected.id];
-		locales = extra.locales;
-	}
+	const id = params.get("style");
+	if (!id || id === "bibtex") return null;
+	const selected: CitationStyle | undefined =
+		commonCitationStyle(id) ?? (await loadCitationStyles()).find((style) => style.id === id);
+	if (!selected) return null;
+	// Only catalog-owned paths can reach the filesystem.
+	const extra: CitationStyleAssets | undefined = selected.asset ? JSON.parse(
+		gunzipSync(
+			await readFile(join(process.cwd(), "public", selected.asset.slice(1))),
+		).toString("utf8"),
+	) : undefined;
+	const style = cslStyle(selected, extra);
 	if (!style) return null;
-	return { format, style, locales, label: selected.label };
+	return { format, style, locales: extra?.locales ?? {}, label: selected.label };
 }
 
 export function citationDownloadResponse(

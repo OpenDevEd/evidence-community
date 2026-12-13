@@ -3,7 +3,7 @@
 import { useCallback, useState, type ReactNode } from "react";
 import { LazyMotion, domAnimation, m, useReducedMotion } from "framer-motion";
 import { useLocale, useTranslations } from "next-intl";
-import useSWR, { preload } from "swr";
+import useSWR, { preload, unstable_serialize, useSWRConfig, type Cache } from "swr";
 import { Popover, PopoverContent, PopoverTrigger } from "@nextui-org/react";
 import { HugeiconsIcon } from "@/components/icons/Hugeicon";
 import { MessageSquareQuoteIcon } from "@hugeicons/core-free-icons";
@@ -15,17 +15,18 @@ import CopyButton from "@/components/features/newlib/CopyButton";
 import { ItemPropertyRowWrapper } from "@/components/features/newlib/ItemPropertyRow";
 import { useLibraryConfig } from "@/context/LibraryConfigProvider";
 import {
+	canCiteItem,
 	CITATION_FORMATS,
+	type CitationItem,
 	type CitationStyle,
-	type CitationResponse,
 	type FormattedCitation,
 } from "@/lib/citation-formats";
-import { canCiteItem, type CitationItem } from "@/lib/citation-formats";
 import {
-	citationSource,
-	loadCitations,
-	loadAdditionalCitation,
-	type CitationRequest,
+	cardRequest,
+	citationChoice,
+	citationRequest,
+	loadCardCitations,
+	loadSelectedCitation,
 } from "@/lib/citation-client";
 import { useCitationStyle } from "@/hooks/useCitationStyle";
 import { buildSiteUrl } from "@/lib/site-url";
@@ -111,11 +112,13 @@ function CitationContent({
 function CitationActions({
 	format,
 	onFormatChange,
+	onOpen,
 	text,
 	disabled,
 }: {
 	format: CitationStyle | undefined;
 	onFormatChange: (format: CitationStyle) => void;
+	onOpen?: () => void;
 	text?: string;
 	disabled: boolean;
 }) {
@@ -125,6 +128,7 @@ function CitationActions({
 			<CitationStylePicker
 				selected={format}
 				onSelect={onFormatChange}
+				onOpen={onOpen}
 				className="min-w-0 max-w-none flex-1 sm:max-w-none"
 			/>
 			<span className="inline-flex size-8 shrink-0">
@@ -139,48 +143,50 @@ function CitationActions({
 	);
 }
 
+const citationOptions = {
+	revalidateOnFocus: false,
+	revalidateOnReconnect: false,
+	revalidateIfStale: false,
+};
+
+/** SWR shares a preload until the panel consumes it. After that, reuse the panel's cache. */
+function prepareCitation<Key extends readonly unknown[], Result>(cache: Cache, key: Key, load: (key: Key) => Promise<Result>) {
+	const state = cache.get(unstable_serialize(key));
+	if (state?.data !== undefined || state?.isValidating) return;
+	return preload(key, load).catch(() => {
+		/* The panel offers retry if this request fails. */
+	});
+}
+
 function useCitationResult(
-	request: CitationRequest,
-	format: CitationStyle,
+	request: ReturnType<typeof citationRequest>,
+	format: CitationStyle | undefined,
 	enabled: boolean,
 ) {
-	const base = useSWR<CitationResponse>(
-		enabled ? request : null,
-		loadCitations,
-		{
-			revalidateOnFocus: false,
-			revalidateOnReconnect: false,
-			revalidateIfStale: false,
-		},
-	);
-	const record = format.asset && base.data?.record;
-	const extra = useSWR(
-		record
-			? ([
-					"citation-style",
-					record,
-					request[2],
-					format,
-					request[3],
-				] as const)
-			: null,
-		loadAdditionalCitation,
-		{
-			revalidateOnFocus: false,
-			revalidateOnReconnect: false,
-			revalidateIfStale: false,
-		},
-	);
-	const current = record ? extra : base;
-	const citation =
-		format.asset !== undefined
-			? extra.data
-			: base.data?.citations?.[format.id];
+	const { cache } = useSWRConfig();
+	const base = useSWR(enabled ? request.card : null, loadCardCitations, citationOptions);
+	const choice = citationChoice(request, format, base.data);
+	const selected = useSWR(enabled ? choice.request : null, loadSelectedCitation, citationOptions);
+	const current = choice.request ? selected : base;
+	// A menu can be opened without choosing a style. Prepare one common choice per idle turn.
+	async function warmChoices() {
+		for (const style of CITATION_FORMATS) {
+			if (style.id === format?.id) continue;
+			const key = citationChoice(request, style).request;
+			if (!key) continue;
+			await new Promise<void>((done) => {
+				if (window.requestIdleCallback) window.requestIdleCallback(() => done(), { timeout: 100 });
+				else window.setTimeout(done, 16);
+			});
+			await prepareCitation(cache, key, loadSelectedCitation);
+		}
+	}
 	return {
-		citation,
-		loading: current.isLoading,
+		onOpen: request.record ? warmChoices : undefined,
+		citation: choice.ready ?? selected.data,
+		loading: !format || current.isLoading,
 		failed: Boolean(current.error),
-		available: base.data?.citations !== null,
+		available: choice.available,
 		retry: () => {
 			void current.mutate();
 		},
@@ -241,37 +247,30 @@ export function CitationPanel({
 	const { citations: settings, identity } = useLibraryConfig();
 	const {
 		style: format,
+		hydrated,
 		setStyle: setFormat,
 		error: styleError,
 		retry: retryStyle,
 	} = useCitationStyle();
-	const source = citationSource(item, completeRecord);
-	const request: CitationRequest = [
-		"citations",
-		source,
+	const request = citationRequest(
+		item,
+		completeRecord,
 		locale,
 		settings.showUrl
 			? (link ?? buildSiteUrl(`/lib/${item.key}`, identity.baseUrl))
 			: undefined,
-	];
-	const {
-		citation: formattedCitation,
-		loading: formatting,
-		failed,
-		available,
-		retry,
-	} = useCitationResult(
+	);
+	const { citation, loading, failed, available, retry, onOpen } = useCitationResult(
 		request,
-		format ?? CITATION_FORMATS[0],
+		hydrated ? format : undefined,
 		settings.enabled,
 	);
-	const citation = format ? formattedCitation : undefined;
-	const loading = !format || formatting;
 	if (!settings.enabled || !available) return null;
 	const controls = (
 		<CitationActions
 			format={format}
 			onFormatChange={setFormat}
+			onOpen={onOpen}
 			text={citation?.text}
 			disabled={loading || failed || Boolean(styleError)}
 		/>
@@ -298,23 +297,21 @@ export function CitationPanel({
 }
 
 export function CitationControl({ item }: { item: CitationItem | undefined }) {
+	const { cache } = useSWRConfig();
 	const t = useTranslations("ui");
 	const { citations, identity } = useLibraryConfig();
 	const locale = useLocale();
 	const [open, setOpen] = useState(false);
 	if (!citations.enabled || !canCiteItem(item)) return null;
 	const prepare = () => {
-		const request: CitationRequest = [
-			"citations",
-			citationSource(item, false),
+		const request = cardRequest(
+			item,
 			locale,
 			citations.showUrl
 				? buildSiteUrl(`/lib/${item.key}`, identity.baseUrl)
 				: undefined,
-		];
-		void preload(request, loadCitations).catch(() => {
-			/* The panel exposes retry if the request fails. */
-		});
+		);
+		void prepareCitation(cache, request, loadCardCitations);
 	};
 	return (
 		<Popover
