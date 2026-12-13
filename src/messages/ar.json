@@ -519,6 +519,7 @@
     "barChart": "مخطط شريطي",
     "clearFilters": "مسح الفلاتر",
     "loadingData": "تحميل البيانات",
+    "spinnerLabel": "جارٍ التحميل",
     "filter": "مرشح",
     "filters": "المرشحات",
     "filterByInstitution": "تصفية حسب المؤسسة",

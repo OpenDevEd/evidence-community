@@ -27,10 +27,8 @@ import {
 	DropdownTrigger,
 	ModalContent,
 	ModalHeader,
-	Popover,
-	PopoverContent,
-	PopoverTrigger,
 } from "@nextui-org/react";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/nextui/Popover";
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { siZotero } from "simple-icons";
 import { toast } from "sonner";

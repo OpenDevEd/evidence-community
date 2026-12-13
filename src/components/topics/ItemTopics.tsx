@@ -1,7 +1,7 @@
 "use client";
 
 import { useTranslations } from "next-intl";
-import { Spinner } from "@nextui-org/react";
+import { Spinner } from "@/components/nextui/Spinner";
 
 import { Button } from "@/components/nextui/Button";
 import { useTopicTree } from "@/lib/topics/client";
@@ -57,7 +57,7 @@ export function ItemTopics({
 					</Button>
 				</div>
 			) : (
-				<Spinner size="sm" aria-label={t("loadingTopics")} />
+				<Spinner color="primary" size="sm" aria-label={t("loadingTopics")} />
 			)}
 			</ItemPropertyRowWrapper>
 		</section>

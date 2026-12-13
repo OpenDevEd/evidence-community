@@ -519,6 +519,7 @@
     "barChart": "条形图",
     "clearFilters": "清除筛选器",
     "loadingData": "正在加载数据",
+    "spinnerLabel": "加载中",
     "filter": "过滤器",
     "filters": "过滤器",
     "filterByInstitution": "按机构筛选",

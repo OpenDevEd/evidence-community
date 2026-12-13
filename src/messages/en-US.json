@@ -519,6 +519,7 @@
     "barChart": "Bar Chart",
     "clearFilters": "Clear Filters",
     "loadingData": "Loading Data",
+    "spinnerLabel": "Loading",
     "filter": "Filter",
     "filters": "Filters",
     "filterByInstitution": "Filter by Institution",

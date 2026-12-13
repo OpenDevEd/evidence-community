@@ -2,7 +2,7 @@
 
 import { HugeiconsIcon } from "@/components/icons/Hugeicon";
 import { AlertCircleIcon, CheckmarkCircle01Icon, Clock03Icon, Loading03Icon, Refresh01Icon, SearchCheckIcon, ServerOffIcon } from "@hugeicons/core-free-icons";
-import { Popover, PopoverContent, PopoverTrigger } from "@nextui-org/react";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/nextui/Popover";
 
 import { useAdminSession } from "./AdminSessionProvider";
 import { Button } from "@/components/nextui/Button";

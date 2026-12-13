@@ -194,10 +194,7 @@ function ItemHeaderActions({
 				itemData={item}
 				aria-label={t("itemAddToCollectionAriaLabel")}
 			/>
-			<ZoteroDropdown
-				item={item}
-				aria-label={t("itemZoteroOptionsAriaLabel")}
-			/>
+			<ZoteroDropdown item={item} />
 			<PublicationAI item={item} loading={isLoading} />
 			<ItemCitationButton
 				count={getCitationCount(item)}

@@ -519,6 +519,7 @@
     "barChart": "Graphique en barres",
     "clearFilters": "Effacer les filtres",
     "loadingData": "Chargement des données",
+    "spinnerLabel": "Chargement",
     "filter": "Filtrer",
     "filters": "Filtres",
     "filterByInstitution": "Filtrer par établissement",

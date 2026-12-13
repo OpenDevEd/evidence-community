@@ -1,8 +1,10 @@
 "use client";
 
+import type { ComponentProps } from "react";
+import { useTranslations } from "next-intl";
 import { extendVariants, Spinner as NextUISpinner } from "@nextui-org/react";
 
-export const Spinner = extendVariants(NextUISpinner, {
+const StyledSpinner = extendVariants(NextUISpinner, {
 	variants: {
 		color: {
 			neutral: {
@@ -13,3 +15,9 @@ export const Spinner = extendVariants(NextUISpinner, {
 	},
 	defaultVariants: { color: "neutral" },
 });
+
+/** Without a written label, NextUI names a spinner "Loading" in English; a screen reader hears it in the page's language. */
+export function Spinner(props: ComponentProps<typeof StyledSpinner>) {
+	const t = useTranslations("ui");
+	return <StyledSpinner aria-label={typeof props.label === "string" ? undefined : t("spinnerLabel")} {...props} />;
+}

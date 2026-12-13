@@ -4,7 +4,7 @@ import { useCallback, useState, type ReactNode } from "react";
 import { LazyMotion, domAnimation, m, useReducedMotion } from "framer-motion";
 import { useLocale, useTranslations } from "next-intl";
 import useSWR, { preload, unstable_serialize, useSWRConfig, type Cache } from "swr";
-import { Popover, PopoverContent, PopoverTrigger } from "@nextui-org/react";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/nextui/Popover";
 import { HugeiconsIcon } from "@/components/icons/Hugeicon";
 import { MessageSquareQuoteIcon } from "@hugeicons/core-free-icons";
 import { Button } from "@/components/nextui/Button";

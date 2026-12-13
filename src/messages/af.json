@@ -519,6 +519,7 @@
     "barChart": "Staafgrafiek",
     "clearFilters": "Verwyder filters",
     "loadingData": "Data laai",
+    "spinnerLabel": "Laai",
     "filter": "Filter",
     "filters": "Filters",
     "filterByInstitution": "Filtreer volgens instelling",
