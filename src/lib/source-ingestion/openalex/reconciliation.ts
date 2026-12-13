@@ -1,5 +1,6 @@
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import type { Database } from "@/db/database-schema";
+import { matchesItemKeys, recordKeyArray } from "@/db/record-queries";
 import { sourceConnection } from "@/db/schema/source";
 import { item } from "@/db/schema/tables/item";
 import { enqueueItemSearchReprojections } from "@/lib/publication/queue";
@@ -48,7 +49,7 @@ export async function withdrawSourceRecords(db: Database, args: WithdrawalArgs, 
  * issue that says why the source let them go.
  */
 async function withdrawItems(tx: Transaction, args: WithdrawalArgs, keys: string[], issueMessage: string) {
-  const keyArray = sql`ARRAY[${sql.join(keys.map(key => sql`${key}`), sql`, `)}]::varchar[]`;
+  const keyArray = recordKeyArray(keys);
   await tx.execute(sql`UPDATE "itemSourceLink" SET "remoteDeleted" = true, "updatedAt" = now()
     WHERE "sourceConnectionKey" = ${args.sourceConnectionKey} AND "itemKey" = ANY(${keyArray})`);
   // Drafts, submitted reviews, persistent field overrides and library attachments or notes all count as editorial work.
@@ -85,7 +86,7 @@ async function withdrawItems(tx: Transaction, args: WithdrawalArgs, keys: string
   // longer counts. So is the record of an attachment withdrawn here, whose page is cached under its own outbox rows
   // (`readItemVersion`) and would go on listing the attachment.
   const kept = await tx.select({ itemKey: item.key, revision: item.revision }).from(item)
-    .where(and(inArray(item.key, [...keys, ...withdrawn.rows.map(row => row.parentItem)]), eq(item.deleted, 0)));
+    .where(and(matchesItemKeys(item.key, [...keys, ...withdrawn.rows.map(row => row.parentItem)]), eq(item.deleted, 0)));
   await enqueueItemSearchReprojections(tx, kept, new Date(), args.sourceSyncRunId ?? null);
 }
 
@@ -126,15 +127,23 @@ export async function withdrawDuplicateRecords(db: Database, args: WithdrawalArg
         AND links."sourceConnectionKey" = alias."sourceConnectionKey" AND links."sourceRecordKey" = alias."aliasKey" AND NOT links."remoteDeleted"`);
     const aliases = [...args.withdraw, ...args.keepSkipped];
     if (aliases.length) {
+      // The scan holds the source lock. Leave an unchanged mapping alone before
+      // ON CONFLICT can lock the row and write to the log on every full scan.
       await tx.execute(sql`INSERT INTO "sourceRecordAlias" ("sourceConnectionKey", "aliasKey", "itemKey", kind)
-        VALUES ${sql.join(aliases.map(duplicate => sql`(${args.sourceConnectionKey}, ${duplicate.recordKey}, ${duplicate.keptItemKey}, 'duplicate-of')`), sql`, `)}
+        SELECT ${args.sourceConnectionKey}, incoming.work, incoming.kept, 'duplicate-of'
+        FROM unnest(${recordKeyArray(aliases.map(a => a.recordKey))}, ${recordKeyArray(aliases.map(a => a.keptItemKey))}) AS incoming(work, kept)
+        WHERE NOT EXISTS (
+          SELECT 1 FROM "sourceRecordAlias" a
+          WHERE a."sourceConnectionKey" = ${args.sourceConnectionKey} AND a.kind = 'duplicate-of'
+            AND a."aliasKey" = incoming.work AND a."itemKey" = incoming.kept
+        )
         ON CONFLICT ("sourceConnectionKey", "aliasKey") DO UPDATE SET "itemKey" = EXCLUDED."itemKey", kind = EXCLUDED.kind`);
     }
     if (!args.withdraw.length) return 0;
     const parents = args.withdraw.map(duplicate => duplicate.itemKey);
     const children = await tx.execute<{key: string}>(sql`
       SELECT child.key FROM "item" child JOIN "itemSourceLink" links ON links."itemKey" = child.key AND links."sourceConnectionKey" = ${args.sourceConnectionKey}
-      WHERE child."parentItem" = ANY(ARRAY[${sql.join(parents.map(key => sql`${key}`), sql`, `)}]::varchar[])`);
+      WHERE child."parentItem" = ANY(${recordKeyArray(parents)})`);
     await withdrawItems(tx, args, [...parents, ...children.rows.map(row => row.key)],
       "This edited record repeats another record of the same upload, which is kept instead.");
     return args.withdraw.length;

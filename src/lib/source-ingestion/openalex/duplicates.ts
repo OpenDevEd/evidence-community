@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 
 import type { Database } from "@/db/database-schema";
+import { recordKeyArray } from "@/db/record-queries";
 import { normalizeDoi } from "@/lib/doi";
 import { backoff, failureText, retryDelay } from "./client";
 import type { DuplicateRecord } from "./reconciliation";
@@ -353,7 +354,7 @@ export async function skipRepeats(database: Database, sourceConnectionKey: strin
 	const { rows } = await database.execute<{ aliasKey: string }>(sql`
 		SELECT "aliasKey" FROM "sourceRecordAlias"
 		WHERE "sourceConnectionKey" = ${sourceConnectionKey} AND kind = 'duplicate-of'
-			AND "aliasKey" = ANY(ARRAY[${sql.join([...byKey.keys()].map((key) => sql`${key}`), sql`, `)}]::varchar[])
+			AND "aliasKey" = ANY(${recordKeyArray([...byKey.keys()])})
 	`);
 	const skipped = new Set(rows.map((row) => row.aliasKey));
 	if (skipped.size) {
@@ -375,7 +376,7 @@ export async function storedWorks(database: Database, sourceConnectionKey: strin
 		SELECT snapshot.payload FROM "itemSourceLink" links
 		JOIN "sourceSnapshot" snapshot ON snapshot."itemKey" = links."itemKey" AND snapshot."sourceConnectionKey" = links."sourceConnectionKey"
 		WHERE links."sourceConnectionKey" = ${sourceConnectionKey}
-			AND links."sourceRecordKey" = ANY(ARRAY[${sql.join(recordKeys.map((key) => sql`${key}`), sql`, `)}]::varchar[])
+			AND links."sourceRecordKey" = ANY(${recordKeyArray(recordKeys)})
 	`);
 	return rows.map((row) => row.payload);
 }

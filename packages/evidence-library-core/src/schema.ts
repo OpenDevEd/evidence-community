@@ -363,7 +363,6 @@ function recordIdentityConstraints(tableName: string, table: {
   return [
     canonicalRecordKeyCheck(`${tableName}_key_format`, table.key),
     check(`${tableName}_native_source_key_match`, sql`${table.sourceConnectionKey} <> 'native' OR ${table.sourceRecordKey} = ${table.key}`),
-    unique(`${tableName}_source_record_unique`).on(table.sourceConnectionKey, table.sourceRecordKey),
     unique(`${tableName}_identity_unique`).on(table.key, table.sourceConnectionKey, table.sourceRecordKey),
     unique(`${tableName}_key_connection_unique`).on(table.key, table.sourceConnectionKey),
   ];
@@ -375,11 +374,17 @@ export const itemIdentity = pgTable("itemIdentity", {
   importMethod: varchar("importMethod", { length: 16, enum: ["doi", "file"] }),
 }, table => [
   ...recordIdentityConstraints("itemIdentity", table),
+  // A work can be known by its original identity or by a link from any source.
+  // Both unique indexes start with the work key for these cross-source reads.
+  unique("itemIdentity_source_record_unique").on(table.sourceRecordKey, table.sourceConnectionKey),
   check("itemIdentity_kind_valid", sql`${table.kind} IN ('created', 'imported')`),
   check("itemIdentity_import_method_valid", sql`${table.importMethod} IS NULL OR (${table.kind} = 'imported' AND ${table.importMethod} IN ('doi', 'file'))`),
 ]);
 
-export const collectionIdentity = pgTable("collectionIdentity", recordIdentityColumns(), table => recordIdentityConstraints("collectionIdentity", table));
+export const collectionIdentity = pgTable("collectionIdentity", recordIdentityColumns(), table => [
+  ...recordIdentityConstraints("collectionIdentity", table),
+  unique("collectionIdentity_source_record_unique").on(table.sourceConnectionKey, table.sourceRecordKey),
+]);
 
 export const itemSourceLink = pgTable(
 	"itemSourceLink",
@@ -430,8 +435,8 @@ export const itemSourceLink = pgTable(
 			sql`jsonb_typeof(${table.dirtyFields}) = 'array'`,
 		),
 		unique("itemSourceLink_source_record_unique").on(
-			table.sourceConnectionKey,
 			table.sourceRecordKey,
+			table.sourceConnectionKey,
 		),
 		index("itemSourceLink_connection_idx").on(table.sourceConnectionKey),
 	],
@@ -1072,6 +1077,9 @@ export function createSourceRecordTables() {
 				],
 			}).onDelete("cascade"),
 			index("sourceRecordAlias_item_idx").on(table.itemKey),
+			index("sourceRecordAlias_repeat_idx")
+				.on(table.aliasKey)
+				.where(sql`${table.kind} = 'duplicate-of'`),
 		],
 	);
 

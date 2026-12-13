@@ -2,7 +2,8 @@ import { and, asc, eq, inArray, or, sql } from "drizzle-orm";
 import { unionAll } from "drizzle-orm/pg-core";
 
 import { replaceSourcePairs, type SourcePair } from "./source-pairs";
-import { matchesItemKeys, noHiddenTag, prepareSingleRecord } from "@/lib/public-item-visibility";
+import { matchesItemKeys, prepareSingleRecord } from "@/db/record-queries";
+import { noHiddenTag } from "@/lib/public-item-visibility";
 import type { Database, DatabaseTransaction } from "@/db/database-schema";
 import { item } from "@/db/schema/tables/item";
 import {

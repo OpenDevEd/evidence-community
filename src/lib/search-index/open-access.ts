@@ -6,7 +6,7 @@ import { item } from "@/db/schema/tables/item";
 import { itemOpenAccessLookup } from "@/db/schema/tables/itemOpenAccessLookup";
 import { resolvePublicDoi } from "@/lib/publication/publication-identifier-summary";
 import { OPENALEX_WORK_PROVIDERS } from "@/lib/source-providers";
-import { matchesItemKeys, prepareSingleRecord } from "@/lib/public-item-visibility";
+import { matchesItemKeys, prepareSingleRecord } from "@/db/record-queries";
 
 /** SQL that is true when a record has a copy of its OpenAlex work that still counts: its search still finds it. */
 export const hasCurrentOpenAlexWork = (itemKey: unknown) => sql`EXISTS (

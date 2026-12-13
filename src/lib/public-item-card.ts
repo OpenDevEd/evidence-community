@@ -1,6 +1,7 @@
 import type { LibraryServerConfig } from "@/config/library-config/schema";
 import { readPublicDois } from "@/lib/publication/public-identifiers";
-import { matchesItemKeys, publicItemVisibility, publicParentVisibility } from "@/lib/public-item-visibility";
+import { matchesItemKeys } from "@/db/record-queries";
+import { publicItemVisibility, publicParentVisibility } from "@/lib/public-item-visibility";
 import { and, eq, isNotNull, isNull, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import type { Database } from "@/db/database-schema";

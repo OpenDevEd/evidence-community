@@ -1,7 +1,8 @@
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import type { Database, DatabaseTransaction } from "@/db/database-schema";
 import { itemSourceLink, sourceConnection, sourceRecordAlias } from "@/db/schema/source";
 import { OPENALEX_WORK_PROVIDERS } from "@/lib/source-providers";
+import { matchesItemKeys } from "@/db/record-queries";
 import { sourceReference } from "@/db/schema/topics";
 import { replaceSourcePairs } from "@/lib/links/source-pairs";
 import { replaceSourceLinks } from "@/lib/links/item-links";
@@ -14,33 +15,36 @@ const everySource = (tx: Pick<Database, "select">) => tx.select({key: sourceConn
 export async function openAlexItemKeys(tx: Pick<Database, "select">, recordKeys: string[]) {
   const identities = new Map<string, string>();
   for (let offset = 0; offset < recordKeys.length; offset += 1000) {
-    const found = await tx.select({record: itemSourceLink.sourceRecordKey, key: itemSourceLink.itemKey, withdrawn: itemSourceLink.remoteDeleted}).from(itemSourceLink)
-      .innerJoin(sourceConnection, eq(sourceConnection.key, itemSourceLink.sourceConnectionKey))
-      .where(and(inArray(sourceConnection.provider, OPENALEX_WORK_PROVIDERS), inArray(itemSourceLink.sourceRecordKey, recordKeys.slice(offset, offset + 1000))))
-      // A live record before a withdrawn one, then the first by key: the same work always names the same record.
-      .orderBy(asc(itemSourceLink.remoteDeleted), asc(itemSourceLink.itemKey));
-    for (const target of found) if (!identities.has(target.record)) identities.set(target.record, target.key);
-    // A work withdrawn as a repeat stands for the record kept instead, while that record is live and no source
-    // still holds the work itself.
-    const liveRecords = new Set(found.filter(target => !target.withdrawn).map(target => target.record));
-    const repeats = await tx.select({record: sourceRecordAlias.aliasKey, key: sourceRecordAlias.itemKey}).from(sourceRecordAlias)
-      .innerJoin(itemSourceLink, and(eq(itemSourceLink.itemKey, sourceRecordAlias.itemKey), eq(itemSourceLink.sourceConnectionKey, sourceRecordAlias.sourceConnectionKey)))
-      // Every alias is of some source, and naming the sources lets the lookup use the table's key, which starts with the
-      // source: by alias alone it read every alias, hundreds of thousands of times in one import.
-      .where(and(eq(sourceRecordAlias.kind, "duplicate-of"), eq(itemSourceLink.remoteDeleted, false), inArray(sourceRecordAlias.sourceConnectionKey, everySource(tx)), inArray(sourceRecordAlias.aliasKey, recordKeys.slice(offset, offset + 1000))))
-      .orderBy(asc(sourceRecordAlias.itemKey));
-    const repeated = new Set<string>();
-    for (const target of repeats) {
-      if (liveRecords.has(target.record) || repeated.has(target.record)) continue;
-      repeated.add(target.record);
-      identities.set(target.record, target.key);
-    }
+    await resolveWorkBatch(tx, recordKeys.slice(offset, offset + 1000), identities);
   }
   return identities;
 }
 
+async function resolveWorkBatch(tx: Pick<Database, "select">, keys: string[], identities: Map<string, string>) {
+  const found = await tx.select({record: itemSourceLink.sourceRecordKey, key: itemSourceLink.itemKey, withdrawn: itemSourceLink.remoteDeleted}).from(itemSourceLink)
+    .innerJoin(sourceConnection, eq(sourceConnection.key, itemSourceLink.sourceConnectionKey))
+    .where(and(inArray(sourceConnection.provider, OPENALEX_WORK_PROVIDERS), matchesItemKeys(itemSourceLink.sourceRecordKey, keys)))
+    // A live record before a withdrawn one, then the first by key: the same work always names the same record.
+    .orderBy(asc(itemSourceLink.remoteDeleted), asc(itemSourceLink.itemKey));
+  const unresolved = new Set(keys);
+  for (const target of found) {
+    if (!identities.has(target.record)) identities.set(target.record, target.key);
+    if (!target.withdrawn) unresolved.delete(target.record);
+  }
+  // Keep a withdrawn work as a fallback. Only a live record kept instead of it can replace it.
+  if (!unresolved.size) return;
+  const repeats = await tx.select({record: sourceRecordAlias.aliasKey, key: sourceRecordAlias.itemKey}).from(sourceRecordAlias)
+    .innerJoin(itemSourceLink, and(eq(itemSourceLink.itemKey, sourceRecordAlias.itemKey), eq(itemSourceLink.sourceConnectionKey, sourceRecordAlias.sourceConnectionKey)))
+    // The literal also lets a prepared plan use sourceRecordAlias_repeat_idx.
+    .where(and(sql`${sourceRecordAlias.kind} = 'duplicate-of'`, eq(itemSourceLink.remoteDeleted, false), matchesItemKeys(sourceRecordAlias.aliasKey, [...unresolved])))
+    .orderBy(asc(sourceRecordAlias.itemKey));
+  for (const target of repeats) {
+    if (unresolved.delete(target.record)) identities.set(target.record, target.key);
+  }
+}
+
 async function resolveCites(tx: DatabaseTransaction, sourceConnectionKey: string, fromKeys: string[]) {
-  const references = await tx.select().from(sourceReference).where(and(eq(sourceReference.sourceConnectionKey, sourceConnectionKey), inArray(sourceReference.itemKey, fromKeys)));
+  const references = await tx.select().from(sourceReference).where(and(eq(sourceReference.sourceConnectionKey, sourceConnectionKey), matchesItemKeys(sourceReference.itemKey, fromKeys)));
   const identities = await openAlexItemKeys(tx, [...new Set(references.map(row => row.targetRecordKey))]);
   const result = await replaceSourceLinks(tx, {sourceConnectionKey, kind: "cites", fromKeys,
     links: references.flatMap(reference => {
@@ -63,8 +67,8 @@ export async function updateOpenAlexReferences(tx: DatabaseTransaction, sourceKe
   // for as one "either", neither index answers it and every reference in the library is read for each page.
   const pairs = {sourceKey: sourceReference.sourceConnectionKey, itemKey: sourceReference.itemKey};
   const affected = [
-    ...await tx.selectDistinct(pairs).from(sourceReference).where(inArray(sourceReference.targetRecordKey, roots.map(record => record.sourceRecordKey))),
-    ...await tx.selectDistinct(pairs).from(sourceReference).where(and(inArray(sourceReference.sourceConnectionKey, everySource(tx)), inArray(sourceReference.itemKey, changedKeys))),
+    ...await tx.selectDistinct(pairs).from(sourceReference).where(matchesItemKeys(sourceReference.targetRecordKey, roots.map(record => record.sourceRecordKey))),
+    ...await tx.selectDistinct(pairs).from(sourceReference).where(and(inArray(sourceReference.sourceConnectionKey, everySource(tx)), matchesItemKeys(sourceReference.itemKey, changedKeys))),
   ];
   const groups = new Map<string, Set<string>>([[sourceKey, new Set(changedKeys)]]);
   for (const row of affected) {

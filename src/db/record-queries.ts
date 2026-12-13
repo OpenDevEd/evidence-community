@@ -1,0 +1,21 @@
+import { sql, type AnyColumn } from "drizzle-orm";
+
+/** Send any number of local keys or source record keys as one query parameter. */
+export function recordKeyArray(keys: readonly string[]) {
+	return sql`${sql.param(keys)}::varchar[]`;
+}
+
+/** One array parameter keeps prepared reads stable for any batch of record keys. */
+export function matchesItemKeys(column: AnyColumn, keys: readonly string[]) {
+	return sql`${column} = any(${recordKeyArray(keys)})`;
+}
+
+/** For joins sensitive to batch size, reuse only the frequent single-record plan.
+ * A generic plan can loop over hidden tags for every link in an index batch. */
+export function prepareSingleRecord<T>(
+	keys: readonly string[],
+	name: string,
+	query: PromiseLike<T> & { prepare: (name: string) => { execute: () => Promise<T> } },
+): PromiseLike<T> {
+	return keys.length === 1 ? query.prepare(name).execute() : query;
+}

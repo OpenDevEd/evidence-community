@@ -23,7 +23,7 @@ import {
 } from "@/config/library-config/institutions";
 import { itemToCollection } from "@/db/schema/tables/itemToCollection";
 import { readItemTags } from "@/lib/item-tags";
-import { matchesItemKeys } from "@/lib/public-item-visibility";
+import { matchesItemKeys } from "@/db/record-queries";
 import { itemReading } from "@/db/schema/readings";
 import { studyReadingOf } from "@/lib/readings/reading";
 import { SURE, UNCERTAIN } from "@/lib/readings/study-types";

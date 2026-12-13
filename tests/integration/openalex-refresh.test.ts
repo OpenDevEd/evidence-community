@@ -7,7 +7,8 @@ import { itemLink } from "@/db/schema/tables/itemLink";
 import { item } from "@/db/schema/tables/item";
 import { outbox } from "@opendeved/evidence-library-core";
 import { publicationTarget } from "@/db/schema/publication";
-import { itemSourceLink, sourceConnection, sourceSnapshot } from "@/db/schema/source";
+import { itemSourceLink, sourceConnection, sourceRecordAlias, sourceSnapshot } from "@/db/schema/source";
+import { openAlexItemKeys } from "@/lib/source-ingestion/openalex/references";
 import { itemSourceValue, sourceTopicAssignment } from "@/db/schema/topics";
 import type { Database } from "@/db/database-schema";
 import { getPublicItemLinks } from "@/lib/links/item-links";
@@ -252,6 +253,37 @@ it("runs a complete reconciliation when the last full scan is more than a week o
 		expect((await itemsByRecord(db)).get("W2")?.deleted).toBe(1);
 	});
 }, 120_000);
+
+it("prefers a live work to a repeat, and a kept record to a withdrawn work, across sources and batches", async () => {
+	await withIsolatedPublicationDatabase(async (db) => {
+		await addSource(db, "oa");
+		await addSource(db, "second");
+		await run(db, "oa", async () => page([work(1), work(2), work(3), work(4), work(8), work(9)]));
+		const papers = await itemsByRecord(db);
+		const key = (id: number) => papers.get(`W${id}`)!.key;
+		// The lower key is withdrawn in one source. Another source still has the work.
+		const [gone, live] = [8, 9].sort((a, b) => key(a) < key(b) ? -1 : 1);
+		await db.update(itemSourceLink).set({ remoteDeleted: true }).where(eq(itemSourceLink.itemKey, key(gone)));
+		await db.insert(itemSourceLink).values({ sourceConnectionKey: "second", itemKey: key(live), sourceRecordKey: `W${gone}` });
+		expect(await openAlexItemKeys(db, [`W${gone}`])).toEqual(new Map([[`W${gone}`, key(live)]]));
+
+		await db.update(itemSourceLink).set({ remoteDeleted: true }).where(eq(itemSourceLink.itemKey, key(2)));
+		await db.insert(itemSourceLink).values({ sourceConnectionKey: "second", itemKey: key(4), sourceRecordKey: "W4" });
+		await db.insert(sourceRecordAlias).values([
+			{ sourceConnectionKey: "oa", aliasKey: "W1", itemKey: key(3), kind: "duplicate-of" },
+			{ sourceConnectionKey: "oa", aliasKey: "W2", itemKey: key(3), kind: "duplicate-of" },
+			{ sourceConnectionKey: "oa", aliasKey: "W5", itemKey: key(2), kind: "duplicate-of" },
+			{ sourceConnectionKey: "oa", aliasKey: "W6", itemKey: key(3), kind: "duplicate-of" },
+			{ sourceConnectionKey: "second", aliasKey: "W6", itemKey: key(4), kind: "duplicate-of" },
+			{ sourceConnectionKey: "oa", aliasKey: "W7", itemKey: key(1), kind: "openalex-uri" },
+		]);
+		const missing = Array.from({ length: 1000 }, (_, i) => `W${i + 100}`);
+		const found = await openAlexItemKeys(db, ["W1", "W2", ...missing, "W5", "W6", "W7", "W1"]);
+		expect([...found]).toEqual([["W1", key(1)], ["W2", key(3)], ["W6", [key(3), key(4)].sort()[0]]]);
+		await db.update(itemSourceLink).set({ remoteDeleted: true }).where(eq(itemSourceLink.itemKey, key(3)));
+		expect(await openAlexItemKeys(db, ["W2"])).toEqual(new Map([["W2", key(2)]]));
+	});
+});
 
 it("keeps existing citations and removes obsolete ones when a paper's references change", async () => {
 	await withIsolatedPublicationDatabase(async (db) => {
