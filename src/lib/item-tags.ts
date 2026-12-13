@@ -1,7 +1,7 @@
 import { sql, type AnyColumn } from "drizzle-orm";
 import type { Database } from "@/db/database-schema";
 import { itemToTag } from "@/db/schema/tables/itemToTag";
-import { matchesItemKeys } from "./public-item-visibility";
+import { matchesItemKeys } from "@/db/record-queries";
 
 /** Fetch tags alongside a file, including when it has none. */
 export function itemTags(key: AnyColumn) {

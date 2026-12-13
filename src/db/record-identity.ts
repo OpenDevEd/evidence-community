@@ -11,6 +11,7 @@ import { and, eq, inArray, ne, notExists, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 
 import type { Database } from "./database-schema";
+import { matchesItemKeys, recordKeyArray } from "./record-queries";
 import { OPENALEX_WORK_PROVIDERS } from "@/lib/source-providers";
 
 type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
@@ -62,7 +63,7 @@ async function reserveRecordIdentities(
 			.where(
 				and(
 					eq(table.sourceConnectionKey, sourceConnectionKey),
-					inArray(table.sourceRecordKey, keys),
+					matchesItemKeys(table.sourceRecordKey, keys),
 				),
 			);
 		for (const row of rows) {
@@ -145,8 +146,8 @@ export async function reserveItemIdentities(
  * never two records.
  */
 async function joinKeptRecords(db: Executor, sourceConnectionKey: string, sourceRecordKeys: readonly string[]) {
-	const keys = sql`ARRAY[${sql.join(sourceRecordKeys.map((key) => sql`${key}`), sql`, `)}]::varchar[]`;
-	const providers = sql`ARRAY[${sql.join(OPENALEX_WORK_PROVIDERS.map((provider) => sql`${provider}`), sql`, `)}]::text[]`;
+	const keys = recordKeyArray(sourceRecordKeys);
+	const providers = sql`${sql.param(OPENALEX_WORK_PROVIDERS)}::text[]`;
 	const moves = await db.execute<{ sourceRecordKey: string; kept: string }>(sql`
 		SELECT DISTINCT ON (mine."sourceRecordKey") mine."sourceRecordKey", other."itemKey" AS kept
 		FROM "itemSourceLink" mine
@@ -160,7 +161,7 @@ async function joinKeptRecords(db: Executor, sourceConnectionKey: string, source
 	if (!moves.rows.length) return [];
 	// The deleted record's copy from this source goes with its link (its snapshot cascades); the write that follows
 	// gives the kept record this source's copy.
-	await db.delete(itemSourceLink).where(and(eq(itemSourceLink.sourceConnectionKey, sourceConnectionKey), inArray(itemSourceLink.sourceRecordKey, moves.rows.map((row) => row.sourceRecordKey))));
+	await db.delete(itemSourceLink).where(and(eq(itemSourceLink.sourceConnectionKey, sourceConnectionKey), matchesItemKeys(itemSourceLink.sourceRecordKey, moves.rows.map((row) => row.sourceRecordKey))));
 	await db.insert(itemSourceLink).values(moves.rows.map((row) => ({ itemKey: row.kept, sourceConnectionKey, sourceRecordKey: row.sourceRecordKey }))).onConflictDoNothing();
 	// Joined as a newly shared record is, so it is searched again with this source among its sources.
 	return moves.rows.map((row) => row.kept);
@@ -174,7 +175,7 @@ async function otherWorkLinks(db: Executor, sourceConnectionKey: string, unlinke
 		.innerJoin(sourceConnection, eq(sourceConnection.key, itemIdentity.sourceConnectionKey))
 		.where(and(
 			inArray(sourceConnection.provider, OPENALEX_WORK_PROVIDERS),
-			inArray(itemIdentity.sourceRecordKey, unlinked),
+			matchesItemKeys(itemIdentity.sourceRecordKey, unlinked),
 		));
 	// A record first added by its DOI, which OpenAlex has since, holds the work through its link alone.
 	const byLink = await db
@@ -184,7 +185,7 @@ async function otherWorkLinks(db: Executor, sourceConnectionKey: string, unlinke
 		.where(and(
 			inArray(sourceConnection.provider, OPENALEX_WORK_PROVIDERS),
 			ne(itemSourceLink.sourceConnectionKey, sourceConnectionKey),
-			inArray(itemSourceLink.sourceRecordKey, unlinked),
+			matchesItemKeys(itemSourceLink.sourceRecordKey, unlinked),
 		));
 	return [...new Map([...byLink, ...byIdentity].map((row) => [row.sourceRecordKey, row])).values()];
 }
@@ -217,10 +218,7 @@ export async function reserveItemSourceLinks(
 			.where(
 				and(
 					eq(itemSourceLink.sourceConnectionKey, sourceConnectionKey),
-					inArray(
-						itemSourceLink.sourceRecordKey,
-						uniqueSourceRecordKeys,
-					),
+					matchesItemKeys(itemSourceLink.sourceRecordKey, uniqueSourceRecordKeys),
 				),
 			);
 		for (const row of rows) {
@@ -273,7 +271,7 @@ export async function reserveItemSourceLinks(
 				.set({ writebackEnabled: true })
 				.where(
 					and(
-						inArray(itemSourceLink.itemKey, insertedItemKeys),
+						matchesItemKeys(itemSourceLink.itemKey, insertedItemKeys),
 						eq(
 							itemSourceLink.sourceConnectionKey,
 							sourceConnectionKey,

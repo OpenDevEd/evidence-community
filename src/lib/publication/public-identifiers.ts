@@ -8,7 +8,8 @@ import type { PublicationIdentifierSummary } from "./publication-display-adapter
 import { item } from "@/db/schema/tables/item";
 import { itemToTag } from "@/db/schema/tables/itemToTag";
 import { itemTags } from "@/lib/item-tags";
-import { matchesItemKeys, prepareSingleRecord, publicItemVisibility } from "@/lib/public-item-visibility";
+import { matchesItemKeys, prepareSingleRecord } from "@/db/record-queries";
+import { publicItemVisibility } from "@/lib/public-item-visibility";
 
 type DoiRecord = BibliographicDoiInput & { key: string };
 

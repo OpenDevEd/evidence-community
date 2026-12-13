@@ -1165,16 +1165,30 @@ it("keeps a repeat's upload in a records-only library when its concept leaves, a
 
 		await fullScan();
 		expect(await live()).toEqual(["W1", "W3"]);
+		const repeat = async () => (await db.execute<{ key: string; version: string }>(sql`
+			SELECT "itemKey" AS key, xmin::text AS version FROM "sourceRecordAlias"
+			WHERE "sourceConnectionKey" = 'oa-repeats' AND "aliasKey" = 'W2' AND kind = 'duplicate-of'`)).rows;
+		const first = await repeat();
+		expect(first).toHaveLength(1);
 		// The next scan writes W3 again, and its citation of the repeat lands on the record kept instead.
 		await fullScan();
 		const byRecord = await items();
+		expect(first[0].key).toBe(byRecord.get("W1")!.key);
+		expect(await repeat()).toEqual(first);
 		const cites = await db.select({ toKey: itemLink.toKey }).from(itemLink).where(and(eq(itemLink.kind, "cites"), eq(itemLink.fromKey, byRecord.get("W3")!.key)));
 		expect(cites).toEqual([{ toKey: byRecord.get("W1")!.key }]);
+
+		// A stale mapping must still be corrected, even though the scan skips the repeat itself.
+		await db.execute(sql`UPDATE "sourceRecordAlias" SET "itemKey" = ${byRecord.get("W3")!.key}
+			WHERE "sourceConnectionKey" = 'oa-repeats' AND "aliasKey" = 'W2'`);
+		await fullScan();
+		expect((await repeat())[0].key).toBe(byRecord.get("W1")!.key);
 
 		// The concept leaves the query: with no PDF stage to read it, the version still comes back in that scan.
 		works = works.filter((candidate) => candidate.id !== "https://openalex.org/W1");
 		await fullScan();
 		expect(await live()).toEqual(["W2", "W3"]);
+		expect(await repeat()).toEqual([]);
 	});
 }, 120_000);
 

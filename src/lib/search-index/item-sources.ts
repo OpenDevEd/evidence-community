@@ -4,7 +4,7 @@ import type { Database, DatabaseTransaction } from "@/db/database-schema";
 import { itemSourceLink, sourceConnection } from "@/db/schema/source";
 import { NATIVE_SOURCE_CONNECTION_KEY } from "@/lib/admin/constants";
 import { chunkValues } from "@/lib/chunk-values";
-import { matchesItemKeys } from "@/lib/public-item-visibility";
+import { matchesItemKeys } from "@/db/record-queries";
 import { isOpenAlexWorkProvider } from "@/lib/source-providers";
 
 /**

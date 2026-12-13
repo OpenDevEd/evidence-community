@@ -1,5 +1,5 @@
 import { and, asc, eq } from "drizzle-orm";
-import { matchesItemKeys } from "@/lib/public-item-visibility";
+import { matchesItemKeys } from "@/db/record-queries";
 import type { SourceProvider } from "@opendeved/evidence-library-core";
 
 import type { Database, DatabaseTransaction } from "@/db/database-schema";

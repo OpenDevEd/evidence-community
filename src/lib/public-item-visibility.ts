@@ -1,6 +1,7 @@
 import type { LibraryServerConfig } from "@/config/library-config/schema";
 import { and, eq, inArray, notExists, notInArray, sql, type AnyColumn } from "drizzle-orm";
 import type { Database } from "@/db/database-schema";
+import { prepareSingleRecord } from "@/db/record-queries";
 import { item } from "@/db/schema/tables/item";
 import { itemToTag } from "@/db/schema/tables/itemToTag";
 import { itemReading } from "@/db/schema/readings";
@@ -9,21 +10,6 @@ import { EXCLUDED_ITEM_TYPES } from "@/constants/items";
 type Reader = Pick<Database, "select">;
 type ItemRow = { deleted: AnyColumn; key: AnyColumn };
 type ParentRow = ItemRow & { itemType: AnyColumn; parentItem: AnyColumn };
-
-/** One array parameter keeps prepared reads stable for any batch of record keys. */
-export function matchesItemKeys(column: AnyColumn, keys: readonly string[]) {
-	return sql`${column} = any(${sql.param(keys)}::varchar[])`;
-}
-
-/** For joins sensitive to batch size, reuse only the frequent single-record plan.
- * A generic plan can loop over hidden tags for every link in an index batch. */
-export function prepareSingleRecord<T>(
-	keys: readonly string[],
-	name: string,
-	query: PromiseLike<T> & { prepare: (name: string) => { execute: () => Promise<T> } },
-): PromiseLike<T> {
-	return keys.length === 1 ? query.prepare(name).execute() : query;
-}
 
 export function noHiddenTag(database: Reader, hiddenTags: readonly string[], key: AnyColumn) {
 	if (!hiddenTags.length) return undefined;
