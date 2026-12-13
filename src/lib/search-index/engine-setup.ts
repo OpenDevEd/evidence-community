@@ -1,13 +1,11 @@
-import { errors as ElasticsearchErrors, type estypes } from "@elastic/elasticsearch";
+import type { estypes } from "@elastic/elasticsearch";
 import { MeilisearchApiError } from "meilisearch";
 
 import type { LibraryServerConfig, SearchEngineName } from "@/config/library-config/schema";
-import { RevisionAwareSearchFactory } from "@/lib/elasticsearch-factory";
 import { createEmbedder, embedderBatchTexts, embedderParallelRequests } from "@/lib/embedder";
 import { RevisionAwareMeilisearchFactory, type MeilisearchService } from "@/lib/meilisearch-factory";
 
 import { elasticsearchEmbeddings } from "./elasticsearch-embeddings";
-import { elasticsearchWriter } from "./elasticsearch-writer";
 import { EMBEDDER_TASK_TIMEOUT_MS } from "./embedder-settings";
 import { applySearchIndexEmbedder, meilisearchWriter } from "./meilisearch-writer";
 import { throwIfAborted, type SearchIndexWriter } from "./writer";
@@ -110,8 +108,18 @@ async function meilisearchSetup(config: Config): Promise<SearchWriterSetup> {
 	};
 }
 
+// A Meilisearch-only library never needs the Elasticsearch client or its transport.
+async function elasticsearchService(config: Config) {
+	const { RevisionAwareSearchFactory } = await import("@/lib/elasticsearch-factory");
+	return new RevisionAwareSearchFactory().get(connection(config, "elasticsearch"));
+}
+
 async function elasticsearchSetup(config: Config): Promise<SearchWriterSetup> {
-	const service = await new RevisionAwareSearchFactory().get(connection(config, "elasticsearch"));
+	const [service, { elasticsearchWriter }, { errors: ElasticsearchErrors }] = await Promise.all([
+		elasticsearchService(config),
+		import("./elasticsearch-writer"),
+		import("@elastic/elasticsearch"),
+	]);
 	const embedder = createEmbedder(config.search.embedder, {
 		parallelRequests: embedderParallelRequests(process.env.SEARCH_EMBEDDER_PARALLEL_REQUESTS),
 		batchTexts: embedderBatchTexts(process.env.SEARCH_EMBEDDER_BATCH_TEXTS),
@@ -145,7 +153,7 @@ async function elasticsearchSetup(config: Config): Promise<SearchWriterSetup> {
  */
 export async function indexHoldsTheRecords(config: Config, signal: AbortSignal) {
 	if (!config.services.search.elasticsearch) return false;
-	const { alias, client } = await new RevisionAwareSearchFactory().get(connection(config, "elasticsearch"));
+	const { alias, client } = await elasticsearchService(config);
 	const read = client.indices.getMapping({ index: `${alias}_*` }, { signal });
 	// A library on another engine keeps going without an answer: its Elasticsearch may not be ready for it yet.
 	const indexes = config.services.search.engine === "elasticsearch" ? await read : await read.catch((): estypes.IndicesGetMappingResponse => {

@@ -2,6 +2,7 @@
 import { availableParallelism } from "node:os";
 import createNextIntlPlugin from "next-intl/plugin";
 import { CRAWLER_USER_AGENT } from "./src/lib/crawlers.mjs";
+import { pdfRuntimePackages } from "./src/lib/runtime-packages.mjs";
 
 const withNextIntl = createNextIntlPlugin();
 
@@ -11,7 +12,7 @@ const nextConfig = {
 	// Cached item pages: about 8,000 records at roughly 12 KB each is 96 MB. Cached sitemaps: about 2 MB per 10,000
 	// records, 50 MB for the largest community.
 	cacheMaxMemorySize: 192 * 1024 * 1024,
-	serverExternalPackages: ["@napi-rs/canvas", "pdfjs-dist", "citeproc-ts"],
+	serverExternalPackages: [...pdfRuntimePackages, "citeproc-ts"],
 	typescript: {
 		ignoreBuildErrors: process.env.SKIP_BUILD_TYPECHECK === "1",
 	},

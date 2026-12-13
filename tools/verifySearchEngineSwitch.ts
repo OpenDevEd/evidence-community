@@ -8,7 +8,6 @@
  *
  * The library starts on the engine its configuration names, which the worker builds first if it has to.
  */
-import { spawn } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -20,6 +19,7 @@ import { readPublicLibraryStatus } from "../src/lib/library-export-records";
 import { publicRecordFilters } from "../src/lib/search";
 import { getSearchEngine } from "../src/lib/search-engines";
 import { readSearchEngine } from "../src/lib/search-index/bootstrap-state";
+import { startIndexer } from "./searchIndexerProcess";
 
 /** Longer than readers trust the live engine they read (live-engine.ts). */
 const READER_CACHE_MS = 6_000;
@@ -32,10 +32,8 @@ function assert(condition: unknown, message: string): asserts condition {
 async function runWorker(directory: string, config: LibraryServerConfig) {
 	const configPath = path.join(directory, `${config.services.search.engine}.json`);
 	await writeFile(configPath, JSON.stringify(config), { mode: 0o600 });
-	const worker = spawn("npx", ["tsx", "--conditions=react-server", "tools/runSearchIndexer.ts"], {
-		env: { ...process.env, LIBRARY_CONFIG_PATH: configPath },
-		stdio: ["ignore", "pipe", "inherit"],
-	});
+	const worker = startIndexer([], { ...process.env, LIBRARY_CONFIG_PATH: configPath });
+	worker.stderr.pipe(process.stderr, { end: false });
 	let output = "";
 	worker.stdout.on("data", (chunk: Buffer) => {
 		output += chunk.toString();

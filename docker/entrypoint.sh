@@ -30,7 +30,7 @@ if [ -n "$config_path" ] && [ -n "$config_seed_path" ]; then
 	chown 1001:1001 "$config_directory"
 	repair_config_access
 	setpriv --reuid 1001 --regid 1001 --init-groups -- \
-		node_modules/.bin/tsx tools/activateLibraryConfig.ts \
+		node .next/workers/activateLibraryConfig.mjs \
 		--initialize "$config_seed_path" "$config_path"
 fi
 
