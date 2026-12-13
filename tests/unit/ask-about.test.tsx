@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { act } from "react";
+import { act, useImperativeHandle, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -11,17 +11,19 @@ vi.mock("@/i18n/routing", () => ({ usePathname: () => place.pathname }));
 vi.mock("@/context/LibraryConfigProvider", () => ({ useLibraryFeature: (feature: string) => (feature === "aiSearch" ? place.aiSearch : place.ai) }));
 vi.mock("@/context/InlineChatLayout", () => ({ useInlineChatLayout: () => ({ setEngaged: inline.setEngaged }), useInlineChatDraftActions: () => ({ setAttached: inline.setAttached }) }));
 vi.mock("@/hooks/useSelectedModel", () => ({ useSelectedModel: () => ({ selectedModelId: place.model, setSelectedModelId: vi.fn() }) }));
-// The window itself is the chat's own concern; here it only shows which publication it was opened about.
+const received = vi.fn(() => true);
 vi.mock("@/components/features/modals/ChatModal", () => ({
-	default: ({ isOpen, publication }: { isOpen: boolean; publication?: { title: string } | null }) =>
-		isOpen ? <div role="dialog" aria-label={`Chat about ${publication?.title}`} /> : null,
+	default: function Window({ isOpen, publication, ref }: ComponentProps<typeof import("@/components/features/modals/ChatModal").default>) {
+		useImperativeHandle(ref, () => ({ ask: received }), []);
+		return isOpen ? <div role="dialog" aria-label={`Chat about ${publication?.title}`} /> : null;
+	},
 }));
-// The window loads lazily in the app; here it is there at once.
-vi.mock("next/dynamic", () => ({ default: (load: () => Promise<{ default: unknown }>) => { let Loaded: React.ComponentType<Record<string, unknown>> | null = null; void load().then(module => { Loaded = module.default as never; }); return (props: Record<string, unknown>) => (Loaded ? <Loaded {...props} /> : null); } }));
 
 import { AskAboutButton } from "@/components/features/ai/AskAbout";
 import { AskAboutHere } from "@/components/features/ai/AskAboutHere";
 import { AskAboutHost } from "@/components/features/ai/AskAboutHost";
+import { useLibraryChat } from "@/components/features/ai/useLibraryChat";
+import { normalizeLibrarySearchContext } from "@/lib/search-context";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -50,6 +52,26 @@ describe("where readers can ask AI about a publication", () => {
 	));
 	const button = (index = 0) => container.querySelectorAll<HTMLButtonElement>('button[aria-label="askAI"]')[index] ?? null;
 	const dialog = () => container.querySelector('[role="dialog"]')?.getAttribute("aria-label");
+
+	it("does not send a queued question to a different collection when the window loads", async () => {
+		const clear = vi.fn();
+		const panel = { idPrefix: "list", view: "results" as const, setView: vi.fn(), abstract: false, setAbstract: vi.fn(), extraFilters: null, filterChips: null };
+		function List({ collectionId, ready }: { collectionId: string; ready: boolean }) {
+			const chat = useLibraryChat(normalizeLibrarySearchContext({ readerList: { userId: "me", collectionId } }), panel);
+			return <>
+				<button onClick={() => chat?.ask(collectionId, clear)}>Ask</button>
+				{ready && chat?.listener}
+			</>;
+		}
+		await act(async () => root.render(<List collectionId="first" ready={false} />));
+		await act(async () => container.querySelector("button")?.click());
+		await act(async () => root.render(<List collectionId="second" ready />));
+		expect(received).not.toHaveBeenCalled();
+		expect(clear).not.toHaveBeenCalled();
+		await act(async () => container.querySelector("button")?.click());
+		expect(received).toHaveBeenCalledExactlyOnceWith("second");
+		expect(clear).toHaveBeenCalledOnce();
+	});
 
 	it("opens the chat about the publication from a public page", async () => {
 		await render();

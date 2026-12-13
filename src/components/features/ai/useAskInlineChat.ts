@@ -8,12 +8,11 @@ import {
 	useInlineChatLayout,
 } from "@/context/InlineChatLayout";
 import { useSelectedModel } from "@/hooks/useSelectedModel";
-import { researchMessageParts } from "@/lib/ai/chat-messages";
-import { chatRequestOptions, isAnswering } from "@/lib/ai/chat-request";
-import { createResearchRequestContextSnapshot } from "@/lib/ai/request-context";
+import { isAnswering } from "@/lib/ai/chat-request";
 import type { LibrarySearchContext } from "@/lib/search-context";
 import { useChatMode } from "./useChatActions";
-import { questionPublication } from "./AskAbout";
+import { sendQuestion, useInlineChatHandle } from "./useChatSession";
+import { prepareChatText } from "./ChatMarkdown";
 
 /**
  * Hands a question typed elsewhere on the library page to the chat beside the
@@ -29,13 +28,15 @@ export function useAskInlineChat(searchContext?: LibrarySearchContext) {
 	const greeting = useTranslations("ai")("askMeAnythingPublications");
 	const { mode } = useChatMode();
 	const { selectedModelId } = useSelectedModel();
-	const { getInlineChat, setEngaged } = useInlineChatLayout();
+	const { setEngaged } = useInlineChatLayout();
+	const getInlineChat = useInlineChatHandle();
 	const { attached, setDraft } = useInlineChatDraft();
 
 	return useCallback(
 		(text: string) => {
 			const question = text.trim();
 			// The reader asked, so show them the chat either way.
+			prepareChatText();
 			setEngaged(true);
 			if (!question || !selectedModelId) return false;
 
@@ -44,30 +45,7 @@ export function useAskInlineChat(searchContext?: LibrarySearchContext) {
 
 			// A question that has been asked should not also fill the box.
 			setDraft("");
-			// The page clears this text after accepting the question. Keep its
-			// other filters, but do not search for the question as literal text.
-			const questionContext = searchContext
-				? { ...searchContext, search: "" }
-				: undefined;
-			void chat.sendMessage(
-				{
-					parts: researchMessageParts(
-						chat.messages,
-						createResearchRequestContextSnapshot({
-							currentPublication: questionPublication(attached),
-							searchContext: questionContext,
-						}),
-						question,
-					),
-				},
-				chatRequestOptions({
-					itemKey: attached?.key,
-					locale,
-					mode,
-					modelId: selectedModelId,
-					searchContext: questionContext,
-				}),
-			);
+			void sendQuestion(chat, question, { attached, locale, mode, modelId: selectedModelId, searchContext }, "search");
 
 			return true;
 		},

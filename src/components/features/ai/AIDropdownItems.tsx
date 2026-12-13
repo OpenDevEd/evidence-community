@@ -1,14 +1,15 @@
 import type { AIModelPresentation } from "@/constants/ai";
-import { useAIFeature } from "@/hooks/useAIFeature";
+import type { PublicationFeature } from "@/lib/ai/schemas";
+import type { useTranslations } from "next-intl";
 import React from "react";
 
+export type PublicationAction = "change" | PublicationFeature;
+
 export const AI_DROPDOWN_ITEMS = (
-    t: any,
+    t: ReturnType<typeof useTranslations<"ai">>,
     presentation: AIModelPresentation,
-    onChangeOpenChange: () => void,
-    summaryFeature: ReturnType<typeof useAIFeature>,
-    explainFeature: ReturnType<typeof useAIFeature>,
-    onChatOpenChange: () => void,
+    select: (action: PublicationAction) => void,
+    ask: (() => void) | null,
 ) => {
     return [
         {
@@ -27,25 +28,25 @@ export const AI_DROPDOWN_ITEMS = (
                     })}
                 </div>
             ),
-            onPress: onChangeOpenChange,
+            onPress: () => select("change"),
         },
         {
             key: "summary",
             label: t("summarize"),
             description: t("summarizeDescription"),
-            onPress: summaryFeature.onPress,
+            onPress: () => select("summarize"),
         },
         {
             key: "explain",
             label: t("explain"),
             description: t("explainDescription"),
-            onPress: explainFeature.onPress,
+            onPress: () => select("explain"),
         },
-        {
+        ...(ask ? [{
             key: "chat",
             label: t("askAI"),
             description: t("chatDescription"),
-            onPress: onChatOpenChange,
-        },
+            onPress: ask,
+        }] : []),
     ];
 };

@@ -1,5 +1,5 @@
 "use client";
-import { useLibraryConfig } from "@/context/LibraryConfigProvider";
+import { useLibraryConfig, useLibraryFeature } from "@/context/LibraryConfigProvider";
 
 import { useCallback, useMemo, useState } from "react";
 import { useTranslations } from "next-intl";
@@ -22,16 +22,9 @@ import { clientAIError, uiMessageText } from "@/lib/ai/client";
 import { AI_CONTEXT_TOO_LARGE_MESSAGE } from "@/lib/ai/error-message";
 import { getAnalyticsDistinctId } from "@/lib/analytics";
 import { analyticsIdField } from "@/lib/ai/chat-request";
-import { createResearchRequestContextSnapshot, type ResearchRequestContextSnapshot } from "@/lib/ai/request-context";
-import type { LibrarySearchContext } from "@/lib/search-context";
-import { questionPublication, type AttachedItem } from "./AskAbout";
-import { useIsAISearchEnabled } from "@/hooks/useAISearchMode";
 import type { ChatMode, SmartScreeningField } from "@/types/ai";
 import type { ResearchUIMessage } from "@/lib/ai/agent";
-import {
-	createTextMessage,
-	researchMessageParts,
-} from "@/lib/ai/chat-messages";
+import { createTextMessage } from "@/lib/ai/chat-messages";
 import type { AIModelId } from "@/lib/ai/models";
 import { screeningSelection } from "@/lib/ai/screening-selection";
 
@@ -144,31 +137,6 @@ function useScreenableContent<TMessage extends UIMessage>(
 	);
 }
 
-/**
- * Sends a message, attaching the request context first whenever it changed
- * since the last one the assistant saw.
- */
-export function useSendWithContext({
-	currentRequestContext,
-	messages,
-	sendMessage,
-}: {
-	currentRequestContext: () => ResearchRequestContextSnapshot;
-	messages: ResearchUIMessage[];
-	sendMessage: (message: { parts: ResearchUIMessage["parts"] }) => unknown;
-}) {
-	return useCallback(
-		(text: string) =>
-			sendMessage({
-				parts: researchMessageParts(
-					messages,
-					currentRequestContext(),
-					text,
-				),
-			}),
-		[currentRequestContext, messages, sendMessage],
-	);
-}
 
 /** Adds one message, replacing any earlier message with the same name. */
 export function useAppendMessage<TMessage extends UIMessage>(
@@ -285,7 +253,7 @@ export function useChatFailure(error: Error | undefined) {
 
 /** Research mode is only offered when the library turns it on. */
 export function useChatMode() {
-	const { isDeepResearchEnabled } = useIsAISearchEnabled();
+	const isDeepResearchEnabled = useLibraryFeature("deepResearch");
 	const [storedMode, setMode] = useLocalStorage<ChatMode>(
 		"chat-mode",
 		"quick",
@@ -366,16 +334,4 @@ export function useScreeningControls({
 		}),
 		smartScreeningFields,
 	};
-}
-
-/** What the next question is about: the attached publication and the reader's search, read when it is sent. */
-export function useCurrentRequestContext(attached: AttachedItem | null, searchContext?: LibrarySearchContext) {
-	return useCallback(
-		() =>
-			createResearchRequestContextSnapshot({
-				currentPublication: questionPublication(attached),
-				searchContext,
-			}),
-		[attached, searchContext],
-	);
 }

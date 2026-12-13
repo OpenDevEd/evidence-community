@@ -10,7 +10,6 @@ import {
 	useInlineChatLayout,
 } from "@/context/InlineChatLayout";
 import { bucketEntriesFromMessages, openAccessFromMessages } from "@/lib/ai/context-bucket";
-import { withLatestRequestContext } from "@/lib/ai/chat-messages";
 import { isAnswering } from "@/lib/ai/chat-request";
 import type { AIModelId } from "@/lib/ai/models";
 import type { ChatMode } from "@/types/ai";
@@ -22,12 +21,10 @@ import {
 	useChatFailure,
 	useChatMode,
 	useScreeningControls,
-	useSendWithContext,
 	useTranscriptExport,
-	useCurrentRequestContext,
 } from "./useChatActions";
 import { useComposerDock } from "./useComposerDock";
-import { useInlineChatSession } from "./useInlineChatSession";
+import { useInlineChatSession } from "./useChatSession";
 
 /** True when Esc should close the chat rather than something on top of it. */
 function closesTheChat(event: KeyboardEvent) {
@@ -73,20 +70,19 @@ function useInlineConversation({
 	const {
 		chat,
 		messages,
-		sendMessage,
+		sendMessageWithContext,
 		error,
 		status,
-		regenerate,
+		reload,
 		setMessages,
 		clearError,
 	} = useInlineChatSession({
 		greeting: t("askMeAnythingPublications"),
-		itemKey: attached?.key,
+		attached,
 		mode,
 		modelId,
 		searchContext,
 	});
-	const currentRequestContext = useCurrentRequestContext(attached, searchContext);
 	const resetChat = useCallback(() => {
 		clearError();
 		setMessages((current) => current.slice(0, 1));
@@ -102,16 +98,9 @@ function useInlineConversation({
 		error,
 		isLoading: status === "submitted" || status === "streaming",
 		messages,
-		reload: () => {
-			setMessages((current) => withLatestRequestContext(current, currentRequestContext()));
-			return regenerate();
-		},
+		reload,
 		resetChat,
-		sendMessageWithContext: useSendWithContext({
-			currentRequestContext,
-			messages,
-			sendMessage,
-		}),
+		sendMessageWithContext,
 	};
 }
 
@@ -196,7 +185,7 @@ export function useInlineChat({
 		if (screening.isMutating || isAnswering(conversation.chat.status)) {
 			return false;
 		}
-		conversation.sendMessageWithContext(question.trim());
+		conversation.sendMessageWithContext(question.trim(), "composer");
 
 		return true;
 	};

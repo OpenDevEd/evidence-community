@@ -22,11 +22,11 @@ import CopyButton from "@/components/features/newlib/CopyButton";
 import LikeButton from "@/components/features/items/LikeButton";
 import { AddButton } from "@/components/features/items/Resource";
 import ZoteroDropdown from "@/components/features/newlib/ZoteroDropdown";
-import AiWrapper from "@/components/features/newlib/AiWrapper";
+import AiWrapper from "./AiWrapper";
 import { hasAnyTag } from "@/lib/tags";
 import GapMapAction from "@/components/features/gapmaps/GapMapAction";
 import { useLibraryItemUrl } from "@/hooks/useLibraryItemUrl";
-import { useLibraryConfig } from "@/context/LibraryConfigProvider";
+import { useLibraryConfig, useLibraryFeature } from "@/context/LibraryConfigProvider";
 import { FuturePublicationHint } from "@/components/features/items/FuturePublicationHint";
 import { StudyTypeLabel } from "@/components/features/items/StudyTypeLabel";
 import { isFuturePublication } from "@/lib/bibliographic-date";
@@ -154,6 +154,11 @@ function ItemHeaderInternal({ item }: { item: Item | undefined }) {
 	);
 }
 
+function PublicationAI({ item, loading }: { item?: Item; loading: boolean }) {
+	const enabled = useLibraryFeature("ai");
+	return enabled && !loading && item ? <AiWrapper key={item.key} item={item} /> : null;
+}
+
 function ItemHeaderActions({
 	item,
 	isCitationPage,
@@ -193,7 +198,7 @@ function ItemHeaderActions({
 				item={item}
 				aria-label={t("itemZoteroOptionsAriaLabel")}
 			/>
-			{!isLoading && <AiWrapper data={{ item }} variant="inline" />}
+			<PublicationAI item={item} loading={isLoading} />
 			<ItemCitationButton
 				count={getCitationCount(item)}
 				href={resourceHref(item?.key ?? "", {

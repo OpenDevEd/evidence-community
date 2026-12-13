@@ -1,15 +1,14 @@
 "use client";
 
-import { use, useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
+import { use, useEffect, useLayoutEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import useSWR from "swr";
 import type { ItemGetResponse } from "@/app/api/item/types";
 import { useLastFetchedData } from "@/context/Providers";
 import ItemPage from "@/components/features/newlib/ItemPage";
 import { usePrefetchedClicks } from "@/hooks/useItemLink";
+import { useHydrated } from "@/hooks/useHydrated";
 import { fetcher } from "@/lib/utils";
-
-const neverChanges = () => () => {};
 
 /**
  * A page a result card loaded ahead may be minutes old, so each click from such a card has it read its record again.
@@ -37,7 +36,7 @@ export default function ItemRoute({ record }: { record: Promise<ItemGetResponse 
 	const { key } = useParams<{ key: string }>();
 	const fresh = useFreshRecord(key);
 	// The server's HTML is drawn without a list copy, so the browser's first draw of it must not use one either.
-	const afterHydration = useSyncExternalStore(neverChanges, () => true, () => false);
+	const afterHydration = useHydrated();
 	const { lastFetchedData } = useLastFetchedData();
 	const [copy] = useState(() => {
 		const item = afterHydration ? lastFetchedData?.items?.find((listed) => listed.key === key) : undefined;

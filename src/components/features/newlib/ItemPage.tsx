@@ -44,7 +44,6 @@ import {
 import Relations from "@/components/features/newlib/Relations";
 import { planRelationTabs } from "@/components/features/newlib/relation-tabs";
 import { DownloadButton } from "@/components/features/newlib/DownloadModal";
-import AiWrapper from "@/components/features/newlib/AiWrapper";
 import ZoteroDropdown from "@/components/features/newlib/ZoteroDropdown";
 import LinkWithParams from "../LinkWithParams";
 import { HierarchyTree } from "@/components/typography/HierarchyTree";
@@ -1445,7 +1444,7 @@ export default function ItemPage({
 				<div className="flex flex-col gap-8">
 					<div className="flex flex-col gap-4">
 						<ItemHeader item={item} isLoading={loading} />
-						<ItemTitle item={item} />
+						<ItemTitle item={item} loading={loading} />
 						{hasTag(item?.tags, "Retracted") ? (
 							<div
 								role="alert"

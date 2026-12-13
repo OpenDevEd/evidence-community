@@ -165,7 +165,16 @@ export function SearchBar({
 		handleSearchChange("");
 	}, [cancelSearch, handleSearchChange, onTyped, search]);
 
-	const ask = () => onAsk?.(localValue, clear);
+	const ask = () => {
+		if (!onAsk) return;
+		// The window can take longer to open than the wait before a search.
+		cancelSearch();
+		const input = baseRef.current?.querySelector("input");
+		onAsk(localValue, () => {
+			// The reader may already have moved on to another search.
+			if (input?.isConnected && input.value === localValue) clear();
+		});
+	};
 	useEarlyTyping(baseRef, localValue, takeTyped);
 
 	const field = (
@@ -210,7 +219,7 @@ export function SearchBar({
 		/>
 	);
 
-	return <WithTrailing field={field} control={trailing?.(ask)} />;
+	return <WithTrailing field={field} trailing={trailing} ask={ask} />;
 }
 
 /**
@@ -218,7 +227,12 @@ export function SearchBar({
  * AI button only once it knows the reader's keyboard, after the page is interactive, and a new parent would draw the
  * field again, taking the focus from someone already typing. Without a control the parent draws no box of its own.
  */
-function WithTrailing({ field, control }: { field: ReactNode; control?: ReactNode }) {
+function WithTrailing({ field, trailing, ask }: {
+	field: ReactNode;
+	trailing?: (ask: () => void) => ReactNode;
+	ask: () => void;
+}) {
+	const control = trailing?.(ask);
 	return (
 		<div className={control ? "relative flex min-w-0 flex-1 items-center" : "contents"}>
 			{field}

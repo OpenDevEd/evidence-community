@@ -618,6 +618,7 @@ const AI_SOURCES = [
 	"src/components/features/resources/EngagedLibraryPanel.tsx",
 	"src/components/features/resources/LibrarySearchSelects.tsx",
 	"src/components/pages/EvidenceLibrary.tsx",
+	"src/components/features/resources/ContentInteractions.tsx",
 	"src/hooks/useAIStream.ts",
 ];
 const MESSAGES_DIRECTORY = "src/messages";

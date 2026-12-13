@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { useTranslations } from "next-intl";
 import { HugeiconsIcon } from "@/components/icons/Hugeicon";
 import { SparklesIcon } from "@hugeicons/core-free-icons";
+import { prepareChatText } from "./ChatMarkdown";
 
 /** Hands whatever is in a question or search field to the assistant. */
 export function AskAIButton({ hint, onAsk }: { hint: string; onAsk: () => void }) {
@@ -30,6 +31,8 @@ export function AskAIButton({ hint, onAsk }: { hint: string; onAsk: () => void }
 				content breaks the one the rest of the site uses. */}
 			<button
 				type="button"
+				onPointerEnter={prepareChatText}
+				onFocus={prepareChatText}
 				onMouseDown={(event) => event.preventDefault()}
 				onClick={onAsk}
 				// Smaller on a phone, where the search field is shorter and

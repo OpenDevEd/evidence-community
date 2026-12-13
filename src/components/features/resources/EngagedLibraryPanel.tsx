@@ -14,7 +14,7 @@ import { Card } from "@/components/nextui/Card";
 import { Switch } from "@/components/nextui/Switch";
 import { Tooltip } from "@/components/nextui/Tooltip";
 import { ScopeComponent, SortComponent } from "./LibrarySearchSelects";
-import { useInlineChatLayout } from "@/context/InlineChatLayout";
+import { useInlineChatHandle } from "../ai/useChatSession";
 import { bucketEntriesFromMessages } from "@/lib/ai/context-bucket";
 import { BucketList, useBucketPublications } from "../ai/ContextBucket";
 import ExploreModal from "../collections/ExploreModal";
@@ -168,7 +168,7 @@ export function EngagedLibraryPanel({
 	const t = useTranslations("ui");
 	const tAI = useTranslations("ai");
 	const itemsContext = use(ItemsContext);
-	const { getInlineChat } = useInlineChatLayout();
+	const getInlineChat = useInlineChatHandle();
 	const [chat] = useState(() =>
 		getInlineChat(modelId, tAI("askMeAnythingPublications")),
 	);

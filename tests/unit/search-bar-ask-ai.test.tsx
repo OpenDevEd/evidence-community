@@ -78,6 +78,38 @@ describe("asking the assistant from the search field", () => {
 		expect(handleSearchChange).toHaveBeenLastCalledWith("");
 	});
 
+	it("preserves a new search while the chat is taking the previous question", async () => {
+		const onAsk = vi.fn((_text: string, _clear: () => void) => {});
+		await act(async () => {
+			root.render(<SearchBar handleSearchChange={vi.fn()} search="" onAsk={onAsk} />);
+		});
+		await type("teacher training");
+		await pressCmdEnter();
+		await type("radio lessons");
+		await act(async () => onAsk.mock.calls[0][1]());
+		expect(field().value).toBe("radio lessons");
+	});
+
+	it("does not search for a question while the window is opening", async () => {
+		vi.useFakeTimers();
+		try {
+			const onAsk = vi.fn((_text: string, _clear: () => void) => {});
+			const search = vi.fn();
+			await act(async () => {
+				root.render(<SearchBar handleSearchChange={search} search="" onAsk={onAsk} />);
+			});
+			await type("teacher training");
+			await pressCmdEnter();
+			await act(async () => { vi.advanceTimersByTime(1000); });
+			expect(search).not.toHaveBeenCalled();
+			expect(field().value).toBe("teacher training");
+			await act(async () => onAsk.mock.calls[0][1]());
+			expect(field().value).toBe("");
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it("does nothing special for Enter on its own", async () => {
 		const onAsk = vi.fn();
 		await act(async () => {

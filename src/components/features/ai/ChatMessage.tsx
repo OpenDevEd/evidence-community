@@ -25,7 +25,7 @@ import {
 	type ControlAction,
 	type GeneratedContent,
 } from "@/components/features/modals/AIControls";
-import { AIMarkdown } from "../markdown/Markdown";
+import { AIMarkdown } from "./ChatMarkdown";
 import Resource from "../items/Resource";
 import { ToolActivity } from "./ToolActivity";
 import { useMessageExport } from "./useChatActions";

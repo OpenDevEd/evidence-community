@@ -2,6 +2,7 @@
 
 import { act } from "react";
 import Link from "next/link";
+import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -25,6 +26,7 @@ vi.mock("@/components/features/items/Resource", () => ({
 }));
 
 import { AIMarkdown, MarkdownExcerpt } from "@/components/features/markdown/Markdown";
+import { AIMarkdown as ChatMarkdown } from "@/components/features/ai/ChatMarkdown";
 import { LibraryConfigProvider } from "@/context/LibraryConfigProvider";
 import { projectPublicLibraryConfig } from "@/config/library-config/public";
 import { libraryConfigSchema } from "@/config/library-config/schema";
@@ -62,6 +64,26 @@ describe("what an AI answer shows the reader", () => {
 		});
 		return container;
 	}
+
+	it("keeps the reader’s question in place while the first formatted reply loads", async () => {
+		let paragraph: Element | null = null;
+		await act(async () => {
+			// Inspect the first paint before the formatter import resolves.
+			flushSync(() => root.render(
+				<LibraryConfigProvider config={config}>
+					<ChatMarkdown className="p-4">What research was saved?</ChatMarkdown>
+					<ChatMarkdown>{"## Findings\n\nSee **this paper**."}</ChatMarkdown>
+				</LibraryConfigProvider>,
+			));
+			paragraph = container.querySelector("p");
+			expect(paragraph?.textContent).toBe("What research was saved?");
+			expect(paragraph?.parentElement?.classList.contains("p-4")).toBe(true);
+			expect(container.textContent).toContain("this paper");
+		});
+		await vi.waitFor(() => expect(container.querySelector("h2")?.textContent).toBe("Findings"));
+		expect(container.textContent).toContain("See this paper.");
+		expect(container.querySelector("p")).toBe(paragraph);
+	});
 
 	it("opens the cited PDF at the cited page", async () => {
 		await render(

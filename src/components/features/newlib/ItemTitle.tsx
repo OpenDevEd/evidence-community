@@ -2,8 +2,6 @@
 
 import { Item } from "@/app/api/item/types";
 import { Skeleton } from "@/components/nextui/Skeleton";
-import { use } from "react";
-import { LoadingContext } from "./ItemPage";
 
 const decodeHTMLEntities = (text: string) => {
 	return text
@@ -19,10 +17,7 @@ const decodeHTMLEntities = (text: string) => {
 		.replace(/<[^>]*>?/g, "");
 };
 
-export default function ItemTitle({ item, loadingProp }: { item: Item | undefined, loadingProp?: boolean }) {
-	const { loading: contextLoading } = use(LoadingContext);
-	const loading = loadingProp ?? contextLoading;
-
+export default function ItemTitle({ item, loading }: { item: Item | undefined; loading: boolean }) {
 	const escapedTitle = decodeHTMLEntities(item?.title || "");
 	// The stand-in drawn before the record arrives is the same size but no heading: a crawler that runs no scripts reads
 	// the page as it is sent, placeholders first, and would take "-" for the page's title.

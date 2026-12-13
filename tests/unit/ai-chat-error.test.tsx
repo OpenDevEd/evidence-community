@@ -2,7 +2,7 @@
 
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("next-intl", () => ({
 	useTranslations: () => (key: string) => key,
@@ -21,6 +21,13 @@ describe("what the reader sees when a chat fails", () => {
 		container = document.createElement("div");
 		document.body.append(container);
 		root = createRoot(container);
+	});
+
+	afterEach(async () => {
+		// The action button loads its animation module on mount.
+		await act(() => vi.dynamicImportSettled());
+		await act(async () => root.unmount());
+		container.remove();
 	});
 
 	async function render(props: {

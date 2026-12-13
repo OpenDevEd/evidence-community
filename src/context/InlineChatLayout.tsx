@@ -9,12 +9,11 @@ import {
 	useState,
 	type ReactNode,
 } from "react";
-import { Chat } from "@ai-sdk/react";
-import { DefaultChatTransport } from "ai";
+import type { Chat } from "@ai-sdk/react";
 
 import type { ResearchUIMessage } from "@/lib/ai/agent";
-import { createTextMessage } from "@/lib/ai/chat-messages";
 import { usePathname } from "@/i18n/routing";
+import { isLibraryListPath } from "@/lib/path";
 import type { AttachedItem } from "@/components/features/ai/AskAbout";
 
 export type BucketEntry = {
@@ -41,7 +40,7 @@ type InlineChatLayoutValue = {
 	 */
 	getInlineChat: (
 		modelId: string,
-		greeting: string,
+		start: () => Chat<ResearchUIMessage>,
 	) => Chat<ResearchUIMessage>;
 };
 
@@ -81,9 +80,6 @@ const InlineChatDraftActionsContext = createContext<InlineChatDraftActions>({
 	setAttached: () => {},
 });
 
-/** The split view only exists on the library list page. */
-const LIBRARY_PATHNAME = /^\/lib\/?$/;
-
 /**
  * The one conversation the split view uses. It is kept outside React state on
  * purpose: it must survive the chat leaving the screen, and a question may be
@@ -95,25 +91,14 @@ function useChatHandle() {
 		chat: Chat<ResearchUIMessage>;
 	} | null>(null);
 
-	const getInlineChat = useCallback((modelId: string, greeting: string) => {
+	// The chat supplies its constructor so the site layout needs no AI client.
+	return useCallback<InlineChatLayoutValue["getInlineChat"]>((modelId, start) => {
 		if (chatRef.current?.modelId !== modelId) {
-			chatRef.current = {
-				modelId,
-				chat: new Chat<ResearchUIMessage>({
-					transport: new DefaultChatTransport({
-						api: "/api/ai/chat",
-					}),
-					messages: [
-						createTextMessage("assistant", greeting, "start"),
-					],
-				}),
-			};
+			chatRef.current = { modelId, chat: start() };
 		}
 
 		return chatRef.current.chat;
 	}, []);
-
-	return getInlineChat;
 }
 
 export function InlineChatLayoutProvider({
@@ -145,7 +130,7 @@ export function InlineChatLayoutProvider({
 
 	const value = useMemo(
 		() => ({
-			engaged: engaged && LIBRARY_PATHNAME.test(pathname),
+			engaged: engaged && isLibraryListPath(pathname),
 			getInlineChat,
 			requestSearchFocus,
 			searchFocusRequest,

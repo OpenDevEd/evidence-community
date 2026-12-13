@@ -43,7 +43,7 @@ import { SearchedPaper, SuggestBesideSearch, SuggestUnderEmpty } from "@/compone
 import { Button } from "@/components/nextui/Button";
 import { OpenInOpenScholar } from "@/components/features/openscholar/OpenInOpenScholar";
 import { searchOf, type OpenScholarHandoff } from "@/lib/openscholar/handoff";
-import { ContentInteractions } from "@/components/pages/EvidenceLibrary";
+import { ContentInteractions } from "./ContentInteractions";
 import useBreakpoint from "@/hooks/useBreakpoint";
 import { Skeleton } from "@/components/nextui/Skeleton";
 import { Pagination } from "@/components/nextui/Pagination";
@@ -59,15 +59,9 @@ import { DownloadModal } from "../newlib/DownloadModal";
 import { CardBody, Radio, RadioGroup, useDisclosure } from "@nextui-org/react";
 import { ItemsContext } from "@/context/ItemsContext";
 import { useFiltersContext } from "@/context/FiltersProvider";
-import {
-	EngagedLibraryPanel,
-	type EngagedLibraryView,
-} from "./EngagedLibraryPanel";
-import { useInlineChatLayout } from "@/context/InlineChatLayout";
-import { useSelectedModel } from "@/hooks/useSelectedModel";
+import type { EngagedLibraryView } from "./EngagedLibraryPanel";
+import { useLibraryChat } from "../ai/useLibraryChat";
 import { normalizeLibrarySearchContext } from "@/lib/search-context";
-import { AskHandedOverQuestion } from "@/components/features/ai/useHandedOverQuestion";
-import InlineLibraryChat from "../ai/InlineLibraryChat";
 import { FilterChips } from "./FilterChips";
 import { chosenFilterCount } from "@/lib/searchParams";
 export { FilterChips };
@@ -428,7 +422,7 @@ function PaginationControls({ className }: { className?: string }) {
  *
  * Works exclusively in the browser (Next.js client-side components).
  */
-export function removeTrailingEmptyElements(html: string): string {
+function removeTrailingEmptyElements(html: string): string {
 	if (!html.trim()) return html;
 
 	const document = new DOMParser().parseFromString(html, "text/html");
@@ -505,7 +499,7 @@ export function removeTrailingEmptyElements(html: string): string {
 	return root.innerHTML.trim();
 }
 
-export function NoteView() {
+function NoteView() {
 	const itemsContext = useFiltersContext();
 	const selectedCollection = itemsContext.selectedCollections[0];
 	const collectionData = itemsContext.collectionsData?.collections.find(
@@ -685,12 +679,10 @@ function useResultsAnalytics(itemsContext: ReturnType<typeof useItemsList>) {
 
 function InlineChatColumn({
 	engaged,
-	modelId,
-	searchContext,
+	children,
 }: {
 	engaged: boolean;
-	modelId: string;
-	searchContext: ReturnType<typeof normalizeLibrarySearchContext> | undefined;
+	children: ReactNode;
 }) {
 	const { theme } = useLibraryConfig();
 	return (
@@ -718,11 +710,7 @@ function InlineChatColumn({
 				)}
 			>
 				<div className="lg:ms-auto lg:w-[calc((100cqw-1.5rem)*5/9)] xl:w-[calc((100cqw-2rem)*5/9)]">
-					<InlineLibraryChat
-						key={modelId}
-						modelId={modelId}
-						searchContext={searchContext}
-					/>
+					{children}
 				</div>
 			</div>
 		</div>
@@ -801,14 +789,14 @@ function LibraryResultsFooter() {
 }
 
 function LibraryControls({
+	chat,
 	engaged,
 	hasSwapped,
-	engagedProps,
 	normalProps,
 }: {
 	engaged: boolean;
 	hasSwapped: boolean;
-	engagedProps: ComponentProps<typeof EngagedLibraryPanel>;
+	chat: ReturnType<typeof useLibraryChat>;
 	normalProps: ComponentProps<typeof ContentInteractions>;
 }) {
 	return engaged ? (
@@ -820,7 +808,7 @@ function LibraryControls({
 					"animate-in fade-in slide-in-from-right-4 rtl:slide-in-from-left-4 duration-200 ease-out motion-reduce:animate-none",
 			)}
 		>
-			<EngagedLibraryPanel {...engagedProps} key={engagedProps.modelId} />
+			{chat?.panel}
 		</div>
 	) : (
 		<div
@@ -831,7 +819,9 @@ function LibraryControls({
 					"animate-in fade-in slide-in-from-left-4 rtl:slide-in-from-right-4 duration-200 ease-out motion-reduce:animate-none",
 			)}
 		>
-			<ContentInteractions {...normalProps} />
+			<div className="relative">
+				<ContentInteractions {...normalProps} askAI={chat?.ask} />
+			</div>
 			<FilterChips />
 		</div>
 	);
@@ -900,21 +890,23 @@ function ResourcesViewFrame({
 	);
 }
 
-/** What the library's own search asks, for its chat; nothing on a reader's list. */
+/** Carry a reader's list in the search when asking from a profile. */
 function librarySearchContext(itemsContext: ContextType<typeof ItemsContext>) {
-	return itemsContext.userData ? undefined : normalizeLibrarySearchContext(itemsContext.queryParams);
+	const { queryParams, userData } = itemsContext;
+	return normalizeLibrarySearchContext({
+		...queryParams,
+		readerList: userData ? { userId: userData.id, collectionId: queryParams.collectionId ?? "" } : null,
+	});
 }
 
 export function ResourcesView({
 	contentId = "main-content",
 	extraFilters,
-	params,
 	countLabel,
 	header,
 	headless,
 }: {
 	extraFilters: ReactNode;
-	params?: Record<string, any>;
 	countLabel?: ReactNode;
 	header?: ReactNode;
 	headless?: boolean;
@@ -930,16 +922,21 @@ export function ResourcesView({
 	const [engagedAbstract, setEngagedAbstract] = useState(false);
 	const itemsContext = use(ItemsContext);
 
-	const { engaged: chatEngaged } = useInlineChatLayout();
-	const { selectedModelId } = useSelectedModel();
-	const engaged =
-		chatEngaged && !itemsContext.userData && Boolean(selectedModelId);
+	const chat = useLibraryChat(librarySearchContext(itemsContext), {
+		idPrefix,
+		extraFilters,
+		filterChips: <FilterChips />,
+		view: engagedView,
+		setView: setEngagedView,
+		abstract: engagedAbstract,
+		setAbstract: setEngagedAbstract,
+	}, headless);
+	const engaged = Boolean(chat?.engaged);
 
 	const { showChat, hasSwapped, planeScope } = useSplitViewMotion(
 		engaged,
 		isRTL,
 	);
-	const searchContext = librarySearchContext(itemsContext);
 	useResultsAnalytics(itemsContext);
 	const resultAbstract = engaged ? engagedAbstract : abstract;
 	const resultView = engaged ? "list" : view;
@@ -951,28 +948,13 @@ export function ResourcesView({
 			showChat={showChat}
 			isRTL={isRTL}
 			planeScope={planeScope}
-			chat={
-				<InlineChatColumn
-					engaged={engaged}
-					modelId={selectedModelId!}
-					searchContext={searchContext}
-				/>
-			}
+			chat={<InlineChatColumn engaged={engaged}>{chat?.column}</InlineChatColumn>}
 		>
-			<AskHandedOverQuestion searchContext={searchContext} />
+			{chat?.listener}
 			<LibraryControls
+				chat={chat}
 				engaged={engaged}
 				hasSwapped={hasSwapped}
-				engagedProps={{
-					idPrefix,
-					modelId: selectedModelId!,
-					extraFilters,
-					filterChips: <FilterChips />,
-					view: engagedView,
-					setView: setEngagedView,
-					abstract: engagedAbstract,
-					setAbstract: setEngagedAbstract,
-				}}
 				normalProps={{
 					header,
 					headless,
