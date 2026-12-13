@@ -252,7 +252,7 @@ test("serves value-free machine-readable configuration contracts", async ({
 test("gzips JSON from route handlers when the browser accepts it", async ({
 	request,
 }) => {
-	// Next skips its own gzip for route handlers without patches/next+16.3.5.patch; an upgrade must keep this.
+	// Next once sent Content-Type as an array on route handlers, silently disabling gzip.
 	const response = await request.get("/api/items", {
 		headers: { "accept-encoding": "gzip" },
 	});
