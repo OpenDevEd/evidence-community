@@ -1,5 +1,24 @@
 # Dependency patches
 
+## PDF processing
+
+Public downloads set the title, and the publication worker reads and writes
+PDF properties. On Node, pdf-lib 1.17.1 waits at least a millisecond for each
+zero-delay timer during these operations. Use `setImmediate` to give other
+requests a turn without the timer delay. Keep the timer where that API is
+unavailable.
+
+The writer counts entire groups of compressed objects at once. A group can
+cross a batch boundary without landing on it, so yield at the crossing and
+carry the remainder forward. This shortens the pauses other readers see
+during a large download. Copy each stream into the output with a single
+typed-array write.
+
+Both the CommonJS and ES modules need the patch. When upgrading pdf-lib,
+recheck the long-document yield in `tests/unit/pdf-properties.test.ts`,
+the saved metadata and simultaneous downloads. Drop the changes as upstream
+provides the same behaviour and performance.
+
 ## Citation.js export fixes
 
 The BibTeX 0.9.0 patch keeps Unicode text, escapes TeX characters in literal
