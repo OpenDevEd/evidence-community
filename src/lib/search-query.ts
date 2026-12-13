@@ -10,7 +10,7 @@ import { ITEMS_PER_PAGE, SORT_OPTIONS } from "@/constants/items";
 import { COUNTRIES } from "@/constants/misc";
 import { findEntryByPath } from "./country";
 import { libraryResultLimit } from "./search-filter-constants";
-import type { searchParamsLoader } from "./searchParams";
+import { loadSearchParams, type searchParamsLoader } from "./searchParams";
 
 export type QueryIssue = { parameter: string; message: string };
 /** The server's configuration names the library's search connections; the public one carries the limit they give. */
@@ -79,6 +79,11 @@ const isKnownPlace = (place: string) =>
 
 /** The results this library's page numbers reach. */
 export const resultLimitOf = (config: ResultLimitConfig) => config.resultLimit ?? libraryResultLimit(config.services);
+
+/** Use the same filters as a visit to the listing without a query string. */
+export function defaultListingParams(config: SearchQueryConfig) {
+	return resolveSearchQuery(loadSearchParams({}), config).params;
+}
 
 /** The last page a page number reaches on its own, which depends on how many a page holds. */
 export const lastNumberedPage = (perPage: number, resultLimit: number) =>

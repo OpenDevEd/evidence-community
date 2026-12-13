@@ -1,5 +1,6 @@
+import { isLibraryFeatureEnabled, type LibraryFeatures } from "@/config/library-config/features";
 import { getPlatformPathLocale } from "@/i18n/runtime";
-import { normalizePathname } from "@/lib/path";
+import { hasPublicFilters, normalizePathname } from "@/lib/path";
 
 function firstForwardedValue(value: string | null) {
 	return value?.split(",")[0]?.trim() || null;
@@ -65,6 +66,12 @@ export function getUnlocalizedPathname(pathname: string) {
 export function pageRunsUnderHeader(pathname: string): boolean {
 	const path = getUnlocalizedPathname(normalizePathname(pathname));
 	return path === "/" || path.includes("/map") || path.includes("/evidence");
+}
+
+/** Pages with their own search or a floating header have no room for the navbar search. */
+export function showsNavbarSearch(pathname: string, features: LibraryFeatures) {
+	return isLibraryFeatureEnabled(features, "navbarSearch") &&
+		!hasPublicFilters(pathname) && !pathname.startsWith("/profile") && !pageRunsUnderHeader(pathname);
 }
 
 /**
