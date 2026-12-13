@@ -41,7 +41,6 @@ import { removeUnreferencedPrivateFiles } from "./file-retention";
 import type { EvidenceFileStorage } from "./file-storage";
 import { advanceOpenItemDraftBaseRevision as advanceOpenNativeDraftBaseRevision, isNativeOrOpenAlex } from "./native-item-service";
 import { coverContentType, processPdf } from "./pdf-processing";
-import { writePdfProperties } from "./pdf-properties";
 import type { PdfProperties } from "./pdf-record-mapping";
 import { NATIVE_SOURCE_CONNECTION_KEY as NATIVE_CONNECTION_KEY } from "./constants";
 import { AdminValidationError, type AdminFieldErrors } from "./errors";
@@ -823,6 +822,7 @@ async function lockFilePublicationRecords(
 /** The PDF with the record written into its own metadata; one that can't take it is published as it is. */
 async function withRecordProperties(bytes: Uint8Array, properties: PdfProperties | undefined) {
 	if (!properties) return bytes;
+	const { writePdfProperties } = await import("./pdf-properties");
 	try {
 		return await writePdfProperties(bytes, properties);
 	} catch (error) {

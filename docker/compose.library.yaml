@@ -102,7 +102,7 @@ services:
         command:
             - /bin/sh
             - -euc
-            - npm run db:migrate && exec node_modules/.bin/tsx tools/runSearchIndexer.ts --watch
+            - npm run db:migrate && exec node --enable-source-maps .next/workers/runSearchIndexer.mjs --watch
         environment:
             <<: *runtime-environment
             SEARCH_INDEX_WORKER_ID: search-indexer
@@ -115,12 +115,7 @@ services:
             meilisearch:
                 condition: service_healthy
         healthcheck:
-            test:
-                [
-                    "CMD",
-                    "node_modules/.bin/tsx",
-                    "tools/checkSearchIndexerHealth.ts",
-                ]
+            test: ["CMD", "env", "NODE_COMPILE_CACHE=/var/cache/community-health", "node", ".next/workers/checkSearchIndexerHealth.mjs"]
             interval: 60s
             timeout: 5s
             start_period: 1h
@@ -134,7 +129,7 @@ services:
         init: true
         image: "${RUNTIME_IMAGE:?runtime image digest is required}"
         pull_policy: missing
-        command: ["node_modules/.bin/tsx", "--conditions=react-server", "tools/runSourceSync.ts", "--watch"]
+        command: ["node", "--enable-source-maps", ".next/workers/runSourceSync.mjs", "--watch"]
         environment:
             <<: *runtime-environment
             SOURCE_SYNC_WORKER_ID: source-sync
@@ -158,8 +153,7 @@ services:
         init: true
         image: "${RUNTIME_IMAGE:?runtime image digest is required}"
         pull_policy: missing
-        command:
-            ["node_modules/.bin/tsx", "tools/runSourceWriteback.ts", "--watch"]
+        command: ["node", "--enable-source-maps", ".next/workers/runSourceWriteback.mjs", "--watch"]
         environment:
             <<: *runtime-environment
             SOURCE_WRITEBACK_WORKER_ID: source-writeback
@@ -179,7 +173,7 @@ services:
         init: true
         image: "${RUNTIME_IMAGE:?runtime image digest is required}"
         pull_policy: missing
-        command: ["node", ".next/publication/worker.mjs", "--watch"]
+        command: ["node", "--enable-source-maps", ".next/workers/runPublicationWorker.mjs", "--watch"]
         environment:
             <<: *runtime-environment
             PUBLICATION_WORKER_ID: publication-worker
@@ -192,7 +186,7 @@ services:
             search-indexer:
                 condition: service_healthy
         healthcheck:
-            test: ["CMD", "node", ".next/publication/health.mjs"]
+            test: ["CMD", "env", "NODE_COMPILE_CACHE=/var/cache/community-health", "node", ".next/workers/checkPublicationWorkerHealth.mjs"]
             interval: 60s
             timeout: 5s
             start_period: 2m

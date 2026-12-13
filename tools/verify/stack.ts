@@ -177,7 +177,7 @@ function initialize(paths: Paths, stack: Stack) {
 	compose(paths, stack, ["cp", "fixture:/data/caddy/pki/authorities/local/root.crt", stack.ca]);
 	writeConfig(paths, stack);
 	console.log("Indexing them for search...");
-	run("npx", ["tsx", "tools/runSearchIndexer.ts"], { cwd: paths.root, env: libraryEnvironment(stack), log: path.join(paths.state, "indexer.log") });
+	run("npm", ["run", "--silent", "search:index"], { cwd: paths.root, env: libraryEnvironment(stack), log: path.join(paths.state, "indexer.log") });
 }
 
 /** Whether a stack finished setting up and still runs. */

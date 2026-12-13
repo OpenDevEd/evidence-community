@@ -49,6 +49,7 @@ import {
 	type AdminTestSession,
 	withAdminTestSession,
 } from "./adminSession";
+import { startIndexer } from "./searchIndexerProcess";
 
 const databaseUrl = process.env.DATABASE_URL_POST;
 if (!databaseUrl) throw new Error("DATABASE_URL_POST is required");
@@ -106,11 +107,8 @@ async function withTimeout<T>(
 	}
 }
 
-function runTool(tool: string, args: string[], env: NodeJS.ProcessEnv) {
-	return spawn("node_modules/.bin/tsx", [tool, ...args], {
-		env,
-		stdio: ["ignore", "pipe", "pipe"],
-	});
+function checkIndexer(env: NodeJS.ProcessEnv) {
+	return runCommand(process.execPath, [".next/workers/checkSearchIndexerHealth.mjs"], env);
 }
 
 function runCommand(command: string, args: string[], env: NodeJS.ProcessEnv) {
@@ -272,10 +270,10 @@ async function main() {
 	let migration: ReturnType<typeof runCommand> | null = null;
 	let temporaryDirectory: string | null = null;
 	let admin: Client | null = null;
-	let worker: ReturnType<typeof runTool> | null = null;
-	let browserFailureWorker: ReturnType<typeof runTool> | null = null;
-	let stalledWorker: ReturnType<typeof runTool> | null = null;
-	let failedWorker: ReturnType<typeof runTool> | null = null;
+	let worker: ReturnType<typeof startIndexer> | null = null;
+	let browserFailureWorker: ReturnType<typeof startIndexer> | null = null;
+	let stalledWorker: ReturnType<typeof startIndexer> | null = null;
+	let failedWorker: ReturnType<typeof startIndexer> | null = null;
 	let webServer: ReturnType<typeof runCommand> | null = null;
 	let chromiumBrowser: Browser | null = null;
 	let stalledSearchServer: Server | null = null;
@@ -611,13 +609,7 @@ async function main() {
 			SEARCH_INDEX_WORKER_INSTANCE_PATH: replacementInstancePath,
 		};
 		assert(
-			(await waitForExit(
-				runTool(
-					"tools/checkSearchIndexerHealth.ts",
-					[],
-					replacementHealthEnv,
-				),
-			)) !== 0,
+			(await waitForExit(checkIndexer(replacementHealthEnv))) !== 0,
 			"A worker passed health before startup finished",
 		);
 		await updateSearchIndexWorker(
@@ -627,13 +619,7 @@ async function main() {
 			{ currentEventCount: 0, stage: "idle" },
 		);
 		assert(
-			(await waitForExit(
-				runTool(
-					"tools/checkSearchIndexerHealth.ts",
-					[],
-					replacementHealthEnv,
-				),
-			)) === 0,
+			(await waitForExit(checkIndexer(replacementHealthEnv))) === 0,
 			"The ready owning worker generation did not pass health",
 		);
 		await registerSearchIndexWorker(
@@ -642,13 +628,7 @@ async function main() {
 			"replacement-instance",
 		);
 		assert(
-			(await waitForExit(
-				runTool(
-					"tools/checkSearchIndexerHealth.ts",
-					[],
-					replacementHealthEnv,
-				),
-			)) !== 0,
+			(await waitForExit(checkIndexer(replacementHealthEnv))) !== 0,
 			"A replaced worker generation passed health using its replacement",
 		);
 		for (const operation of [
@@ -686,11 +666,7 @@ async function main() {
 			"The replacement worker state was overwritten",
 		);
 
-		worker = runTool(
-			"tools/runSearchIndexer.ts",
-			["--watch", "--poll-ms", "100"],
-			env,
-		);
+		worker = startIndexer(["--watch", "--poll-ms", "100"], env);
 		worker.stderr?.on("data", (chunk) => {
 			stderr += String(chunk);
 		});
@@ -706,7 +682,7 @@ async function main() {
 			);
 		}, "The restarted watch worker did not clear the previous run's error");
 
-		const health = runTool("tools/checkSearchIndexerHealth.ts", [], env);
+		const health = checkIndexer(env);
 		let healthOutput = "";
 		health.stdout?.on("data", (chunk) => {
 			healthOutput += String(chunk);
@@ -1147,11 +1123,7 @@ async function main() {
 		const projection = await resource.pool.connect();
 		try {
 			await projection.query('BEGIN; LOCK TABLE "itemReading" IN ACCESS EXCLUSIVE MODE');
-			worker = runTool(
-				"tools/runSearchIndexer.ts",
-				["--watch", "--poll-ms", "100"],
-				env,
-			);
+			worker = startIndexer(["--watch", "--poll-ms", "100"], env);
 			worker.stderr?.on("data", (chunk) => {
 				stderr += String(chunk);
 			});
@@ -1224,11 +1196,7 @@ async function main() {
 			"A stopped worker was still reported as active",
 		);
 
-		const stoppedHealth = runTool(
-			"tools/checkSearchIndexerHealth.ts",
-			[],
-			env,
-		);
+		const stoppedHealth = checkIndexer(env);
 		const stoppedHealthExit = await waitForExit(stoppedHealth);
 		assert(
 			stoppedHealthExit !== 0,
@@ -1286,16 +1254,12 @@ async function main() {
 			"Search paused",
 			timeoutMs,
 		);
-		browserFailureWorker = runTool(
-			"tools/runSearchIndexer.ts",
-			["--watch", "--poll-ms", "100"],
-			{
-				...env,
-				LIBRARY_CONFIG_PATH: browserFailureConfigPath,
-				SEARCH_INDEX_WORKER_ID: browserFailureWorkerId,
-				SEARCH_INDEX_WORKER_INSTANCE_PATH: `${temporaryDirectory}/browser-failure-worker-instance`,
-			},
-		);
+		browserFailureWorker = startIndexer(["--watch", "--poll-ms", "100"], {
+			...env,
+			LIBRARY_CONFIG_PATH: browserFailureConfigPath,
+			SEARCH_INDEX_WORKER_ID: browserFailureWorkerId,
+			SEARCH_INDEX_WORKER_INSTANCE_PATH: `${temporaryDirectory}/browser-failure-worker-instance`,
+		});
 		browserFailureWorker.stderr?.on("data", (chunk) => {
 			stderr += String(chunk);
 		});
@@ -1406,11 +1370,7 @@ async function main() {
 			"Search paused",
 			timeoutMs,
 		);
-		worker = runTool(
-			"tools/runSearchIndexer.ts",
-			["--watch", "--poll-ms", "100"],
-			env,
-		);
+		worker = startIndexer(["--watch", "--poll-ms", "100"], env);
 		worker.stderr?.on("data", (chunk) => {
 			stderr += String(chunk);
 		});
@@ -1457,7 +1417,7 @@ async function main() {
 		const stalledConfig = structuredClone(isolatedConfig);
 		stalledConfig.services.search.elasticsearch!.host = `http://127.0.0.1:${stalledAddress.port}`;
 		await writeFile(stalledConfigPath, JSON.stringify(stalledConfig));
-		stalledWorker = runTool("tools/runSearchIndexer.ts", [], {
+		stalledWorker = startIndexer([], {
 			...env,
 			LIBRARY_CONFIG_PATH: stalledConfigPath,
 			SEARCH_INDEX_WORKER_ID: stalledWorkerId,
@@ -1497,7 +1457,7 @@ async function main() {
 		const failedConfig = structuredClone(isolatedConfig);
 		failedConfig.services.search.elasticsearch!.host = "http://127.0.0.1:1";
 		await writeFile(failedConfigPath, JSON.stringify(failedConfig));
-		failedWorker = runTool("tools/runSearchIndexer.ts", [], {
+		failedWorker = startIndexer([], {
 			...env,
 			LIBRARY_CONFIG_PATH: failedConfigPath,
 			SEARCH_INDEX_WORKER_ID: failureWorkerId,

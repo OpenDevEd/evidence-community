@@ -74,6 +74,10 @@ reported in the workflow summary, never the tag. An existing tag is accepted
 only when its image revision label matches that commit, and the job does not
 rewrite it.
 
+Deploy the image and `docker/compose.library.yaml` from the same commit.
+For a manual rollback, restore both together. Compose starts the worker
+programs and health checks by their paths inside that release's image.
+
 The workflow has four jobs. `select` checks the commit and finds the previous
 release. `publish` builds the image on the release runner while `notes` writes
 the release notes on a light runner. `release` waits for both and creates the
