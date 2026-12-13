@@ -48,7 +48,7 @@ import {
 	type SourceWritebackConsumerOptions,
 } from "../src/lib/source-writeback/consumer";
 import {
-	enqueueSourceWritebackJob,
+	enqueueWritebackJobs,
 	SourceWritebackTargetKeyCollisionError,
 } from "../src/lib/source-writeback/queue";
 import { runSourceWritebackWorker } from "../src/lib/source-writeback/worker";
@@ -788,12 +788,13 @@ async function verify() {
 			const duplicate = {
 				canonicalRevision: latestImportedJob.canonicalRevision,
 				dirtyFields: latestImportedJob.dirtyFields,
-				itemKey: importedItemKey,
+				entity: "item" as const,
+				entityKey: importedItemKey,
 				operation: latestImportedJob.operation,
 				sourceConnectionKey: connectionKey,
 			};
-			await enqueueSourceWritebackJob(transaction, duplicate);
-			await enqueueSourceWritebackJob(transaction, duplicate);
+			await enqueueWritebackJobs(transaction, [duplicate]);
+			await enqueueWritebackJobs(transaction, [duplicate]);
 		});
 		const duplicateRows = await db
 			.select({ id: sourceWritebackJob.id })

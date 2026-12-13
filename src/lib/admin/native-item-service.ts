@@ -1,3 +1,4 @@
+import { advanceOpenItemDraftBaseRevision } from "./draft-revision";
 import type { LibraryServerConfig } from "@/config/library-config/schema";
 import { resolveTopicNodes, TopicServiceError } from "@/lib/topics/catalog";
 import { itemFieldOverride } from "@/db/schema/topics";
@@ -79,7 +80,7 @@ import {
 	cascadeChildWritebackLinks,
 	childItemKeys,
 	enqueueFullWritebackForSources,
-	enqueueSourceWritebackJob,
+	enqueueWritebackJobs,
 	ensureItemWritebackLinks,
 	fullItemWritebackFields,
 	markItemWritebackDirty,
@@ -159,23 +160,6 @@ export type ItemPublishOptions = ItemWritebackPolicyOptions & {
 	 */
 	sourceKeys?: readonly string[];
 };
-
-export async function advanceOpenItemDraftBaseRevision(
-	executor: Executor,
-	itemKey: string,
-	previousRevision: number,
-	nextRevision: number,
-) {
-	await executor
-		.update(itemDraft)
-		.set({ baseRevision: nextRevision })
-		.where(
-			and(
-				eq(itemDraft.itemKey, itemKey),
-				eq(itemDraft.baseRevision, previousRevision),
-			),
-		);
-}
 
 export class ItemNotFoundError extends Error {
 	constructor(itemKey: string) {
@@ -1720,18 +1704,16 @@ async function unpublishNativeItemAttempt(
 		const removeFrom = options.removeFromSourceKeys
 			? new Set(options.removeFromSourceKeys)
 			: null;
-		for (const writebackLink of writebackLinks) {
-			if (removeFrom && !removeFrom.has(writebackLink.sourceConnectionKey)) {
-				continue;
-			}
-			await enqueueSourceWritebackJob(transaction, {
+		await enqueueWritebackJobs(transaction, writebackLinks
+			.filter(link => !removeFrom || removeFrom.has(link.sourceConnectionKey))
+			.map(link => ({
 				canonicalRevision: nextRevision,
-				dirtyFields: writebackLink.dirtyFields,
-				itemKey,
+				dirtyFields: link.dirtyFields,
+				entity: "item",
+				entityKey: itemKey,
 				operation: "delete",
-				sourceConnectionKey: writebackLink.sourceConnectionKey,
-			});
-		}
+				sourceConnectionKey: link.sourceConnectionKey,
+			})));
 		const indexingRecords = [
 			{ key: itemKey, revision: nextRevision },
 			...(await withdrawSourceChildren(transaction, sourceChildren, now)),

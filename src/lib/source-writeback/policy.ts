@@ -10,6 +10,7 @@ import {
 import { desc, eq } from "drizzle-orm";
 
 import type { Database } from "@/db/database-schema";
+import { matchesItemKeys } from "@/db/record-queries";
 import { NATIVE_SOURCE_CONNECTION_KEY } from "@/lib/admin/constants";
 import { sourceDisplayLabel } from "@/lib/admin/source-label";
 import { isOpenAlexWorkProvider } from "@/lib/source-providers";
@@ -292,52 +293,34 @@ export async function resolveItemWritebackTargets(
 	});
 }
 
-export async function resolveCollectionWritebackPolicy(
+/** One link supplies the policy for each collection. Prefer its enabled
+ * target, then its original source, then its most recently updated link. */
+export async function collectionWritebackPolicies(
 	executor: Executor,
-	collectionKey: string,
+	keys: readonly string[],
 	config: SourceWritebackConfiguration,
-): Promise<SourceWritebackPolicy> {
-	const [identity] = await executor
-		.select({ sourceConnectionKey: collectionIdentity.sourceConnectionKey })
-		.from(collectionIdentity)
-		.where(eq(collectionIdentity.key, collectionKey))
-		.limit(1);
-	if (!identity) return evaluateSourceWritebackPolicy(null, config);
-
-	const links = await executor
-		.select({
-			connection: sourceConnection,
-			link: collectionSourceLink,
-		})
-		.from(collectionSourceLink)
-		.innerJoin(
-			sourceConnection,
-			eq(sourceConnection.key, collectionSourceLink.sourceConnectionKey),
-		)
-		.where(eq(collectionSourceLink.collectionKey, collectionKey))
-		.orderBy(
-			desc(collectionSourceLink.writebackEnabled),
-			desc(collectionSourceLink.updatedAt),
-		);
-	const selected =
-		links.find(({ link }) => link.writebackEnabled) ??
-		links.find(
-			({ link }) =>
-				link.sourceConnectionKey === identity.sourceConnectionKey,
-		) ??
-		links[0];
-	if (!selected) return evaluateSourceWritebackPolicy(null, config);
-
-	const { connection, link } = selected;
-	return evaluateSourceWritebackPolicy(
-		{
-			displayName: connection.displayName,
-			externalScopeKey: connection.externalScopeKey,
+) {
+	const link = collectionSourceLink;
+	const targets = await executor
+		.selectDistinctOn([link.collectionKey], {
+			key: link.collectionKey,
+			displayName: sourceConnection.displayName,
+			externalScopeKey: sourceConnection.externalScopeKey,
 			itemEnabled: link.writebackEnabled,
-			provider: connection.provider,
-			sourceKey: connection.key,
-			sourceStatus: connection.status,
-		},
-		config,
-	);
+			provider: sourceConnection.provider,
+			sourceKey: sourceConnection.key,
+			sourceStatus: sourceConnection.status,
+		})
+		.from(link)
+		.innerJoin(collectionIdentity, eq(collectionIdentity.key, link.collectionKey))
+		.innerJoin(sourceConnection, eq(sourceConnection.key, link.sourceConnectionKey))
+		.where(matchesItemKeys(link.collectionKey, keys))
+		.orderBy(
+			link.collectionKey,
+			desc(link.writebackEnabled),
+			desc(eq(link.sourceConnectionKey, collectionIdentity.sourceConnectionKey)),
+			desc(link.updatedAt),
+		);
+	const byKey = new Map(targets.map(target => [target.key, target]));
+	return keys.map(key => evaluateSourceWritebackPolicy(byKey.get(key) ?? null, config));
 }

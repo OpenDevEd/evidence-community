@@ -9,6 +9,8 @@ import {
 import { and, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
 
 import type { Database } from "@/db/database-schema";
+import { matchesItemKeys, recordKeyArray, uniqueRecordKeys } from "@/db/record-queries";
+import { chunkValues } from "@/lib/chunk-values";
 import { item } from "@/db/schema/tables/item";
 import { enqueueItemSearchReprojections } from "@/lib/publication/queue";
 import { editableItemDatabaseFields } from "@/lib/admin/item-draft-patch";
@@ -30,19 +32,21 @@ export class SourceWritebackTargetKeyCollisionError extends Error {
 	}
 }
 
+type WritebackTargetKey = {
+	canonicalRevision: number;
+	entity: "collection" | "item";
+	entityKey: string;
+	operation: SourceWritebackOperation;
+	sourceConnectionKey: string;
+};
+
 export function sourceWritebackIdempotencyKey({
 	canonicalRevision,
 	entityKey,
 	entity,
 	operation,
 	sourceConnectionKey,
-}: {
-	canonicalRevision: number;
-	entity: "collection" | "item";
-	entityKey: string;
-	operation: SourceWritebackOperation;
-	sourceConnectionKey: string;
-}) {
+}: WritebackTargetKey) {
 	return [
 		"source-writeback",
 		sourceConnectionKey,
@@ -53,237 +57,148 @@ export function sourceWritebackIdempotencyKey({
 	].join(":");
 }
 
-export async function enqueueSourceWritebackJob(
-	transaction: Transaction,
-	{
-		canonicalRevision,
-		dirtyFields,
-		itemKey,
-		operation,
-		sourceConnectionKey,
-	}: {
-		canonicalRevision: number;
-		dirtyFields: readonly string[];
-		itemKey: string;
-		operation: SourceWritebackOperation;
-		sourceConnectionKey: string;
-	},
-) {
-	const normalizedDirtyFields = [...new Set(dirtyFields)].sort();
-	const [job] = await transaction
-		.insert(sourceWritebackJob)
-		.values({
-			canonicalRevision,
-			dirtyFields: normalizedDirtyFields,
-			idempotencyKey: sourceWritebackIdempotencyKey({
-				canonicalRevision,
-				entity: "item",
-				entityKey: itemKey,
-				operation,
-				sourceConnectionKey,
-			}),
-			itemKey,
-			operation,
-			sourceConnectionKey,
-		})
-		.onConflictDoNothing()
-		.returning();
-	return job ?? null;
+type WritebackJob = WritebackTargetKey & {
+	dirtyFields: readonly string[];
+};
+
+function fieldNames(fields: readonly string[]) {
+	return [...new Set(fields)].sort();
 }
 
-export async function enqueueCollectionWritebackJob(
+export async function enqueueWritebackJobs(
 	transaction: Transaction,
-	{
-		canonicalRevision,
-		collectionKey,
-		dirtyFields,
-		operation,
-		sourceConnectionKey,
-	}: {
-		canonicalRevision: number;
-		collectionKey: string;
-		dirtyFields: readonly string[];
-		operation: SourceWritebackOperation;
-		sourceConnectionKey: string;
-	},
+	jobs: readonly WritebackJob[],
 ) {
-	const normalizedDirtyFields = [...new Set(dirtyFields)].sort();
-	const [job] = await transaction
-		.insert(sourceWritebackJob)
-		.values({
-			canonicalRevision,
-			collectionKey,
-			dirtyFields: normalizedDirtyFields,
-			idempotencyKey: sourceWritebackIdempotencyKey({
-				canonicalRevision,
-				entity: "collection",
-				entityKey: collectionKey,
-				operation,
-				sourceConnectionKey,
-			}),
-			operation,
-			sourceConnectionKey,
-		})
-		.onConflictDoNothing()
-		.returning();
-	return job ?? null;
+	for (const batch of chunkValues(jobs, 1_000)) {
+		await transaction.execute(sql`
+			insert into ${sourceWritebackJob} (
+				"itemKey", "collectionKey", "sourceConnectionKey", "operation",
+				"canonicalRevision", "dirtyFields", "idempotencyKey"
+			)
+			select * from unnest(
+				${sql.param(batch.map(job => job.entity === "item" ? job.entityKey : null))}::varchar[],
+				${sql.param(batch.map(job => job.entity === "collection" ? job.entityKey : null))}::varchar[],
+				${recordKeyArray(batch.map(job => job.sourceConnectionKey))},
+				${sql.param(batch.map(job => job.operation))}::text[],
+				${sql.param(batch.map(job => job.canonicalRevision))}::bigint[],
+				${sql.param(batch.map(job => JSON.stringify(fieldNames(job.dirtyFields))))}::jsonb[],
+				${recordKeyArray(batch.map(sourceWritebackIdempotencyKey))}
+			)
+			on conflict do nothing
+		`);
+	}
 }
 
-async function markCollectionWriteback(
-	transaction: Transaction,
-	{
-		canonicalRevision,
-		collectionKey,
-		dirtyFields,
-		operation,
-		updatedAt,
-	}: {
-		canonicalRevision: number;
-		collectionKey: string;
-		dirtyFields: readonly string[];
-		operation: SourceWritebackOperation;
-		updatedAt: Date;
-	},
-) {
-	const changedFields = [...new Set(dirtyFields)].sort();
-	if (changedFields.length === 0) return;
+type FieldsBySource = Readonly<Record<string, readonly string[] | undefined>>;
+type Change = {
+	key: string;
+	revision: number;
+	dirtyFields: readonly string[];
+	dirtyFieldsBySource?: FieldsBySource;
+};
 
-	const links = await transaction
-		.select()
-		.from(collectionSourceLink)
-		.where(eq(collectionSourceLink.collectionKey, collectionKey))
-		.orderBy(collectionSourceLink.sourceConnectionKey)
-		.for("update");
-	for (const link of links) {
-		const combinedDirtyFields = [
-			...new Set([...link.dirtyFields, ...changedFields]),
-		].sort();
-		await transaction
-			.update(collectionSourceLink)
-			.set({ dirtyFields: combinedDirtyFields, updatedAt })
-			.where(
-				and(
-					eq(collectionSourceLink.collectionKey, collectionKey),
-					eq(
-						collectionSourceLink.sourceConnectionKey,
-						link.sourceConnectionKey,
-					),
-				),
-			);
-		if (link.writebackEnabled) {
-			await enqueueCollectionWritebackJob(transaction, {
-				canonicalRevision,
-				collectionKey,
-				dirtyFields: combinedDirtyFields,
+type WritebackLink = {
+	key: string;
+	source: string;
+	dirtyFields: string[];
+	enabled: boolean;
+};
+
+function pendingChanges(entity: WritebackTargetKey["entity"], changes: readonly Change[]) {
+	return changes.flatMap(change => {
+		const dirtyFields = entity === "item"
+			? change.dirtyFields.filter(field => !LIBRARY_OWNED_PAYLOAD_FIELDS.has(field))
+			: change.dirtyFields;
+		if (!dirtyFields.length && !Object.keys(change.dirtyFieldsBySource ?? {}).length) return [];
+		return [{ ...change, dirtyFields }];
+	});
+}
+
+function changesForLinks(
+	entity: WritebackTargetKey["entity"],
+	changes: readonly Change[],
+	links: WritebackLink[],
+	operation: SourceWritebackOperation,
+) {
+	const byKey = Map.groupBy(links, link => link.key);
+	const edits: WritebackJob[] = [];
+	const jobs: WritebackJob[] = [];
+	for (const change of changes) {
+		const common = change.dirtyFields;
+		for (const link of byKey.get(change.key) ?? []) {
+			const specific = change.dirtyFieldsBySource?.[link.source] ?? [];
+			if (!common.length && !specific.length) continue;
+			const edit = {
+				canonicalRevision: change.revision,
+				entity,
+				entityKey: change.key,
+				sourceConnectionKey: link.source,
+				dirtyFields: fieldNames([...link.dirtyFields, ...common, ...specific]),
 				operation,
-				sourceConnectionKey: link.sourceConnectionKey,
-			});
+			};
+			edits.push(edit);
+			if (link.enabled) jobs.push(edit);
 		}
 	}
+	return { edits, jobs };
 }
 
-// The caller must hold the canonical collection's advisory mutation lock so
-// this read/merge cannot race ingestion or worker acknowledgement.
-export function markCollectionWritebackDirty(
+/** Callers hold the canonical mutation locks. Lock links in key
+ * order per batch, then queue in edit order. Disabled links retain changes without a job. */
+export async function markWritebackChanges(
 	transaction: Transaction,
-	args: {
-		canonicalRevision: number;
-		collectionKey: string;
-		dirtyFields: readonly string[];
-		updatedAt: Date;
-	},
+	entity: WritebackTargetKey["entity"],
+	changes: readonly Change[],
+	operation: SourceWritebackOperation,
+	updatedAt: Date,
 ) {
-	return markCollectionWriteback(transaction, {
-		...args,
-		operation: "upsert",
-	});
-}
-
-export function markCollectionWritebackDeleted(
-	transaction: Transaction,
-	args: {
-		canonicalRevision: number;
-		collectionKey: string;
-		updatedAt: Date;
-	},
-) {
-	return markCollectionWriteback(transaction, {
-		...args,
-		dirtyFields: ["deleted"],
-		operation: "delete",
-	});
-}
-
-// The caller must hold the canonical item's advisory mutation lock so this
-// read/merge cannot race ingestion or worker acknowledgement.
-export async function markItemWritebackDirty(
-	transaction: Transaction,
-	{
-		canonicalRevision,
-		dirtyFields,
-		dirtyFieldsBySource = {},
-		itemKey,
-		updatedAt,
-	}: {
-		canonicalRevision: number;
-		dirtyFields: readonly string[];
-		dirtyFieldsBySource?: Readonly<
-			Record<string, readonly string[] | undefined>
-		>;
-		itemKey: string;
-		updatedAt: Date;
-	},
-) {
-	const commonChangedFields = [...new Set(dirtyFields)].filter((field) => !LIBRARY_OWNED_PAYLOAD_FIELDS.has(field)).sort();
-	if (
-		commonChangedFields.length === 0 &&
-		Object.keys(dirtyFieldsBySource).length === 0
-	) {
-		return;
-	}
-
-	const links = await transaction
-		.select()
-		.from(itemSourceLink)
-		.where(eq(itemSourceLink.itemKey, itemKey))
-		.orderBy(itemSourceLink.sourceConnectionKey)
-		.for("update");
-	for (const link of links) {
-		const changedFields = [
-			...new Set([
-				...commonChangedFields,
-				...(dirtyFieldsBySource[link.sourceConnectionKey] ?? []),
-			]),
-		].sort();
-		if (changedFields.length === 0) continue;
-		const combinedDirtyFields = [
-			...new Set([...link.dirtyFields, ...changedFields]),
-		].sort();
-		await transaction
-			.update(itemSourceLink)
-			.set({
-				dirtyFields: combinedDirtyFields,
-				updatedAt,
+	uniqueRecordKeys(changes.map(change => change.key));
+	const table = entity === "item" ? itemSourceLink : collectionSourceLink;
+	const key = entity === "item" ? itemSourceLink.itemKey : collectionSourceLink.collectionKey;
+	for (const batch of chunkValues(pendingChanges(entity, changes), 1_000)) {
+		const links = await transaction
+			.select({
+				key,
+				source: table.sourceConnectionKey,
+				dirtyFields: table.dirtyFields,
+				enabled: table.writebackEnabled,
 			})
-			.where(
-				and(
-					eq(itemSourceLink.itemKey, itemKey),
-					eq(
-						itemSourceLink.sourceConnectionKey,
-						link.sourceConnectionKey,
-					),
-				),
-			);
-		if (link.writebackEnabled) {
-			await enqueueSourceWritebackJob(transaction, {
-				canonicalRevision,
-				dirtyFields: combinedDirtyFields,
-				itemKey,
-				operation: "upsert",
-				sourceConnectionKey: link.sourceConnectionKey,
-			});
-		}
+			.from(table)
+			.where(matchesItemKeys(key, batch.map(change => change.key)))
+			.orderBy(key, table.sourceConnectionKey)
+			.for("update");
+		const { edits, jobs } = changesForLinks(entity, batch, links, operation);
+		if (!edits.length) continue;
+		await transaction.execute(sql`
+			update ${table}
+			set "dirtyFields" = changed.fields::jsonb, "updatedAt" = ${updatedAt}
+			from unnest(
+				${recordKeyArray(edits.map(e => e.entityKey))},
+				${recordKeyArray(edits.map(e => e.sourceConnectionKey))},
+				${sql.param(edits.map(e => JSON.stringify(e.dirtyFields)))}::text[]
+			) as changed(key, source, fields)
+			where ${key} = changed.key and ${table.sourceConnectionKey} = changed.source
+		`);
+		await enqueueWritebackJobs(transaction, jobs);
 	}
+}
+
+export function markItemWritebackDirty(
+	transaction: Transaction,
+	edit: {
+		canonicalRevision: number;
+		dirtyFields: readonly string[];
+		dirtyFieldsBySource?: FieldsBySource;
+		itemKey: string;
+		updatedAt: Date;
+	},
+) {
+	return markWritebackChanges(transaction, "item", [{
+		key: edit.itemKey,
+		revision: edit.canonicalRevision,
+		dirtyFields: edit.dirtyFields,
+		dirtyFieldsBySource: edit.dirtyFieldsBySource,
+	}], "upsert", edit.updatedAt);
 }
 
 // Any API that changes a link from writebackEnabled=false to true must enqueue

@@ -11,7 +11,7 @@ import { and, eq, inArray, ne, notExists, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 
 import type { Database } from "./database-schema";
-import { matchesItemKeys, recordKeyArray } from "./record-queries";
+import { matchesItemKeys, recordKeyArray, uniqueRecordKeys } from "./record-queries";
 import { OPENALEX_WORK_PROVIDERS } from "@/lib/source-providers";
 
 type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
@@ -25,15 +25,6 @@ type ReserveIdentityOptions = {
 type IdentityTable = typeof itemIdentity | typeof collectionIdentity;
 
 const MAX_IDENTITY_ALLOCATION_ATTEMPTS = 100;
-
-/** A batch's record keys; a batch that names a record twice is refused. */
-function uniqueRecordKeys(sourceRecordKeys: string[]) {
-	const unique = [...new Set(sourceRecordKeys)];
-	if (unique.length !== sourceRecordKeys.length) {
-		throw new Error("Source record keys must be unique within a batch");
-	}
-	return unique;
-}
 
 async function reserveRecordIdentities(
 	db: Executor,
