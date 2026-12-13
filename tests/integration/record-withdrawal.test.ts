@@ -11,6 +11,7 @@ import {
 	ItemHasActivePublicationError,
 	openItemDraft,
 	publishItemDraft,
+	publishItemDraftWithContext,
 	removeNativeItem,
 	unpublishNativeItemWithOutcome,
 } from "../../src/lib/admin/native-item-service";
@@ -18,7 +19,7 @@ import { publicationRecordMetadata } from "../../src/lib/publication/record-meta
 import { libraryConfigSchema } from "../../src/config/library-config/schema";
 import { maximalLibraryConfig } from "../fixtures/library-config";
 import { MemoryFileStorage, createPdf, fileHash } from "../helpers/file-storage";
-import { itemDraft, itemFileDraft } from "@opendeved/evidence-library-core";
+import { itemDraft, itemFileDraft, outbox } from "@opendeved/evidence-library-core";
 import { itemFilePublication } from "../../src/db/schema/source";
 import { completeNativePdfUpload, stageNativePdfUpload } from "../../src/lib/admin/native-file-service";
 import { approveItemReview, getItemPublishingChoice, submitItemReview } from "../../src/lib/admin/review-service";
@@ -77,6 +78,48 @@ it("removes a record without a DOI with its attachments, and restoring it brings
 		await publishItemDraft(db, parent);
 		assert.equal((await row(db, parent)).deleted, 0);
 		assert.equal((await row(db, child)).deleted, 0, "Restoring left its attachment removed");
+	});
+}, 60_000);
+
+it("restores only the notes removed with the record and advances only current drafts", async () => {
+	await withIsolatedPublicationDatabase(async (db) => {
+		const { parent, child } = await recordWithAttachment(db);
+		const note = async (text: string) => {
+			const draft = await createNativeItemDraft(db, { itemType: "Note", note: text, parentItem: parent });
+			await publishItemDraft(db, draft.itemKey);
+			return draft.itemKey;
+		};
+		const stale = await note("Edited from an older revision");
+		const earlier = await note("Removed separately");
+		await removeNativeItem(db, earlier);
+		await db.update(item).set({ deletedAt: new Date(0) }).where(eq(item.key, earlier));
+		await openItemDraft(db, child);
+		await openItemDraft(db, stale);
+		await db.update(itemDraft).set({ baseRevision: 0 }).where(eq(itemDraft.itemKey, stale));
+
+		const keys = [child, stale].sort();
+		const revisions = new Map<string, number>();
+		for (const key of [...keys, parent]) revisions.set(key, (await row(db, key)).revision);
+		async function checkChange(step: number, operation: "delete" | "upsert") {
+			const events = await db.select({
+				key: outbox.entityKey, operation: outbox.operation, revision: outbox.revision,
+			}).from(outbox).orderBy(outbox.id);
+			assert.deepEqual(events.slice(-3), [...keys, parent].map(key => ({
+				key, operation, revision: revisions.get(key)! + step,
+			})));
+			const drafts = await db.select().from(itemDraft).where(inArray(itemDraft.itemKey, keys));
+			assert.deepEqual(new Map(drafts.map(draft => [draft.itemKey, draft.baseRevision])), new Map([
+				[child, revisions.get(child)! + step], [stale, 0],
+			]));
+			assert.equal((await row(db, earlier)).deleted, 1);
+		}
+		const removed = await removeNativeItem(db, parent);
+		assert.deepEqual(removed.indexingRecords.map(record => record.key), [parent, ...keys]);
+		await checkChange(1, "delete");
+		await openItemDraft(db, parent);
+		const restored = await publishItemDraftWithContext(db, parent);
+		assert.deepEqual(restored.reinstatedAttachments, keys);
+		await checkChange(2, "upsert");
 	});
 }, 60_000);
 

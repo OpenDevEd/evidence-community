@@ -75,9 +75,7 @@ function publicationDatabase(rows: Record<string, unknown>[] = []) {
 		limit: async () => rows,
 	};
 	return {
-		insert: () => ({
-			values: () => ({ onConflictDoUpdate: async () => undefined }),
-		}),
+		execute: async () => undefined,
 		select: () => query,
 	} as unknown as Database;
 }

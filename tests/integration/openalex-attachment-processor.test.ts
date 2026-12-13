@@ -27,6 +27,7 @@ import { mapOpenAlexWork } from "@/lib/source-ingestion/openalex/mapper";
 import { openAlexSyncIsDue, syncOpenAlexSource } from "@/lib/source-ingestion/openalex/sync";
 import { writeSourceIngestionBatch } from "@/lib/source-ingestion/transactional-writer";
 import { uploadSourcePublication } from "@/lib/source-ingestion/attachment-storage";
+import { queueSourceFileCleanup } from "@/lib/source-ingestion/file-cleanup";
 import { getSourceCitationMetrics } from "@/lib/links/citation-metrics";
 import {
 	MemoryFileStorage,
@@ -84,6 +85,23 @@ beforeEach(() => {
 });
 
 describe("OpenAlex PDF processing", () => {
+	it("retries a shared cover once per source even when its last cleanup gave up", async () => {
+		await withIsolatedPublicationDatabase(async (database) => {
+			await sources(database);
+			const cover = { sourceConnectionKey: "openalex-pdf-a", objectPath: "covers/shared.jpg" };
+			await database.insert(sourceFileCleanup).values({
+				...cover, attempts: 8, lastError: "Failed", deadLetteredAt: new Date(),
+			});
+			const other = { ...cover, sourceConnectionKey: "openalex-pdf-b" };
+			const now = new Date();
+			await queueSourceFileCleanup(database, [cover, other, cover], now);
+			const queued = await database.select().from(sourceFileCleanup).orderBy(sourceFileCleanup.id);
+			expect(queued).toEqual([cover, other].map(path => expect.objectContaining({
+				...path, attempts: 0, lastError: null, deadLetteredAt: null, updatedAt: now,
+			})));
+		});
+	});
+
 	it("stages a PDF while a page of the same source is being written", async () => {
 		await withIsolatedPublicationDatabase(async (database) => {
 			await sources(database);

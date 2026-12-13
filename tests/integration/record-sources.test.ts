@@ -1,7 +1,7 @@
 import { expect, it, vi } from "vitest";
 vi.mock("server-only", () => ({}));
 import { and, eq, isNull } from "drizzle-orm";
-import { outbox, sourceConnection } from "@opendeved/evidence-library-core";
+import { itemSourceLink, outbox, sourceConnection, sourceWritebackJob } from "@opendeved/evidence-library-core";
 import { item } from "@/db/schema/tables/item";
 import { sourceSnapshot } from "@/db/schema/source";
 import { libraryConfigSchema } from "@/config/library-config/schema";
@@ -78,6 +78,42 @@ it("indexes every source that holds a record, and searches it again when a sourc
 		expect(await sourcesOf(key)).toEqual(["oa-core"]);
 	});
 }, 120_000);
+
+it("applies the parent’s sources separately to each note and keeps paused links", async () => {
+	await withIsolatedPublicationDatabase(async (db) => {
+		const sources = ["alpha", "beta", "paused"].map(key => ({ key, writebackEnabled: true }));
+		for (const { key } of sources) {
+			await db.insert(sourceConnection).values({ key, provider: "zotero", scopeKind: "group", externalScopeKey: key });
+		}
+		const { itemKey: parent } = await createNativeItemDraft(db, { itemType: "Report", title: "Skills" });
+		await publishItemDraft(db, parent);
+		const notes = [];
+		for (const note of ["One", "Two"]) {
+			const { itemKey } = await createNativeItemDraft(db, { itemType: "Note", note, parentItem: parent });
+			await publishItemDraft(db, itemKey);
+			notes.push(itemKey);
+		}
+		const [first, second] = notes.sort();
+		const links = [
+			{ itemKey: first!, sourceConnectionKey: "alpha", writebackEnabled: false },
+			{ itemKey: second!, sourceConnectionKey: "beta", writebackEnabled: true },
+			{ itemKey: second!, sourceConnectionKey: "paused", writebackEnabled: true },
+		];
+		await db.insert(itemSourceLink).values(links.map(link => ({ ...link, sourceRecordKey: link.itemKey, remoteVersion: "17" })));
+		await setAdminItemWritebackSources(db, parent, ["alpha", "beta"], { sources });
+
+		const held = await db.select().from(itemSourceLink).orderBy(itemSourceLink.sourceConnectionKey);
+		for (const key of [parent, ...notes]) {
+			expect(held.filter(link => link.itemKey === key && link.writebackEnabled).map(link => link.sourceConnectionKey)).toEqual(["alpha", "beta"]);
+		}
+		expect(held.find(link => link.sourceConnectionKey === "paused")).toMatchObject({ itemKey: second, writebackEnabled: false, remoteVersion: "17" });
+		expect(held.filter(link => link.remoteCheckRequestedAt !== null).map(link => link.itemKey)).toEqual([first]);
+		const jobs = await db.select().from(sourceWritebackJob).orderBy(sourceWritebackJob.id);
+		expect(jobs.map(job => [job.itemKey, job.sourceConnectionKey])).toEqual([
+			[parent, "alpha"], [parent, "beta"], [first, "alpha"], [first, "beta"], [second, "alpha"],
+		]);
+	});
+});
 
 it("searches a record again once an editor sends it to a source, which then holds it", async () => {
 	await withIsolatedPublicationDatabase(async (db) => {

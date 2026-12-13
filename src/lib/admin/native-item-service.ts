@@ -1,4 +1,6 @@
 import { advanceOpenItemDraftBaseRevision } from "./draft-revision";
+import { emitRecordEvents, lockItemDrafts, lockItemsForEdit, reviseLockedItems } from "./record-changes";
+import { queueSourceFileCleanup } from "@/lib/source-ingestion/file-cleanup";
 import type { LibraryServerConfig } from "@/config/library-config/schema";
 import { resolveTopicNodes, TopicServiceError } from "@/lib/topics/catalog";
 import { itemFieldOverride } from "@/db/schema/topics";
@@ -14,7 +16,6 @@ import {
 	itemFileDraft,
 	itemIdentity,
 	itemSourceLink,
-	outbox,
 	sourceConnection,
 } from "@opendeved/evidence-library-core";
 import {
@@ -35,7 +36,8 @@ import {
 import { reserveItemIdentity } from "@/db/record-identity";
 import { collection } from "@/db/schema/tables/collection";
 import { item } from "@/db/schema/tables/item";
-import { itemFilePublication, sourceFileCleanup } from "@/db/schema/source";
+import { matchesItemKeys, recordKeyArray } from "@/db/record-queries";
+import { itemFilePublication } from "@/db/schema/source";
 import { itemPublishingChoice, itemReview } from "@/db/schema/review";
 import { AdminValidationError } from "./errors";
 import { publicationTarget } from "@/db/schema/publication";
@@ -1011,7 +1013,7 @@ export async function publishItemDraftWithContext(
 			options,
 		);
 		const [initialDraft] = await transaction
-			.select()
+			.select({ patch: itemDraft.patch, draftRevision: itemDraft.draftRevision })
 			.from(itemDraft)
 			.where(eq(itemDraft.itemKey, itemKey))
 			.limit(1);
@@ -1048,27 +1050,12 @@ export async function publishItemDraftWithContext(
 				),
 			),
 		];
-		const lockedItems = await transaction
-			.select()
-			.from(item)
-			.where(inArray(item.key, advisoryLockKeys))
-			.orderBy(item.key)
-			.for("update");
-		const lockedDrafts = await transaction
-			.select()
-			.from(itemDraft)
-			.where(inArray(itemDraft.itemKey, advisoryLockKeys))
-			.orderBy(itemDraft.itemKey)
-			.for("update");
-		const draft = lockedDrafts.find(
-			(candidate) => candidate.itemKey === itemKey,
-		);
+		const lockedItems = await lockItemsForEdit(transaction, advisoryLockKeys, { textFor: itemKey });
+		const draft = await lockItemDrafts(transaction, advisoryLockKeys, itemKey);
 		if ((!draft && !options.review) || draft?.draftRevision !== initialDraft?.draftRevision) {
 			throw new ItemDraftConflictError(itemKey);
 		}
-		const current = lockedItems.find(
-			(candidate) => candidate.key === itemKey,
-		);
+		const current = lockedItems.get(itemKey);
 		const basePayload = await loadPublishedItemPayload(transaction, itemKey, current ?? null);
 		const workingPayload = draft ? applyItemDraftPatch(basePayload, draft.patch) : null;
 		const validated = validateNativeItemDraft(
@@ -1097,9 +1084,7 @@ export async function publishItemDraftWithContext(
 		}
 		const parent =
 			typeof parentItemKey === "string"
-				? lockedItems.find(
-						(candidate) => candidate.key === parentItemKey,
-					)
+				? lockedItems.get(parentItemKey)
 				: undefined;
 		const currentRevision = current?.revision ?? 0;
 		if (options.review && (
@@ -1130,9 +1115,9 @@ export async function publishItemDraftWithContext(
 		await publishSourceFieldOverrides(transaction, itemKey, basePayload, validated.payload, { firstPublish: !current });
 		await transaction.delete(itemFieldOverride).where(and(eq(itemFieldOverride.itemKey, itemKey), eq(itemFieldOverride.field, "deleted")));
 		if (current?.deleted === 1) await restoreSourceChildren(transaction, itemKey);
-		const reinstated = current?.deleted === 1 && current.deletedAt ? await reinstateOwnChildren(transaction, itemKey, current.deletedAt) : [];
-		const nextRevision = currentRevision + 1;
 		const now = new Date();
+		const reinstated = current?.deleted === 1 && current.deletedAt ? await reinstateOwnChildren(transaction, itemKey, current.deletedAt, now) : [];
+		const nextRevision = currentRevision + 1;
 		const values = {
 			...publishedItemValues(validated),
 			topics: validated.item.topics ?? [],
@@ -1242,70 +1227,20 @@ export async function publishItemDraftWithContext(
 			});
 		}
 
-		await transaction.insert(outbox).values({
-			entityType: "item",
-			entityKey: itemKey,
-			operation: "upsert",
-			revision: nextRevision,
-		});
-		const indexingRecords = [{ key: itemKey, revision: nextRevision }, ...reinstated];
-		for (const linkTargetKey of changedLinkTargets) {
-			if (relatedParentKeys.includes(linkTargetKey)) continue;
-			const target = lockedItems.find(
-				(candidate) => candidate.key === linkTargetKey,
-			);
-			if (!target) continue;
-			const targetRevision = target.revision + 1;
-			await transaction
-				.update(item)
-				.set({ revision: targetRevision, updatedAt: now })
-				.where(eq(item.key, target.key));
-			await advanceOpenItemDraftBaseRevision(
-				transaction,
-				target.key,
-				target.revision,
-				targetRevision,
-			);
-			await transaction.insert(outbox).values({
-				entityType: "item",
-				entityKey: target.key,
-				operation: "upsert",
-				revision: targetRevision,
-			});
-			indexingRecords.push({ key: target.key, revision: targetRevision });
+		const recordEvent = { key: itemKey, revision: nextRevision };
+		await emitRecordEvents(transaction, "item", [recordEvent], "upsert");
+		const related = [];
+		for (const key of changedLinkTargets) {
+			const target = lockedItems.get(key);
+			if (target && !relatedParentKeys.includes(key)) related.push(target);
 		}
-		for (const relatedParentKey of relatedParentKeys) {
-			const relatedParent = lockedItems.find(
-				(candidate) => candidate.key === relatedParentKey,
-			);
-			if (!relatedParent) {
-				throw new ItemParentUnavailableError(relatedParentKey);
-			}
-			const parentRevision = relatedParent.revision + 1;
-			await transaction
-				.update(item)
-				.set({
-					revision: parentRevision,
-					updatedAt: now,
-				})
-				.where(eq(item.key, relatedParent.key));
-			await advanceOpenItemDraftBaseRevision(
-				transaction,
-				relatedParent.key,
-				relatedParent.revision,
-				parentRevision,
-			);
-			await transaction.insert(outbox).values({
-				entityType: "item",
-				entityKey: relatedParent.key,
-				operation: "upsert",
-				revision: parentRevision,
-			});
-			indexingRecords.push({
-				key: relatedParent.key,
-				revision: parentRevision,
-			});
+		for (const key of relatedParentKeys) {
+			const parent = lockedItems.get(key);
+			if (!parent) throw new ItemParentUnavailableError(key);
+			related.push(parent);
 		}
+		const revised = await reviseLockedItems(transaction, related, now);
+		const indexingRecords = [recordEvent, ...reinstated, ...revised];
 		const publishedPatch: Record<string, unknown> = options.review
 			? createItemDraftPatch(basePayload, options.review.approved.payload)
 			: draft!.patch;
@@ -1441,64 +1376,56 @@ export type ItemUnpublishOptions = {
 	withdrawal?: { reason: string };
 };
 
-/** Keeps a withdrawn OpenAlex record withdrawn when the next import brings it again. */
-async function keepSourceRecordDeleted(transaction: Transaction, itemKey: string, now: Date) {
-	const [originLink] = await transaction.select().from(itemSourceLink).where(eq(itemSourceLink.itemKey, itemKey)).limit(1);
-	if (originLink) await transaction.insert(itemFieldOverride).values({itemKey, field: "deleted", value: 1, sourceValue: 0,
-		sourceConnectionKey: originLink.sourceConnectionKey, sourceVersion: originLink.remoteVersion}).onConflictDoUpdate({target: [itemFieldOverride.itemKey, itemFieldOverride.field], set: {value: 1, updatedAt: now}});
+/** Retain one supplying link per record for the next import. If an override
+ * already exists, keep the source and version it was made against. */
+async function keepSourceRecordsDeleted(transaction: Transaction, keys: string[], now: Date) {
+	await transaction.execute(sql`
+		insert into ${itemFieldOverride} ("itemKey", field, value, "sourceValue", "sourceConnectionKey", "sourceVersion")
+		select records.key, 'deleted', '1'::jsonb, '0'::jsonb, link."sourceConnectionKey", link."remoteVersion"
+		from unnest(${recordKeyArray(keys)}) as records(key)
+		cross join lateral (
+			select "sourceConnectionKey", "remoteVersion" from ${itemSourceLink}
+			where "itemKey" = records.key limit 1
+		) link
+		on conflict ("itemKey", field) do update set value = excluded.value, "updatedAt" = ${now}
+	`);
 }
 
-/** The source owns these children, such as an OpenAlex PDF, so they leave with their record. */
+/** A source brings back its own files on the next full scan. Remove their
+ * publications now and queue the objects for cleanup in the same transaction. */
 async function withdrawSourceChildren(transaction: Transaction, children: readonly { key: string; revision: number }[], now: Date) {
-	for (const child of children) {
-		const revision = child.revision + 1;
-		await keepSourceRecordDeleted(transaction, child.key, now);
-		await transaction.update(item).set({ deleted: 1, deletedAt: now, revision, updatedAt: now }).where(eq(item.key, child.key));
-		await advanceOpenItemDraftBaseRevision(transaction, child.key, child.revision, revision);
-		await transaction.insert(outbox).values({ entityType: "item", entityKey: child.key, operation: "delete", revision });
-		const files = await transaction.delete(itemFilePublication).where(eq(itemFilePublication.itemKey, child.key))
-			.returning({ sourceConnectionKey: itemFilePublication.sourceConnectionKey, objectPath: itemFilePublication.objectPath, coverObjectPath: itemFilePublication.coverObjectPath });
-		const paths = files.flatMap((file) => [file.objectPath, file.coverObjectPath].flatMap((objectPath) => objectPath ? [{ sourceConnectionKey: file.sourceConnectionKey, objectPath, updatedAt: now }] : []));
-		if (paths.length) await transaction.insert(sourceFileCleanup).values(paths).onConflictDoUpdate({
-			target: [sourceFileCleanup.sourceConnectionKey, sourceFileCleanup.objectPath],
-			set: { attempts: 0, deadLetteredAt: null, lastError: null, updatedAt: now },
+	if (!children.length) return [];
+	const revised = await reviseLockedItems(transaction, children, now, { deleted: 1, deletedAt: now });
+	const files = await transaction.delete(itemFilePublication)
+		.where(matchesItemKeys(itemFilePublication.itemKey, children.map(child => child.key)))
+		.returning({
+			key: itemFilePublication.itemKey,
+			sourceConnectionKey: itemFilePublication.sourceConnectionKey,
+			objectPath: itemFilePublication.objectPath,
+			coverObjectPath: itemFilePublication.coverObjectPath,
 		});
-	}
-	return children.map((child) => ({ key: child.key, revision: child.revision + 1 }));
+	const byKey = new Map(files.map(file => [file.key, file]));
+	const paths = children.flatMap(child => {
+		const file = byKey.get(child.key);
+		if (!file) return [];
+		return [file.objectPath, file.coverObjectPath].filter(Boolean).map(objectPath => ({
+			sourceConnectionKey: file.sourceConnectionKey,
+			objectPath,
+		}));
+	});
+	await queueSourceFileCleanup(transaction, paths, now);
+	return revised;
 }
 
-/**
- * A removed record takes its own attachments with it, at its moment, so restoring it brings back exactly those
- * (reinstateOwnChildren). Their public files leave public view after the removal commits (hideRemovedFiles).
- */
-async function removeOwnChildren(transaction: Transaction, children: readonly { key: string; revision: number }[], now: Date, withdrawn: boolean) {
-	for (const child of children) {
-		const revision = child.revision + 1;
-		await transaction.update(item).set({ deleted: 1, deletedAt: now, revision, updatedAt: now, withdrawnAt: withdrawn ? now : null }).where(eq(item.key, child.key));
-		await advanceOpenItemDraftBaseRevision(transaction, child.key, child.revision, revision);
-		await transaction.insert(outbox).values({ entityType: "item", entityKey: child.key, operation: "delete", revision });
-	}
-	return children.map((child) => ({ key: child.key, revision: child.revision + 1 }));
-}
-
-/**
- * Restoring a record brings back its own attachments removed with it, the ones removed at its moment: a record with a
- * record takes them when it is withdrawn or removed (removeOwnChildren). A source's attachments come back with their source.
- */
-async function reinstateOwnChildren(transaction: Transaction, itemKey: string, deletedAt: Date) {
+/** Bring back only the local attachments removed at the same time as the record. */
+async function reinstateOwnChildren(transaction: Transaction, itemKey: string, deletedAt: Date, now: Date) {
 	const children = await transaction
 		.select({ key: item.key, revision: item.revision })
 		.from(item)
 		.where(and(eq(item.parentItem, itemKey), eq(item.deleted, 1), eq(item.deletedAt, deletedAt), eq(item.sourceConnectionKey, NATIVE_CONNECTION_KEY)))
+		.orderBy(item.key)
 		.for("update");
-	const now = new Date();
-	for (const child of children) {
-		const revision = child.revision + 1;
-		await transaction.update(item).set({ deleted: 0, deletedAt: null, withdrawnAt: null, revision, updatedAt: now }).where(eq(item.key, child.key));
-		await advanceOpenItemDraftBaseRevision(transaction, child.key, child.revision, revision);
-		await transaction.insert(outbox).values({ entityType: "item", entityKey: child.key, operation: "upsert", revision });
-	}
-	return children.map((child) => ({ key: child.key, revision: child.revision + 1 }));
+	return reviseLockedItems(transaction, children, now, { deleted: 0, deletedAt: null, withdrawnAt: null });
 }
 
 /**
@@ -1511,8 +1438,8 @@ async function restoreSourceChildren(transaction: Transaction, itemKey: string) 
 		.innerJoin(itemFieldOverride, and(eq(itemFieldOverride.itemKey, item.key), eq(itemFieldOverride.field, "deleted")))
 		.where(eq(item.parentItem, itemKey))).map(({ key }) => key);
 	if (!children.length) return;
-	await transaction.delete(itemFieldOverride).where(and(inArray(itemFieldOverride.itemKey, children), eq(itemFieldOverride.field, "deleted")));
-	const sources = transaction.select({ key: itemSourceLink.sourceConnectionKey }).from(itemSourceLink).where(inArray(itemSourceLink.itemKey, children));
+	await transaction.delete(itemFieldOverride).where(and(matchesItemKeys(itemFieldOverride.itemKey, children), eq(itemFieldOverride.field, "deleted")));
+	const sources = transaction.select({ key: itemSourceLink.sourceConnectionKey }).from(itemSourceLink).where(matchesItemKeys(itemSourceLink.itemKey, children));
 	// A run in progress keeps its cursor; the daily full rescan still covers it.
 	await transaction.update(sourceConnection)
 		.set({ syncCursor: sql`jsonb_set(${sourceConnection.syncCursor}, '{reconciledAt}', 'null'::jsonb)` })
@@ -1528,7 +1455,7 @@ async function unpublishNativeItemAttempt(
 	return db.transaction(async (transaction) => {
 		await lockItemWithDraftChildren(transaction, itemKey);
 		const [candidate] = await transaction
-			.select()
+			.select({ parentItem: item.parentItem })
 			.from(item)
 			.where(
 				and(
@@ -1569,15 +1496,8 @@ async function unpublishNativeItemAttempt(
 						...childrenToLock.map(({ key }) => key),
 					]
 				: [itemKey, ...childrenToLock.map(({ key }) => key)];
-		const lockedItems = await transaction
-			.select()
-			.from(item)
-			.where(inArray(item.key, keysToLock))
-			.orderBy(item.key)
-			.for("update");
-		const current = lockedItems.find(
-			(candidate) => candidate.key === itemKey,
-		);
+		const lockedItems = await lockItemsForEdit(transaction, keysToLock, { textFor: itemKey });
+		const current = lockedItems.get(itemKey);
 		if (!current) throw new ItemNotFoundError(itemKey);
 		if (current.deleted === 1) {
 			const discarded = discardDraft
@@ -1618,26 +1538,16 @@ async function unpublishNativeItemAttempt(
 			.from(item)
 			.where(and(eq(item.parentItem, itemKey), eq(item.deleted, 0)))
 			.orderBy(item.key);
-		if ((current.parentItem ?? null) !== (candidate.parentItem ?? null)) {
-			throw new NativeItemLockSetChangedError();
-		}
-		const sourceChildren = current.sourceConnectionKey === NATIVE_CONNECTION_KEY
-			? []
-			: liveChildren.filter((child) => child.sourceConnectionKey !== NATIVE_CONNECTION_KEY);
-		const ownChildren = liveChildren.filter((child) => !sourceChildren.includes(child));
-		const draftKeysToLock = [
-			...new Set(
-				[itemKey, current.parentItem].filter(
-					(key): key is string => typeof key === "string",
-				),
-			),
-		];
-		await transaction
-			.select({ itemKey: itemDraft.itemKey })
-			.from(itemDraft)
-			.where(inArray(itemDraft.itemKey, draftKeysToLock))
-			.orderBy(itemDraft.itemKey)
-			.for("update");
+		if (
+			(current.parentItem ?? null) !== (candidate.parentItem ?? null) ||
+			liveChildren.length !== childrenToLock.length ||
+			liveChildren.some((child, index) => child.key !== childrenToLock[index]!.key)
+		) throw new NativeItemLockSetChangedError();
+		const sourced = current.sourceConnectionKey !== NATIVE_CONNECTION_KEY;
+		const { own: ownChildren = [], source: sourceChildren = [] } = Object.groupBy(liveChildren,
+			child => sourced && child.sourceConnectionKey !== NATIVE_CONNECTION_KEY ? "source" : "own",
+		);
+		await lockItemDrafts(transaction, current.parentItem ? [itemKey, current.parentItem] : [itemKey]);
 		if (current.itemType === "Attachment") {
 			const [filePublication] = await transaction
 				.select({ itemKey: itemFilePublication.itemKey })
@@ -1651,7 +1561,7 @@ async function unpublishNativeItemAttempt(
 
 		const nextRevision = current.revision + 1;
 		const now = new Date();
-		if (current.sourceConnectionKey !== NATIVE_CONNECTION_KEY) await keepSourceRecordDeleted(transaction, itemKey, now);
+		if (sourced) await keepSourceRecordsDeleted(transaction, [itemKey, ...sourceChildren.map(child => child.key)], now);
 		if (activeTargets.length && !realDoi) {
 			await transaction
 				.update(publicationTarget)
@@ -1673,7 +1583,9 @@ async function unpublishNativeItemAttempt(
 			})
 			.where(eq(item.key, itemKey))
 			.returning();
-		const ownChildRecords = await removeOwnChildren(transaction, ownChildren, now, Boolean(withdrawal));
+		const ownChildRecords = await reviseLockedItems(transaction, ownChildren, now, {
+			deleted: 1, deletedAt: now, withdrawnAt: withdrawal ? now : null,
+		});
 		// Crossref and Zenodo get the record again, now withdrawn: "WITHDRAWN: " before its title, its full text gone.
 		if (withdrawal) {
 			await enqueuePublicationJobsForItem(transaction, { itemKey, canonicalRevision: nextRevision, reason: "record_changed", now });
@@ -1684,12 +1596,7 @@ async function unpublishNativeItemAttempt(
 			current.revision,
 			nextRevision,
 		);
-		await transaction.insert(outbox).values({
-			entityType: "item",
-			entityKey: itemKey,
-			operation: "delete",
-			revision: nextRevision,
-		});
+		await emitRecordEvents(transaction, "item", [{ key: itemKey, revision: nextRevision }], "delete");
 		const writebackLinks = await transaction
 			.select()
 			.from(itemSourceLink)
@@ -1721,33 +1628,9 @@ async function unpublishNativeItemAttempt(
 		];
 		const parent =
 			typeof current.parentItem === "string"
-				? lockedItems.find(
-						(candidate) => candidate.key === current.parentItem,
-					)
+				? lockedItems.get(current.parentItem)
 				: undefined;
-		if (parent) {
-			const parentRevision = parent.revision + 1;
-			await transaction
-				.update(item)
-				.set({
-					revision: parentRevision,
-					updatedAt: now,
-				})
-				.where(eq(item.key, parent.key));
-			await advanceOpenItemDraftBaseRevision(
-				transaction,
-				parent.key,
-				parent.revision,
-				parentRevision,
-			);
-			await transaction.insert(outbox).values({
-				entityType: "item",
-				entityKey: parent.key,
-				operation: "upsert",
-				revision: parentRevision,
-			});
-			indexingRecords.push({ key: parent.key, revision: parentRevision });
-		}
+		if (parent) indexingRecords.push(...await reviseLockedItems(transaction, [parent], now));
 		const discarded = discardDraft
 			? await discardNativeItemDraftIfPresentInTransaction(
 					transaction,

@@ -6,7 +6,7 @@ import {
 	isPublicTopLevelItem,
 	LIBRARY_OWNED_PAYLOAD_FIELDS,
 } from "@/lib/admin/item-fields";
-import { and, asc, eq, getTableColumns, inArray, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
 
 import type { Database } from "@/db/database-schema";
 import {
@@ -15,6 +15,7 @@ import {
 } from "@/db/cancellable-transaction";
 import { collection } from "@/db/schema/tables/collection";
 import { item } from "@/db/schema/tables/item";
+import { itemColumns, itemMetadataColumns } from "@/db/item-columns";
 import { itemInstitution } from "@/db/schema/tables/itemInstitution";
 import { institutionCountry } from "@/db/schema/tables/institutionCountry";
 import {
@@ -81,9 +82,6 @@ type CollectionRow = Pick<
 >;
 type ItemRow = typeof item.$inferSelect;
 type RecordContent = "full" | "metadata";
-// Keep the row shape and the PDF indicators without transferring extracted pages to the web process.
-const columns = getTableColumns(item);
-const metadataColumns = { ...columns, fullTextPDF: sql<null>`null` };
 type SearchProjectionDatabase = Pick<Database | DatabaseTransaction, "select">;
 
 /**
@@ -342,10 +340,10 @@ export async function resolveTopLevelItemKeys(
 }
 
 async function readProjectionRows(database: SearchProjectionDatabase, topLevelKeys: readonly string[], content: RecordContent) {
-	const fields = content === "metadata" ? metadataColumns : columns;
+	const fields = content === "metadata" ? itemMetadataColumns : itemColumns;
 	const itemRows = await database
 		.select({
-			item: metadataColumns,
+			item: itemMetadataColumns,
 			reading: {
 				screenedOut: itemReading.screenedOut, studyType: itemReading.studyType,
 				typeConfidence: itemReading.typeConfidence, typedBy: itemReading.typedBy,
