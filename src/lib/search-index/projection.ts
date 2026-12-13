@@ -6,7 +6,7 @@ import {
 	isPublicTopLevelItem,
 	LIBRARY_OWNED_PAYLOAD_FIELDS,
 } from "@/lib/admin/item-fields";
-import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 
 import type { Database } from "@/db/database-schema";
 import {
@@ -80,6 +80,7 @@ type CollectionRow = Pick<
 	typeof collection.$inferSelect,
 	"key" | "parentCollection" | "deleted"
 >;
+type CollectionTree = ReadonlyMap<string, CollectionRow>;
 type ItemRow = typeof item.$inferSelect;
 type RecordContent = "full" | "metadata";
 type SearchProjectionDatabase = Pick<Database | DatabaseTransaction, "select">;
@@ -104,7 +105,7 @@ export function uniqueSorted(values: Iterable<string>) {
 
 function collectionAncestry(
 	directKeys: readonly string[],
-	collectionsByKey: ReadonlyMap<string, CollectionRow>,
+	collectionsByKey: CollectionTree,
 ) {
 	const output = new Set<string>();
 	for (const directKey of directKeys) {
@@ -286,57 +287,51 @@ export function metadataSearchValues(fields: ReturnType<typeof cleanRow>) {
 	return [...values].sort();
 }
 
-export async function resolveTopLevelItemKeys(
+function readCollectionRows(database: SearchProjectionDatabase) {
+	return database.select({
+		key: collection.key,
+		parentCollection: collection.parentCollection,
+		deleted: collection.deleted,
+	}).from(collection);
+}
+
+function collectionTree(rows: readonly CollectionRow[]): CollectionTree {
+	return new Map(rows.map(row => [row.key, row]));
+}
+
+// Keep missing and child keys to remove old documents. Only children
+// need a second key so their parent's search entry is refreshed too.
+async function includeParentKeys(database: SearchProjectionDatabase, keys: Set<string>) {
+	for (const part of chunkValues([...keys], 1_000)) {
+		const children = await database.select({ parent: item.parentItem })
+			.from(item)
+			.where(and(matchesItemKeys(item.key, part), isNotNull(item.parentItem)));
+		for (const child of children) if (child.parent) keys.add(child.parent);
+	}
+}
+
+export async function resolveIndexEvents(
 	database: SearchProjectionDatabase,
 	events: readonly SearchProjectionEvent[],
-	collections: readonly CollectionRow[],
 ) {
-	const requestedItemKeys = new Set(
-		events
-			.filter((event) => event.entityType === "item")
-			.map((event) => event.entityKey),
-	);
-	const collectionEventKeys = events
-		.filter((event) => event.entityType === "collection")
-		.map((event) => event.entityKey);
-	if (collectionEventKeys.length > 0) {
-		const affectedCollections = collectionBranchKeys(collections, collectionEventKeys);
-		for (const collectionChunk of chunkValues(
-			[...affectedCollections],
-			1_000,
-		)) {
-			const memberships = await database
-				.select({ itemKey: itemToCollection.itemKey })
+	const keys = new Set<string>();
+	const branches: string[] = [];
+	for (const event of events) {
+		if (event.entityType === "collection") branches.push(event.entityKey);
+		else keys.add(event.entityKey);
+	}
+	const collections = branches.length ? await readCollectionRows(database) : undefined;
+	if (collections) {
+		const affected = collectionBranchKeys(collections, branches);
+		for (const part of chunkValues([...affected], 1_000)) {
+			const members = await database.select({ key: itemToCollection.itemKey })
 				.from(itemToCollection)
-				.where(
-					inArray(itemToCollection.collectionKey, collectionChunk),
-				);
-			for (const membership of memberships) {
-				requestedItemKeys.add(membership.itemKey);
-			}
+				.where(matchesItemKeys(itemToCollection.collectionKey, part));
+			for (const member of members) keys.add(member.key);
 		}
 	}
-	if (requestedItemKeys.size === 0) return [];
-
-	const rows: Array<{ key: string; parentItem: string | null }> = [];
-	for (const itemChunk of chunkValues([...requestedItemKeys], 1_000)) {
-		rows.push(
-			...(await database
-				.select({
-					key: item.key,
-					parentItem: item.parentItem,
-				})
-				.from(item)
-				.where(inArray(item.key, itemChunk))),
-		);
-	}
-	const rowByKey = new Map(rows.map((row) => [row.key, row]));
-	return uniqueSorted(
-		[...requestedItemKeys].flatMap((key) => {
-			const parentItem = rowByKey.get(key)?.parentItem;
-			return parentItem ? [key, parentItem] : [key];
-		}),
-	);
+	await includeParentKeys(database, keys);
+	return { keys: [...keys].sort(), collections };
 }
 
 async function readProjectionRows(database: SearchProjectionDatabase, topLevelKeys: readonly string[], content: RecordContent) {
@@ -375,17 +370,15 @@ async function readProjectionRows(database: SearchProjectionDatabase, topLevelKe
 	return { activeParents, activeParentKeys, children, recordKeys };
 }
 
-async function readMemberships(database: DatabaseTransaction, keys: readonly string[], catalog?: readonly CollectionRow[]) {
+async function readMemberships(database: DatabaseTransaction, keys: readonly string[], catalog?: CollectionTree) {
 	const memberships = await database
 		.select({ itemKey: itemToCollection.itemKey, collectionKey: itemToCollection.collectionKey })
 		.from(itemToCollection)
 		.where(matchesItemKeys(itemToCollection.itemKey, keys))
 		.prepare("projection_collections").execute();
 	const byItem = Map.groupBy(memberships, row => row.itemKey);
-	// The indexer has the catalog already. For a public request follow only
-	// the memberships we just read, and skip the tree entirely if there are none.
-	const collections = catalog ?? await readAncestors(database, memberships.map(row => row.collectionKey));
-	const byKey = new Map(collections.map(row => [row.key, row]));
+	// Without a shared tree, follow only these memberships. Unfiled records need no folder read.
+	const byKey = catalog ?? collectionTree(await readAncestors(database, memberships.map(row => row.collectionKey)));
 	return (key: string) => {
 		const direct = uniqueSorted((byItem.get(key) ?? []).map(row => row.collectionKey));
 		return { collections: direct, collectionsAncestry: collectionAncestry(direct, byKey) };
@@ -412,7 +405,7 @@ async function buildSearchProjectionPlanForKeys(
 	database: DatabaseTransaction,
 	config: LibraryServerConfig,
 	topLevelKeys: readonly string[],
-	index?: { catalogDatabase: Database; collections: readonly CollectionRow[] },
+	index?: { catalogDatabase: Database; collections?: CollectionTree },
 ): Promise<SearchProjectionPlan> {
 	if (!topLevelKeys.length) return { deleteKeys: [], documents: [] };
 	// Only the indexer needs to read and split the text of PDF attachments.
@@ -569,23 +562,32 @@ function projectionPlan(topLevelKeys: readonly string[], recordKeys: Set<string>
 async function* plansForKeys(
 	database: Database,
 	config: LibraryServerConfig,
-	topLevelKeys: readonly string[],
-	collections: readonly CollectionRow[],
+	select: (transaction: DatabaseTransaction) => Promise<{ keys: string[]; collections?: readonly CollectionRow[] }>,
 	batchSize: number,
 	signal?: AbortSignal,
 ) {
-	for (const keyChunk of chunkValues([...topLevelKeys], batchSize)) {
-		yield withCancellableDatabaseTransaction(
-			database,
-			signal,
-			(transaction) =>
-				buildSearchProjectionPlanForKeys(
-					transaction,
-					config,
-					keyChunk,
-					{ catalogDatabase: database, collections },
-				),
-		);
+	// One batch can read its records in the transaction that found its keys.
+	// Longer runs share a compact folder tree. Release the transaction and
+	// the previous batch's PDF text before reading the next one.
+	const start = await withCancellableDatabaseTransaction(database, signal, async transaction => {
+		const { keys, collections } = await select(transaction);
+		const batches = chunkValues(keys, batchSize);
+		if (!batches.length) return;
+		const tree = collections ?? (batches.length > 1 ? await readCollectionRows(transaction) : undefined);
+		const index = { catalogDatabase: database, collections: tree && collectionTree(tree) };
+		if (batches.length === 1) {
+			return { plan: await buildSearchProjectionPlanForKeys(transaction, config, keys, index) };
+		}
+		return { batches, index };
+	});
+	if (!start) return;
+	if (start.plan) {
+		yield start.plan;
+		return;
+	}
+	for (const keys of start.batches) {
+		yield withCancellableDatabaseTransaction(database, signal, transaction =>
+			buildSearchProjectionPlanForKeys(transaction, config, keys, start.index));
 	}
 }
 
@@ -605,33 +607,7 @@ export async function* generateSearchProjectionPlans(
 			"projection batchSize must be an integer between 1 and 1,000",
 		);
 	}
-	const { collections, topLevelKeys } =
-		await withCancellableDatabaseTransaction(
-			database,
-			signal,
-			async (transaction) => {
-				const collections = await transaction
-					.select()
-					.from(collection)
-					.orderBy(asc(collection.key));
-				return {
-					collections,
-					topLevelKeys: await resolveTopLevelItemKeys(
-						transaction,
-						events,
-						collections,
-					),
-				};
-			},
-		);
-	yield* plansForKeys(
-		database,
-		config,
-		topLevelKeys,
-		collections,
-		batchSize,
-		signal,
-	);
+	yield* plansForKeys(database, config, transaction => resolveIndexEvents(transaction, events), batchSize, signal);
 }
 
 export async function* generateFullSearchProjectionPlans(
@@ -640,30 +616,13 @@ export async function* generateFullSearchProjectionPlans(
 	batchSize = 500,
 	signal?: AbortSignal,
 ) {
-	const { collections, topLevelRows } =
-		await withCancellableDatabaseTransaction(
-			database,
-			signal,
-			async (transaction) => ({
-				collections: await transaction
-					.select()
-					.from(collection)
-					.orderBy(asc(collection.key)),
-				topLevelRows: await transaction
-					.select({ key: item.key })
-					.from(item)
-					.where(isNull(item.parentItem))
-					.orderBy(asc(item.key)),
-			}),
-		);
-	yield* plansForKeys(
-		database,
-		config,
-		topLevelRows.map(({ key }) => key),
-		collections,
-		batchSize,
-		signal,
-	);
+	yield* plansForKeys(database, config, async transaction => {
+		const records = await transaction.select({ key: item.key })
+			.from(item)
+			.where(isNull(item.parentItem))
+			.orderBy(asc(item.key));
+		return { keys: records.map(row => row.key) };
+	}, batchSize, signal);
 }
 
 /** Read the committed record with the same metadata projection used by search. */

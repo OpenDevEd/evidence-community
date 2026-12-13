@@ -19,7 +19,7 @@ import {
 import { alias } from "drizzle-orm/pg-core";
 
 import type { Database, DatabaseTransaction } from "@/db/database-schema";
-import { collection } from "@/db/schema/tables/collection";
+import { matchesItemKeys } from "@/db/record-queries";
 import { item } from "@/db/schema/tables/item";
 import { chunkValues } from "@/lib/chunk-values";
 import type { LibraryServerConfig } from "@/config/library-config/schema";
@@ -27,7 +27,7 @@ import type { LibraryServerConfig } from "@/config/library-config/schema";
 import {
 	generateFullSearchProjectionPlans,
 	generateSearchProjectionPlans,
-	resolveTopLevelItemKeys,
+	resolveIndexEvents,
 	type SearchProjectionEvent,
 	type SearchProjectionPlan,
 } from "./projection";
@@ -970,10 +970,10 @@ export async function rebuildForOutboxBacklog(
  * and every record in a changed collection or below it. A child item has no page of its own.
  */
 async function recordKeysAmong(database: Database, events: readonly SearchProjectionEvent[]) {
-	const collections = events.some((event) => event.entityType === "collection") ? await database.select().from(collection) : [];
+	const { keys } = await resolveIndexEvents(database, events);
 	const records: string[] = [];
-	for (const keys of chunkValues(await resolveTopLevelItemKeys(database, events, collections), 1_000)) {
-		const rows = await database.select({ key: item.key }).from(item).where(and(inArray(item.key, keys), isNull(item.parentItem)));
+	for (const part of chunkValues(keys, 1_000)) {
+		const rows = await database.select({ key: item.key }).from(item).where(and(matchesItemKeys(item.key, part), isNull(item.parentItem)));
 		records.push(...rows.map((row) => row.key));
 	}
 	return records;
