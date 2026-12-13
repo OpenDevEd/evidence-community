@@ -101,11 +101,13 @@ describe("collection choices for filtered results", () => {
 		vi.unstubAllGlobals();
 	});
 
-	async function render(counts: Record<string, number>) {
+	async function render(counts: Record<string, number>, selected: string[] = [], tree = hierarchy) {
 		await act(async () => root.render(<CollectionsList
-			data={{ collections }} hierarchy={hierarchy}
+			data={{ collections: tree.flatMap(function flatten(row): Collection[] {
+				return [row, ...(row.children ?? []).flatMap(flatten)];
+			}) }} hierarchy={tree}
 			facetDistribution={{ collectionsAncestry: counts }}
-			selectedCollections={[]} range="" queryParams={loadSearchParams({})}
+			selectedCollections={selected} range="" queryParams={loadSearchParams({})}
 			handleCheckboxChange={vi.fn()} handleCountrySelect={vi.fn()}
 			handleRangeChange={vi.fn()} handleInstitutionSelect={vi.fn()}
 			handleTopicsChange={vi.fn()}
@@ -122,6 +124,22 @@ describe("collection choices for filtered results", () => {
 			expect(container.textContent).toContain(messages.ui.noFacetsFound);
 		},
 	);
+
+	it("opens the path to a selected child and keeps the other selected branch open", async () => {
+		const tree = buildHierarchy([
+			collection("Topics", null), collection("Schools", "Topics"), collection("Health", "Topics"),
+			collection("Colleges", "Schools"), collection("Clinics", "Health"), collection("Staff", "Clinics"),
+		]);
+		const counts = { Schools: 1, Health: 2, Colleges: 1, Clinics: 2, Staff: 2 };
+		await render(counts, ["Staff", "Schools"], tree);
+		expect(container.textContent).toContain("Colleges");
+		expect(container.textContent).toContain("Staff");
+		expect(container.querySelectorAll('input[type="checkbox"]:checked')).toHaveLength(2);
+		await render(counts, ["Staff"], tree);
+		expect(container.textContent).not.toContain("Colleges");
+		expect(container.textContent).toContain("Staff");
+		expect(container.querySelectorAll('input[type="checkbox"]:checked')).toHaveLength(1);
+	});
 
 	it("replaces an available collection with the empty state when the filter has no child matches", async () => {
 		await render({ Topics: 1, Schools: 1 });

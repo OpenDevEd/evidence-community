@@ -1,3 +1,5 @@
+import { deepStrictEqual, rejects } from "node:assert/strict";
+
 import {
 	collectionIdentity,
 	collectionSourceLink,
@@ -33,6 +35,44 @@ const verifiedDatabaseUrl = databaseUrl;
 
 function assert(condition: unknown, message: string): asserts condition {
 	if (!condition) throw new Error(message);
+}
+
+function writebackDenied(reason: CollectionWritebackUnavailableError["reason"]) {
+	return (error: unknown) => error instanceof CollectionWritebackUnavailableError && error.reason === reason;
+}
+
+async function removeFixture(
+	database: ReturnType<typeof createPostgresDatabaseResource>["database"],
+	connectionKey: string,
+	createdKeys: string[],
+	memberItemKey: string | null,
+) {
+	if (memberItemKey) {
+		await database
+			.delete(outbox)
+			.where(eq(outbox.entityKey, memberItemKey));
+		await database
+			.delete(itemToCollection)
+			.where(eq(itemToCollection.itemKey, memberItemKey));
+		await database.delete(item).where(eq(item.key, memberItemKey));
+		await database
+			.delete(itemIdentity)
+			.where(eq(itemIdentity.key, memberItemKey));
+	}
+	if (createdKeys.length > 0) {
+		await database
+			.delete(outbox)
+			.where(inArray(outbox.entityKey, createdKeys));
+		await database
+			.delete(collection)
+			.where(inArray(collection.key, createdKeys));
+		await database
+			.delete(collectionIdentity)
+			.where(inArray(collectionIdentity.key, createdKeys));
+	}
+	await database
+		.delete(sourceConnection)
+		.where(eq(sourceConnection.key, connectionKey));
 }
 
 async function verify() {
@@ -123,13 +163,9 @@ async function verify() {
 			.select()
 			.from(sourceWritebackJob)
 			.where(inArray(sourceWritebackJob.collectionKey, createdKeys));
-		assert(
-			parentLink?.writebackEnabled &&
-				childLink?.writebackEnabled &&
-				createJobs.length === 2 &&
-				createJobs.every(({ operation }) => operation === "upsert"),
-			"Source collection creation did not create enabled links and durable jobs",
-		);
+		assert(parentLink?.writebackEnabled, "New parent did not enable writeback");
+		assert(childLink?.writebackEnabled, "New child did not enable writeback");
+		deepStrictEqual(createJobs.map(job => job.operation), ["upsert", "upsert"]);
 
 		const renamed = await renameAdminCollection(
 			database,
@@ -143,11 +179,8 @@ async function verify() {
 			{ expectedRevision: renamed.revision, position: "root" },
 			enabledOptions,
 		);
-		assert(
-			moved.collection.parentCollection === null &&
-				moved.collection.revision === renamed.revision + 1,
-			"Source collection rename/move did not update canonical state",
-		);
+		assert(moved.collection.parentCollection === null, "Child did not move to the root");
+		assert(moved.collection.revision === renamed.revision + 1, "Move did not advance the child revision");
 
 		await moveAdminCollection(
 			database,
@@ -190,11 +223,7 @@ async function verify() {
 			{ expectedRevision: currentParent!.revision },
 			enabledOptions,
 		);
-		assert(
-			deleted.length === 2 &&
-				deleted.every(({ deleted }) => deleted === 1),
-			"Source collection delete did not preserve subtree semantics",
-		);
+		deepStrictEqual(deleted.map(row => row.deleted), [1, 1], "Delete must include the whole subtree");
 
 		await ingest(
 			deleted.map((row) => ({
@@ -228,17 +257,34 @@ async function verify() {
 		const currentDeletedParent = afterStaleUpsert.find(
 			({ key }) => key === parent.key,
 		)!;
+		const setChildWriteback = (writebackEnabled: boolean) =>
+			database.update(collectionSourceLink)
+				.set({ writebackEnabled })
+				.where(eq(collectionSourceLink.collectionKey, child.key));
+		const branchState = () => Promise.all([
+			database.select().from(collection).where(inArray(collection.key, createdKeys)).orderBy(collection.key),
+			database.select().from(outbox).where(inArray(outbox.entityKey, createdKeys)).orderBy(outbox.id),
+			database.select().from(sourceWritebackJob)
+				.where(inArray(sourceWritebackJob.collectionKey, createdKeys)).orderBy(sourceWritebackJob.id),
+		]);
+		async function checkLockedChild(mutate: typeof restoreAdminCollection | typeof deleteAdminCollection, expectedRevision: number) {
+			await setChildWriteback(false);
+			const before = await branchState();
+			await rejects(
+				mutate(database, parent.key, { expectedRevision }, enabledOptions),
+				writebackDenied("item-locked"),
+			);
+			deepStrictEqual(await branchState(), before, "A locked child must prevent the whole branch change");
+		}
+		await checkLockedChild(restoreAdminCollection, currentDeletedParent.revision);
+		await setChildWriteback(true);
 		const restored = await restoreAdminCollection(
 			database,
 			parent.key,
 			{ expectedRevision: currentDeletedParent.revision },
 			enabledOptions,
 		);
-		assert(
-			restored.collections.length === 2 &&
-				restored.collections.every(({ deleted }) => deleted === 0),
-			"Source collection restore did not restore the delete cohort",
-		);
+		deepStrictEqual(restored.collections.map(row => row.deleted), [0, 0], "Restore must include the delete cohort");
 		const [[memberAfterRestore], [memberLinkAfterRestore], memberJobs] =
 			await Promise.all([
 				database
@@ -262,12 +308,10 @@ async function verify() {
 					.from(sourceWritebackJob)
 					.where(eq(sourceWritebackJob.itemKey, memberItemKey)),
 			]);
+		assert(memberAfterRestore?.revision === memberBeforeDelete!.revision + 1, "Member revision did not advance");
+		assert(memberLinkAfterRestore?.dirtyFields.includes("collections"), "Restored membership was not marked dirty");
 		assert(
-			memberAfterRestore?.revision === memberBeforeDelete!.revision + 1 &&
-				memberLinkAfterRestore?.dirtyFields.includes("collections") &&
-				memberJobs.some((job) =>
-					job.dirtyFields.includes("collections"),
-				),
+			memberJobs.some((job) => job.dirtyFields.includes("collections")),
 			"Restoring a source collection did not queue membership recreation for its items",
 		);
 
@@ -288,83 +332,19 @@ async function verify() {
 			"Inbound deletes overrode collections with pending local restores",
 		);
 
-		let disabledRejected = false;
-		try {
-			await renameAdminCollection(
-				database,
-				child.key,
-				{
-					expectedRevision: afterStaleDelete.find(
-						({ key }) => key === child.key,
-					)!.revision,
-					name: "Must not save",
-				},
-				disabledOptions,
-			);
-		} catch (error) {
-			disabledRejected =
-				error instanceof CollectionWritebackUnavailableError &&
-				error.reason === "source-disabled";
-		}
-		assert(
-			disabledRejected,
-			"A source-disabled collection mutation was accepted",
+		const expectedRevision = afterStaleDelete.find(({ key }) => key === child.key)!.revision;
+		await rejects(
+			renameAdminCollection(database, child.key, { expectedRevision, name: "Must not save" }, disabledOptions),
+			writebackDenied("source-disabled"),
 		);
 
-		await database
-			.update(collectionSourceLink)
-			.set({ writebackEnabled: false })
-			.where(eq(collectionSourceLink.collectionKey, child.key));
-		let lockedCascadeRejected = false;
-		try {
-			await deleteAdminCollection(
-				database,
-				parent.key,
-				{
-					expectedRevision: afterStaleDelete.find(
-						({ key }) => key === parent.key,
-					)!.revision,
-				},
-				enabledOptions,
-			);
-		} catch (error) {
-			lockedCascadeRejected =
-				error instanceof CollectionWritebackUnavailableError &&
-				error.reason === "item-locked";
-		}
-		assert(
-			lockedCascadeRejected,
-			"A parent delete bypassed a writeback-locked descendant",
+		await checkLockedChild(
+			deleteAdminCollection,
+			afterStaleDelete.find(({ key }) => key === parent.key)!.revision,
 		);
-		const afterRejectedCascade = await database
-			.select()
-			.from(collection)
-			.where(inArray(collection.key, createdKeys));
-		assert(
-			afterRejectedCascade.every(({ deleted }) => deleted === 0),
-			"A rejected parent delete partially changed its subtree",
-		);
-		let lockedRejected = false;
-		try {
-			await renameAdminCollection(
-				database,
-				child.key,
-				{
-					expectedRevision: afterStaleDelete.find(
-						({ key }) => key === child.key,
-					)!.revision,
-					name: "Must stay locked",
-				},
-				enabledOptions,
-			);
-		} catch (error) {
-			lockedRejected =
-				error instanceof CollectionWritebackUnavailableError &&
-				error.reason === "item-locked";
-		}
-		assert(
-			lockedRejected,
-			"A collection with item-level writeback disabled was mutated",
+		await rejects(
+			renameAdminCollection(database, child.key, { expectedRevision, name: "Must stay locked" }, enabledOptions),
+			writebackDenied("item-locked"),
 		);
 
 		const jobs = await database
@@ -378,10 +358,7 @@ async function verify() {
 			({ dirtyFields, operation }) =>
 				operation === "upsert" && dirtyFields.includes("deleted"),
 		);
-		assert(
-			deleteJobs.length === 2 && restoreJobs.length === 2,
-			"Delete/restore did not enqueue one durable job per affected collection",
-		);
+		deepStrictEqual([deleteJobs.length, restoreJobs.length], [2, 2], "Each collection needs both durable jobs");
 
 		console.log(
 			JSON.stringify({
@@ -393,33 +370,11 @@ async function verify() {
 			}),
 		);
 	} finally {
-		if (memberItemKey) {
-			await database
-				.delete(outbox)
-				.where(eq(outbox.entityKey, memberItemKey));
-			await database
-				.delete(itemToCollection)
-				.where(eq(itemToCollection.itemKey, memberItemKey));
-			await database.delete(item).where(eq(item.key, memberItemKey));
-			await database
-				.delete(itemIdentity)
-				.where(eq(itemIdentity.key, memberItemKey));
+		try {
+			await removeFixture(database, connectionKey, createdKeys, memberItemKey);
+		} finally {
+			await resource.dispose();
 		}
-		if (createdKeys.length > 0) {
-			await database
-				.delete(outbox)
-				.where(inArray(outbox.entityKey, createdKeys));
-			await database
-				.delete(collection)
-				.where(inArray(collection.key, createdKeys));
-			await database
-				.delete(collectionIdentity)
-				.where(inArray(collectionIdentity.key, createdKeys));
-		}
-		await database
-			.delete(sourceConnection)
-			.where(eq(sourceConnection.key, connectionKey));
-		await resource.dispose();
 	}
 }
 

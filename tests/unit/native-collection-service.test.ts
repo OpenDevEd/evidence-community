@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 
+import { collectionRestoreCohortKeys } from "@/lib/admin/collection-branches";
 import {
 	CollectionConflictError,
 	CollectionValidationError,
 	assertExpectedNativeCollectionRevision,
 	assertValidCollectionParent,
-	nativeCollectionRestoreCohortKeys,
 	nextNativeCollectionSortOrder,
 	normalizeNativeCollectionMoveInput,
 	normalizeNativeCollectionRenameInput,
@@ -13,7 +13,7 @@ import {
 	planNativeCollectionPosition,
 	resolveNativeCollectionMoveIntent,
 } from "@/lib/admin/native-collection-service";
-import { collectionDescendantKeys } from "@/lib/admin/collection-hierarchy";
+import { collectionBranchKeys } from "@/lib/collections";
 
 const rows = [
 	{
@@ -208,8 +208,9 @@ describe("native collection validation", () => {
 		}
 	});
 
-	it("returns every descendant for subtree soft deletion", () => {
-		expect([...collectionDescendantKeys(rows, "ABCD2345")].sort()).toEqual([
+	it("returns the root and every descendant for subtree soft deletion", () => {
+		expect([...collectionBranchKeys(rows, ["ABCD2345"])]).toEqual([
+			"ABCD2345",
 			"BCDE3456",
 			"CDEF4567",
 		]);
@@ -303,7 +304,7 @@ describe("native collection validation", () => {
 		const firstDelete = new Date("2026-07-30T10:00:00.000Z");
 		const olderDelete = new Date("2026-07-29T10:00:00.000Z");
 		expect(
-			nativeCollectionRestoreCohortKeys(
+			collectionRestoreCohortKeys(
 				[
 					{
 						deleted: 1,

@@ -5,18 +5,11 @@ import { usePathname } from "@/i18n/routing";
 import { useQueryStates } from "nuqs";
 import { fetcher, buildFacetsQuery } from "@/lib/utils";
 import { NO_FILTERS, searchParamsLoader } from "@/lib/searchParams";
-import {
-	Collection,
-	CollectionsGetResponse,
-} from "@/app/api/collections/types";
+import type { CollectionsGetResponse } from "@/app/api/collections/types";
 import { FacetsGetResponse } from "@/app/api/facets/types";
 import type { SourcesGetResponse } from "@/app/api/sources/types";
 import { mediaQuery, useMedia } from "@/hooks/useMedia";
-import {
-	buildHierarchy,
-	getDescendantKeys,
-	recursiveFind,
-} from "@/lib/collections";
+import { buildHierarchy, collectionBranchKeys } from "@/lib/collections";
 import { hasPublicFilters, isAdminPath } from "@/lib/path";
 import { showsNavbarSearch } from "@/lib/runtime-routing";
 import { useLibraryConfig } from "@/context/LibraryConfigProvider";
@@ -289,7 +282,7 @@ export function useFilters() {
 
 	const hierarchy = useMemo(() => {
 		if (!collectionsData) return [];
-		return buildHierarchy(collectionsData.collections as Collection[]);
+		return buildHierarchy(collectionsData.collections);
 	}, [collectionsData]);
 
 	const handleCheckboxChange = useCallback(
@@ -302,13 +295,8 @@ export function useFilters() {
 				const alreadySelected = selectedCollections.includes(key);
 
 				if (alreadySelected) {
-					const collectionToDeselect = recursiveFind(key, hierarchy);
-					const descendantKeys = collectionToDeselect
-						? getDescendantKeys(collectionToDeselect)
-						: [];
-					newSelectedCollections = selectedCollections.filter(
-						(k: string) => k !== key && !descendantKeys.includes(k),
-					);
+					const removed = collectionBranchKeys(collectionsData?.collections ?? [], [key]);
+					newSelectedCollections = selectedCollections.filter((k) => !removed.has(k));
 				} else {
 					newSelectedCollections = [...selectedCollections, key];
 				}
@@ -316,7 +304,7 @@ export function useFilters() {
 
 			setParams({ collections: newSelectedCollections, page: 1 });
 		},
-		[selectedCollections, hierarchy, setParams],
+		[selectedCollections, collectionsData, setParams],
 	);
 
 	return {

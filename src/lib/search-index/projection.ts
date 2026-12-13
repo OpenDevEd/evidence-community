@@ -23,6 +23,7 @@ import {
 } from "@/config/library-config/institutions";
 import { itemToCollection } from "@/db/schema/tables/itemToCollection";
 import { readItemTags } from "@/lib/item-tags";
+import { collectionBranchKeys } from "@/lib/collections";
 import { matchesItemKeys } from "@/db/record-queries";
 import { itemReading } from "@/db/schema/readings";
 import { studyReadingOf } from "@/lib/readings/reading";
@@ -102,28 +103,6 @@ export function uniqueSorted(values: Iterable<string>) {
 	return [...new Set(values)].sort();
 }
 
-function descendantsOf(
-	rootKeys: Iterable<string>,
-	collections: readonly CollectionRow[],
-) {
-	const children = new Map<string, string[]>();
-	for (const row of collections) {
-		if (!row.parentCollection) continue;
-		const siblings = children.get(row.parentCollection) ?? [];
-		siblings.push(row.key);
-		children.set(row.parentCollection, siblings);
-	}
-
-	const output = new Set<string>();
-	const pending = [...rootKeys];
-	while (pending.length > 0) {
-		const key = pending.pop()!;
-		if (output.has(key)) continue;
-		output.add(key);
-		pending.push(...(children.get(key) ?? []));
-	}
-	return output;
-}
 
 function collectionAncestry(
 	directKeys: readonly string[],
@@ -323,10 +302,7 @@ export async function resolveTopLevelItemKeys(
 		.filter((event) => event.entityType === "collection")
 		.map((event) => event.entityKey);
 	if (collectionEventKeys.length > 0) {
-		const affectedCollections = descendantsOf(
-			collectionEventKeys,
-			collections,
-		);
+		const affectedCollections = collectionBranchKeys(collections, collectionEventKeys);
 		for (const collectionChunk of chunkValues(
 			[...affectedCollections],
 			1_000,

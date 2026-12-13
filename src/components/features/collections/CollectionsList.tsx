@@ -62,6 +62,7 @@ import { SOURCES_FIELD } from "@/lib/search-filter-constants";
 import type { PublicSource } from "@/app/api/sources/types";
 import { tagFacetKey, tagFilterOptions } from "@/lib/tag-filters";
 import { Tab, Tabs } from "@/components/nextui/Tabs";
+import { childrenByParent, collectionSections, collectionSelection } from "@/lib/collections";
 import type { CollectionsMatch } from "@/lib/collections-match";
 
 const UNCATEGORIZED_SECTION = "Uncategorized";
@@ -72,8 +73,9 @@ function searchedFacetItems(
 	search: string,
 ) {
 	if (search.length === 0) return list;
+	const query = search.toLowerCase();
 	return (searchList ?? list).filter((item) =>
-		item.label.toLowerCase().includes(search.toLowerCase()),
+		item.label.toLowerCase().includes(query),
 	);
 }
 
@@ -337,32 +339,17 @@ function InnerCollectionList({
 		useContext(CacheContext);
 
 	const t = useTranslations("ui");
-	const filteredFacetDistribution = useMemo(() => {
-		if (!facetDistribution?.collectionsAncestry || !data?.collections) {
-			return { collectionsAncestry: {} };
-		}
-
-		return {
-			collectionsAncestry: Object.fromEntries(
-				Object.entries(facetDistribution.collectionsAncestry).filter(
-					([key]) => data.collections.some((c) => c.key === key),
-				),
-			),
-		};
-	}, [facetDistribution, data]);
-
-	const displayedCollections = useMemo(() => {
-		return hierarchy.filter(
-			(collection) =>
-				data?.collections.filter(
-					(c) =>
-						c.originalFacet === collection.key &&
-						filteredFacetDistribution.collectionsAncestry[c.key],
-				).length,
-		);
-	}, [hierarchy, data, filteredFacetDistribution]);
-
-	const sectionCount = (key: string) => filteredFacetDistribution.collectionsAncestry[key] ?? 0;
+	const collections = data?.collections;
+	const facets = facetDistribution?.collectionsAncestry;
+	const { displayedCollections, counts } = useMemo(
+		() => collectionSections(collections, hierarchy, facets),
+		[collections, hierarchy, facets],
+	);
+	const selection = useMemo(
+		() => collectionSelection(hierarchy, selectedCollections),
+		[hierarchy, selectedCollections],
+	);
+	const sectionCount = (key: string) => counts[key] ?? 0;
 
 	return displayedCollections.length > 0 ? (
 		<Accordion
@@ -374,15 +361,7 @@ function InnerCollectionList({
 						: []
 			}
 			onSelectionChange={(keys) => {
-				setAccordionGlobalExpanded(
-					Array.from(keys as Set<string>).reduce(
-						(acc: Record<string, boolean>, key: string) => ({
-							...acc,
-							[key]: !acc[key],
-						}),
-						{} as Record<string, boolean>,
-					),
-				);
+				setAccordionGlobalExpanded(Object.fromEntries(Array.from(keys, key => [key, true])));
 			}}
 			selectionMode="multiple"
 			fullWidth={false}
@@ -416,10 +395,9 @@ function InnerCollectionList({
 				>
 					<CollectionCategory
 						collection={collection}
-						hierarchy={hierarchy}
-						selectedCollections={selectedCollections}
+						selection={selection}
 						handleCheckboxChange={handleCheckboxChange}
-						facetDistribution={filteredFacetDistribution}
+						counts={counts}
 						total={total}
 					/>
 				</AccordionItem>
@@ -567,9 +545,9 @@ function TopicFilter({
 			};
 		})
 		.sort((left, right) => left.path.localeCompare(right.path));
-	const parents = new Set(shown.map(({ node }) => node.parent));
-	// A domain heads the list as it heads a section of the tree, with how many of its fields have results.
-	const fieldsOf = (id: string) => shown.filter(({ node }) => node.parent === id).length;
+	const children = childrenByParent(shown, entry => entry.node.parent);
+	const chosen = new Set(selected);
+	const fieldsOf = (id: string) => children.get(id)?.length ?? 0;
 	const row = (node: TopicTreeNode, depth: number | null): FacetListItem => ({
 		key: node.id,
 		label: node.name,
@@ -577,15 +555,15 @@ function TopicFilter({
 			? { emphasis: true, note: t("fieldCount", { count: fieldsOf(node.id) }) }
 			: {}),
 		count: counts?.[node.id],
-		showArrow: depth !== null && parents.has(node.id),
+		showArrow: depth !== null && children.has(node.id),
 		style:
 			depth === null
 				? undefined
 				: { paddingLeft: `${depth * 1.25 - 0.75}rem` },
-		isSelected: selected.includes(node.id),
+		isSelected: chosen.has(node.id),
 		hide:
 			depth !== null &&
-			Boolean(node.parent && !selected.includes(node.parent)),
+			Boolean(node.parent && !chosen.has(node.parent)),
 		onSelectionChange: () =>
 			onChange(toggleTopicSelection(selected, node.id, nodes)),
 	});
@@ -605,8 +583,7 @@ function TopicFilter({
 
 /** A tree of named nodes shaped as the collection tree the accordion reads: each root is a section. */
 function asCollectionTree(nodes: readonly Pick<TopicTreeNode, "id" | "name" | "parent">[]) {
-	const children = new Map<string | null, (typeof nodes)[number][]>();
-	for (const node of nodes) children.set(node.parent, [...(children.get(node.parent) ?? []), node]);
+	const children = childrenByParent(nodes, node => node.parent);
 	const flat: Collection[] = [];
 	// Topics and sources have no other collection fields.
 	const toCollection = (node: (typeof nodes)[number], level: number, root: string): Collection => {

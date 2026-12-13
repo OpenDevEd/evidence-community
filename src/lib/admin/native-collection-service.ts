@@ -1,12 +1,13 @@
-import { isCanonicalRecordKey, outbox } from "@opendeved/evidence-library-core";
-import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import { isCanonicalRecordKey } from "@opendeved/evidence-library-core";
+import { and, asc, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 
-import type { Database } from "@/db/database-schema";
+import type { Database, DatabaseTransaction } from "@/db/database-schema";
 import { reserveCollectionIdentity } from "@/db/record-identity";
 import { collection } from "@/db/schema/tables/collection";
+import { collectionBranchKeys } from "@/lib/collections";
 
-import { collectionDescendantKeys } from "./collection-hierarchy";
+import { changeCollectionBranch, collectionRestoreCohortKeys, emitCollectionEvents, restoredParent } from "./collection-branches";
 import { NATIVE_SOURCE_CONNECTION_KEY as NATIVE_CONNECTION_KEY } from "./constants";
 import { AdminValidationError, type AdminFieldErrors } from "./errors";
 export const NATIVE_COLLECTION_SORT_ORDER_STEP = 1024;
@@ -111,6 +112,12 @@ export function normalizeNativeCollectionRevisionInput(input: unknown) {
 		})
 		.strict()
 		.parse(input);
+}
+
+export function requireCollectionRow<Row extends { key: string }>(rows: readonly Row[], collectionKey: string): Row {
+	const current = rows.find(row => row.key === collectionKey);
+	if (!current) throw new CollectionNotFoundError(collectionKey);
+	return current;
 }
 
 export function assertExpectedNativeCollectionRevision(
@@ -365,49 +372,28 @@ export function planNativeCollectionPosition(
 	}));
 }
 
-export function nativeCollectionRestoreCohortKeys(
-	rows: Array<{
-		deleted: number | null;
-		deletedAt: Date | null;
-		key: string;
-		parentCollection: string | null;
-	}>,
-	rootKey: string,
-	deletedAt: Date,
-) {
-	const descendantKeys = new Set([
-		rootKey,
-		...collectionDescendantKeys(rows, rootKey),
-	]);
-	const cohortTime = deletedAt.getTime();
-	return rows
-		.filter(
-			(row) =>
-				descendantKeys.has(row.key) &&
-				row.deleted === 1 &&
-				row.deletedAt?.getTime() === cohortTime,
-		)
-		.map(({ key }) => key);
-}
-
 async function lockNativeCollectionMutations(
-	transaction: Parameters<Parameters<Database["transaction"]>[0]>[0],
+	transaction: DatabaseTransaction,
 ) {
 	await transaction.execute(
 		sql`select pg_advisory_xact_lock(hashtext('new-el:native-collections'))`,
 	);
 }
 
+async function lockedNativeRows(transaction: DatabaseTransaction) {
+	await lockNativeCollectionMutations(transaction);
+	return transaction
+		.select()
+		.from(collection)
+		.where(eq(collection.sourceConnectionKey, NATIVE_CONNECTION_KEY))
+		.orderBy(asc(collection.key))
+		.for("update");
+}
+
 export async function createNativeCollection(db: Database, input: unknown) {
 	const values = normalizeNativeCollectionInput(input);
 	return db.transaction(async (transaction) => {
-		await lockNativeCollectionMutations(transaction);
-		const rows = await transaction
-			.select()
-			.from(collection)
-			.where(eq(collection.sourceConnectionKey, NATIVE_CONNECTION_KEY))
-			.orderBy(asc(collection.key))
-			.for("update");
+		const rows = await lockedNativeRows(transaction);
 		assertValidCollectionParent(
 			rows,
 			NATIVE_CONNECTION_KEY,
@@ -435,12 +421,7 @@ export async function createNativeCollection(db: Database, input: unknown) {
 				updatedAt: now,
 			})
 			.returning();
-		await transaction.insert(outbox).values({
-			entityType: "collection",
-			entityKey: key,
-			operation: "upsert",
-			revision: 1,
-		});
+		await emitCollectionEvents(transaction, [created!], "upsert");
 		return created!;
 	});
 }
@@ -495,12 +476,7 @@ export async function renameNativeCollection(
 				),
 			)
 			.returning();
-		await transaction.insert(outbox).values({
-			entityType: "collection",
-			entityKey: collectionKey,
-			operation: "upsert",
-			revision: updated!.revision,
-		});
+		await emitCollectionEvents(transaction, [updated!], "upsert");
 		return updated!;
 	});
 }
@@ -512,17 +488,8 @@ export async function moveNativeCollection(
 ) {
 	const values = normalizeNativeCollectionMoveInput(input);
 	return db.transaction(async (transaction) => {
-		await lockNativeCollectionMutations(transaction);
-		const rows = await transaction
-			.select()
-			.from(collection)
-			.where(eq(collection.sourceConnectionKey, NATIVE_CONNECTION_KEY))
-			.orderBy(asc(collection.key))
-			.for("update");
-		const current = rows.find(({ key }) => key === collectionKey);
-		if (!current) {
-			throw new CollectionNotFoundError(collectionKey);
-		}
+		const rows = await lockedNativeRows(transaction);
+		const current = requireCollectionRow(rows, collectionKey);
 		if (current.deleted === 1) {
 			throw new CollectionValidationError(
 				"Restore this collection before moving it.",
@@ -562,43 +529,9 @@ export async function moveNativeCollection(
 			};
 		}
 
-		const now = new Date();
-		const changedCollections: Array<typeof collection.$inferSelect> = [];
-		for (const position of positionUpdates) {
-			const row = rows.find(({ key }) => key === position.key);
-			const isMovedCollection = position.key === collectionKey;
-			const nextParent = isMovedCollection
-				? move.parentCollection
-				: row!.parentCollection;
-			if (
-				row &&
-				row.sortOrder === position.sortOrder &&
-				row.parentCollection === nextParent
-			) {
-				continue;
-			}
-			const [updated] = await transaction
-				.update(collection)
-				.set({
-					...(isMovedCollection
-						? { parentCollection: move.parentCollection }
-						: {}),
-					revision: sql`${collection.revision} + 1`,
-					sortOrder: position.sortOrder,
-					updatedAt: now,
-				})
-				.where(
-					and(
-						eq(collection.key, position.key),
-						eq(
-							collection.sourceConnectionKey,
-							NATIVE_CONNECTION_KEY,
-						),
-					),
-				)
-				.returning();
-			if (updated) changedCollections.push(updated);
-		}
+		const changedCollections = await writeNativePositions(
+			transaction, rows, positionUpdates, collectionKey, move.parentCollection,
+		);
 
 		const moved =
 			changedCollections.find(({ key }) => key === collectionKey) ??
@@ -606,12 +539,7 @@ export async function moveNativeCollection(
 		const projectionChanged =
 			current.parentCollection !== move.parentCollection;
 		if (projectionChanged) {
-			await transaction.insert(outbox).values({
-				entityType: "collection",
-				entityKey: collectionKey,
-				operation: "upsert",
-				revision: moved.revision,
-			});
+			await emitCollectionEvents(transaction, [moved], "upsert");
 		}
 		return {
 			collection: moved,
@@ -619,6 +547,36 @@ export async function moveNativeCollection(
 			indexingCollections: projectionChanged ? [moved] : [],
 		};
 	});
+}
+
+async function writeNativePositions(
+	transaction: DatabaseTransaction,
+	rows: NativeCollectionOrderRow[],
+	positions: ReturnType<typeof planNativeCollectionPosition>,
+	movedKey: string,
+	parentCollection: string | null,
+) {
+	const now = new Date();
+	const byKey = new Map(rows.map(row => [row.key, row]));
+	const changed: Array<typeof collection.$inferSelect> = [];
+	for (const position of positions) {
+		const row = byKey.get(position.key)!;
+		const moving = position.key === movedKey;
+		const nextParent = moving ? parentCollection : row.parentCollection;
+		if (row.sortOrder === position.sortOrder && row.parentCollection === nextParent) continue;
+		const [updated] = await transaction
+			.update(collection)
+			.set({
+				...(moving ? { parentCollection } : {}),
+				revision: sql`${collection.revision} + 1`,
+				sortOrder: position.sortOrder,
+				updatedAt: now,
+			})
+			.where(and(eq(collection.key, position.key), eq(collection.sourceConnectionKey, NATIVE_CONNECTION_KEY)))
+			.returning();
+		if (updated) changed.push(updated);
+	}
+	return changed;
 }
 
 export async function deleteNativeCollection(
@@ -641,47 +599,26 @@ export async function deleteNativeCollection(
 			.where(eq(collection.sourceConnectionKey, NATIVE_CONNECTION_KEY))
 			.orderBy(asc(collection.key))
 			.for("update");
-		const current = rows.find(({ key }) => key === collectionKey);
-		if (!current) {
-			throw new CollectionNotFoundError(collectionKey);
-		}
-		assertExpectedNativeCollectionRevision(
-			current,
-			values.expectedRevision,
-		);
-		const keys = [
-			collectionKey,
-			...collectionDescendantKeys(rows, collectionKey),
-		];
-		const now = new Date();
-		const updated = await transaction
-			.update(collection)
-			.set({
-				deleted: 1,
-				deletedAt: now,
-				revision: sql`${collection.revision} + 1`,
-				updatedAt: now,
-			})
-			.where(
-				and(
-					inArray(collection.key, keys),
-					eq(collection.sourceConnectionKey, NATIVE_CONNECTION_KEY),
-					eq(collection.deleted, 0),
-				),
-			)
-			.returning();
-		if (updated.length > 0) {
-			await transaction.insert(outbox).values(
-				updated.map((row) => ({
-					entityType: "collection" as const,
-					entityKey: row.key,
-					operation: "delete" as const,
-					revision: row.revision,
-				})),
-			);
-		}
+		const current = requireCollectionRow(rows, collectionKey);
+		assertExpectedNativeCollectionRevision(current, values.expectedRevision);
+		const keys = [...collectionBranchKeys(rows, [collectionKey])];
+		const updated = await changeCollectionBranch(transaction, NATIVE_CONNECTION_KEY, keys, "delete", new Date());
+		await emitCollectionEvents(transaction, updated, "delete");
 		return updated;
 	});
+}
+
+export function restorableDeletion(current: Pick<typeof collection.$inferSelect, "deleted" | "deletedAt">) {
+	if (current.deleted !== 1) return null;
+	if (!current.deletedAt) {
+		throw new CollectionValidationError(
+			"This collection could not be restored.",
+			{
+				_form: "Reload the page and try again. If the problem continues, contact support.",
+			},
+		);
+	}
+	return current.deletedAt;
 }
 
 export async function restoreNativeCollection(
@@ -691,59 +628,16 @@ export async function restoreNativeCollection(
 ) {
 	const values = normalizeNativeCollectionRevisionInput(input);
 	return db.transaction(async (transaction) => {
-		await lockNativeCollectionMutations(transaction);
-		const rows = await transaction
-			.select()
-			.from(collection)
-			.where(eq(collection.sourceConnectionKey, NATIVE_CONNECTION_KEY))
-			.orderBy(asc(collection.key))
-			.for("update");
-		const current = rows.find(({ key }) => key === collectionKey);
-		if (!current) {
-			throw new CollectionNotFoundError(collectionKey);
-		}
-		assertExpectedNativeCollectionRevision(
-			current,
-			values.expectedRevision,
-		);
-		if (current.deleted !== 1) {
-			return { collection: current, collections: [] };
-		}
-		if (!current.deletedAt) {
-			throw new CollectionValidationError(
-				"This collection could not be restored.",
-				{
-					_form: "Reload the page and try again. If the problem continues, contact support.",
-				},
-			);
-		}
-		const parent = current.parentCollection
-			? rows.find(({ key }) => key === current.parentCollection)
-			: null;
-		const parentCollection =
-			parent && parent.deleted !== 1 ? parent.key : null;
+		const rows = await lockedNativeRows(transaction);
+		const current = requireCollectionRow(rows, collectionKey);
+		assertExpectedNativeCollectionRevision(current, values.expectedRevision);
+		const deletedAt = restorableDeletion(current);
+		if (!deletedAt) return { collection: current, collections: [] };
+		const parentCollection = restoredParent(rows, current.parentCollection);
 		const wasReparented = current.parentCollection !== parentCollection;
-		const cohortKeys = nativeCollectionRestoreCohortKeys(
-			rows,
-			collectionKey,
-			current.deletedAt,
-		);
+		const cohortKeys = collectionRestoreCohortKeys(rows, collectionKey, deletedAt);
 		const now = new Date();
-		const restored = await transaction
-			.update(collection)
-			.set({
-				deleted: 0,
-				deletedAt: null,
-				revision: sql`${collection.revision} + 1`,
-				updatedAt: now,
-			})
-			.where(
-				and(
-					inArray(collection.key, cohortKeys),
-					eq(collection.sourceConnectionKey, NATIVE_CONNECTION_KEY),
-				),
-			)
-			.returning();
+		const restored = await changeCollectionBranch(transaction, NATIVE_CONNECTION_KEY, cohortKeys, "restore", now);
 		let restoredRoot = restored.find(({ key }) => key === collectionKey)!;
 		if (wasReparented) {
 			const sortOrder = nextNativeCollectionSortOrder(
@@ -764,14 +658,7 @@ export async function restoreNativeCollection(
 			);
 			restored[restoredIndex] = restoredRoot!;
 		}
-		await transaction.insert(outbox).values(
-			restored.map((row) => ({
-				entityType: "collection" as const,
-				entityKey: row.key,
-				operation: "upsert" as const,
-				revision: row.revision,
-			})),
-		);
+		await emitCollectionEvents(transaction, restored, "upsert");
 		return { collection: restoredRoot!, collections: restored };
 	});
 }
