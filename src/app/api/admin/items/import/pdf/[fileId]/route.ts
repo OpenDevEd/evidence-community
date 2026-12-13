@@ -3,6 +3,7 @@ import { type NextRequest, NextResponse } from "next/server";
 import { getNativeFileRuntime } from "@/lib/admin/file-runtime";
 import { adminErrorResponse, requireAdminSession } from "@/lib/admin/http";
 import { readPdfImportFile } from "@/lib/admin/pdf-import-service";
+import { responseBytes } from "@/lib/response-bytes";
 
 /** One PDF of the import, for its cover and for opening it during the review. */
 export async function GET(request: NextRequest, { params }: { params: Promise<{ fileId: string }> }) {
@@ -11,7 +12,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
 	try {
 		const [{ fileId }, runtime] = await Promise.all([params, getNativeFileRuntime()]);
 		const { bytes, filename } = await readPdfImportFile(runtime.db, runtime.storage, fileId);
-		return new NextResponse(Buffer.from(bytes), {
+		return new NextResponse(responseBytes(bytes), {
 			headers: { "Cache-Control": "private, max-age=3600", "Content-Disposition": `inline; filename*=UTF-8''${encodeURIComponent(filename)}`, "Content-Type": "application/pdf" },
 		});
 	} catch (error) {

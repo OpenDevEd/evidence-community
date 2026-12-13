@@ -29,9 +29,12 @@ export class InvalidPdfError extends AdminValidationError {
 const PROCESSING_TIMEOUT_MS = 60_000;
 let turn: Promise<unknown> = Promise.resolve();
 
+const PDF_HEADER = "%PDF-";
+
 export function assertPdfHeader(bytes: Uint8Array) {
-	const headerOffset = Buffer.from(bytes).indexOf("%PDF-");
-	if (headerOffset < 0 || headerOffset > 1024) {
+	// The marker may start at offset 1024. Include enough bytes to finish it.
+	const prefix = Buffer.from(bytes.buffer, bytes.byteOffset, Math.min(bytes.byteLength, 1024 + PDF_HEADER.length));
+	if (!prefix.includes(PDF_HEADER)) {
 		throw new InvalidPdfError("Choose a valid PDF file.");
 	}
 }
@@ -55,7 +58,7 @@ export async function processPdf(bytes: Uint8Array): Promise<ProcessedPdf> {
 async function processInTurn(bytes: Uint8Array): Promise<ProcessedPdf> {
 	const { getDocument } = await import("pdfjs-dist/legacy/build/pdf.mjs");
 	const loadingTask = getDocument({
-		data: bytes.slice(),
+		data: new Uint8Array(bytes),
 		useSystemFonts: true,
 		...PDFJS_OPTIONS,
 	});

@@ -10,11 +10,14 @@ const boundary = vi.hoisted(() => ({ item: vi.fn(), config: vi.fn(), withdrawn: 
 vi.mock("@/db", () => ({ getDatabaseForConfig: async () => ({}) }));
 vi.mock("@/lib/withdrawn-record", () => ({ readWithdrawnRecord: boundary.withdrawn }));
 vi.mock("@/app/api/cache", () => ({ getCachedItemSmall: boundary.item }));
+vi.mock("@/lib/publication-share-image", () => ({ renderPublicationShareImage: vi.fn() }));
 vi.mock("@/config/library-config/server", () => ({ getLibraryConfig: boundary.config }));
 vi.mock("@/app/[locale]/lib/[key]/ServerComponent", () => ({ default: () => null }));
 vi.mock("@/app/[locale]/lib/[key]/LoadingComponent", () => ({ default: () => null }));
 
 import { generateMetadata } from "@/app/[locale]/lib/[key]/page";
+import { GET as shareImage } from "@/app/[locale]/lib/[key]/share-image/route";
+import { renderPublicationShareImage } from "@/lib/publication-share-image";
 
 const config = libraryConfigSchema.parse(maximalLibraryConfig);
 const publication = { key: "ABCDEFGH", title: "Published report", abstractNote: "Report abstract", creators: [], attachmentsData: [] };
@@ -24,6 +27,16 @@ beforeEach(() => {
  boundary.withdrawn.mockResolvedValue(null);
  boundary.config.mockResolvedValue(config);
  boundary.item.mockResolvedValue({ item: structuredClone(publication) });
+});
+
+it.each(["ordinary", "shared"])("sends just the image bytes from a slice of a larger %s buffer", async (kind) => {
+ const bytes = Buffer.from(kind === "shared" ? new SharedArrayBuffer(5) : new ArrayBuffer(5));
+ bytes.set([9, 1, 2, 3, 8]);
+ vi.mocked(renderPublicationShareImage).mockResolvedValueOnce(bytes.subarray(1, 4));
+ const response = await shareImage(new Request(config.identity.baseUrl), { params: Promise.resolve({ key: publication.key }) });
+ bytes.fill(0);
+ expect(response.headers.get("content-type")).toBe("image/png");
+ expect(new Uint8Array(await response.arrayBuffer())).toEqual(new Uint8Array([1, 2, 3]));
 });
 
 it("uses the library share image when a published report has no cover", async () => {
