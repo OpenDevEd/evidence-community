@@ -33,7 +33,7 @@ RUN npm --prefix packages/evidence-library-core run build
 RUN --mount=type=cache,target=/app/.next/cache \
 	SKIP_BUILD_TYPECHECK=${SKIP_BUILD_TYPECHECK} npm run build
 
-RUN npm run publication:worker:build
+RUN npm run build:workers
 
 FROM npm-deps-base AS prod-deps
 
@@ -112,7 +112,7 @@ COPY --chown=worker:nodejs src ./src
 COPY --chown=worker:nodejs tools ./tools
 COPY --chown=worker:nodejs drizzle.config.ts package.json tsconfig.json ./
 
-RUN npm --prefix packages/evidence-library-core run build
+RUN npm --prefix packages/evidence-library-core run build && npm run build:workers -- --activation-only
 
 ENTRYPOINT ["evidence-library-entrypoint"]
 

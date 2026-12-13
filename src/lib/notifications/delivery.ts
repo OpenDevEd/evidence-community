@@ -3,7 +3,6 @@ import { and, eq, sql } from "drizzle-orm";
 import type { LibraryServerConfig } from "@/config/library-config/schema";
 import type { Database } from "@/db/database-schema";
 import { notificationDelivery, notificationEdition, notificationSubscriber } from "@/db/schema/notifications";
-import { sendNotificationEmail } from "@/lib/nodemailer";
 import { notificationMessage } from "./message";
 
 type Subscriber = typeof notificationSubscriber.$inferSelect;
@@ -57,6 +56,7 @@ async function recordFailure(db: Database, delivery: Delivery, owned: OwnedDeliv
 }
 
 async function sendClaimedDelivery(db: Database, config: LibraryServerConfig, delivery: Delivery, owned: OwnedDelivery) {
+  const { sendNotificationEmail } = await import("@/lib/nodemailer");
   let sending = false;
   try {
     // Locking the subscriber serializes preference changes with delivery admission.

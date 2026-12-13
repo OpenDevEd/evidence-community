@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 import { LIBRARY_COMPOSE_SERVICES } from "../src/lib/deployment/library-compose-contract";
@@ -161,6 +161,17 @@ function requireNoEmptyDefaults(root: string) {
 	requireCondition(!emptyDefaults, `Compose variables have an empty default: ${emptyDefaults?.join(", ")}`);
 }
 
+function requireWorkerFiles(root: string) {
+	const commands = ["docker/entrypoint.sh", "docker/compose.library.yaml", "tests/acceptance/compose.yaml"]
+		.map((file) => readFileSync(resolve(root, file), "utf8"))
+		.join("\n");
+	const files = new Set(commands.match(/\.next\/workers\/[\w-]+\.mjs/gu));
+	files.add(".next/workers/pdf-worker.mjs");
+	for (const file of files) {
+		requireCondition(existsSync(resolve(root, file)), `Worker build is missing ${file}`);
+	}
+}
+
 function requireExpectedServices(model: ComposeModel) {
 	const services = model.services ?? {};
 	const serviceNames = Object.keys(services).sort();
@@ -299,11 +310,14 @@ function requireSearchIndexer(services: Record<string, ComposeService>) {
 		"Search indexer must wait for private Meilisearch",
 	);
 	requireCondition(
-		searchIndexer.command
-			?.at(-1)
-			?.includes("runSearchIndexer.ts --watch") &&
-			!searchIndexer.command?.at(-1)?.includes("--rebuild-if-missing"),
+		searchIndexer.command?.at(-1) ===
+			"npm run db:migrate && exec node --enable-source-maps .next/workers/runSearchIndexer.mjs --watch",
 		"Search indexer must use the durable bootstrap before watching",
+	);
+	requireCondition(
+		searchIndexer.healthcheck?.test?.join(" ") ===
+			"CMD env NODE_COMPILE_CACHE=/var/cache/community-health node .next/workers/checkSearchIndexerHealth.mjs",
+		"Search indexer must run the compiled health check",
 	);
 	requireCondition(
 		searchIndexer.healthcheck?.start_period === "1h0m0s",
@@ -376,6 +390,17 @@ function requireRuntimeService(name: string, service: ComposeService) {
 }
 
 function requireRuntimeServices(services: Record<string, ComposeService>) {
+	for (const [service, worker] of Object.entries({
+		"source-sync": "runSourceSync",
+		"source-writeback": "runSourceWriteback",
+		"publication-worker": "runPublicationWorker",
+	})) {
+		requireCondition(
+			services[service]?.command?.join(" ") ===
+				`node --enable-source-maps .next/workers/${worker}.mjs --watch`,
+			`${service} must run the compiled worker`,
+		);
+	}
 	for (const name of LIBRARY_COMPOSE_SERVICES.filter(
 		(name) => name !== "meilisearch" && name !== "redis",
 	)) {
@@ -404,9 +429,8 @@ function requirePublicationAndWeb(services: Record<string, ComposeService>) {
 		"Publication worker must wait for the search indexer",
 	);
 	requireCondition(
-		publicationWorker?.healthcheck?.test?.includes(
-			".next/publication/health.mjs",
-		),
+		publicationWorker?.healthcheck?.test?.join(" ") ===
+			"CMD env NODE_COMPILE_CACHE=/var/cache/community-health node .next/workers/checkPublicationWorkerHealth.mjs",
 		"Publication worker health check is missing",
 	);
 	requireCondition(
@@ -512,6 +536,7 @@ function requireSharedSearch(model: ComposeModel) {
 function main() {
 	const root = resolve(import.meta.dirname, "..");
 	requireNoEmptyDefaults(root);
+	requireWorkerFiles(root);
 	const libraryConfig = loadLibraryConfig(root);
 	const model = renderLibraryCompose(root, libraryConfig);
 	const { serviceNames, services } = requireExpectedServices(model);

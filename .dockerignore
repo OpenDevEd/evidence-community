@@ -6,6 +6,7 @@
 .fallow
 .next
 .vercel
+.verify
 .DS_Store
 .env*
 !.env.example

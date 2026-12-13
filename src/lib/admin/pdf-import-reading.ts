@@ -21,10 +21,8 @@ import type { PdfReading } from "./item-import-contract";
 import { previewEntries } from "./item-import-service";
 import { completeNativePdfUpload, stageNativePdfUpload } from "./native-file-service";
 import { createNativeItemDraft } from "./native-item-service";
-import { readImportPdf } from "./pdf-import";
 import { keepImportChecks } from "./import-checks";
 import { sendImportedDraft, sendingOf } from "./pdf-import-send";
-import { readPdfProperties } from "./pdf-properties";
 
 // The worker's side of the PDF import: it reads each uploaded PDF with the
 // library's AI and, once the records are imported, gives each draft its PDF.
@@ -166,7 +164,12 @@ function withFoundLicence(payload: Record<string, unknown> | null) {
 
 async function readOne(db: Database, storage: EvidenceFileStorage, config: LibraryServerConfig, file: FileRow, signal: AbortSignal | undefined): Promise<PdfReading> {
 	const [owner] = await db.select().from(pdfImport).where(eq(pdfImport.id, file.importId));
-	const bytes = await storage.downloadPrivate(file.objectPath!);
+	// Load the PDF tools and AI providers with the download, only for an actual import.
+	const [bytes, { readPdfProperties }, { readImportPdf }] = await Promise.all([
+		storage.downloadPrivate(file.objectPath!),
+		import("./pdf-properties"),
+		import("./pdf-import"),
+	]);
 	const limit = config.services.storage.maxPdfBytes;
 	if (bytes.byteLength > limit) throw new UnreadablePdfError(`This PDF is larger than the community takes (${Math.floor(limit / 1024 / 1024)} MB).`);
 	// The file is known before the AI is asked, so a PDF the library or this import already has costs no read.
