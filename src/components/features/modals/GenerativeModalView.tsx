@@ -14,7 +14,7 @@ import { AlertCircleIcon, ArrowDown01Icon, Delete02Icon, HistoryIcon, Loading03I
 import type { useStickToBottom } from "use-stick-to-bottom";
 
 import AIHeader from "../ai/AIHeader";
-import { AIMarkdown } from "../markdown/Markdown";
+import { AIMarkdown } from "../ai/ChatMarkdown";
 import { Button } from "@/components/nextui/Button";
 import FullScreenModal from "@/components/nextui/FullScreenModal";
 import { Skeleton } from "@/components/nextui/Skeleton";

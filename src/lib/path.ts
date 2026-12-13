@@ -15,6 +15,11 @@ export function normalizePathname(pathname: string): string {
 	return pathname.replace(/\/+$/, "") || "/";
 }
 
+/** Accept both the pathname next-intl gives us and a link with its locale still on it. */
+export function isLibraryListPath(pathname: string) {
+	return /^(?:\/[a-z]{2}(?:-[A-Z]{2})?)?\/lib\/?$/.test(pathname);
+}
+
 export function isAdminPath(pathname: string, locale: string): boolean {
 	const segments = normalizePathname(pathname).split("/").filter(Boolean);
 	return (

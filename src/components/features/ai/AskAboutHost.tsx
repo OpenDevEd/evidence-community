@@ -1,16 +1,13 @@
 "use client";
 
 import { useCallback, useState, type ReactNode } from "react";
-import dynamic from "next/dynamic";
+import { ChatWindow, useChatWindowVisibility } from "./ChatWindow";
 
 import { useLibraryFeature } from "@/context/LibraryConfigProvider";
 import { useSelectedModel } from "@/hooks/useSelectedModel";
 import { usePathname } from "@/i18n/routing";
 import { ADMIN_HOME_PATH } from "@/lib/runtime-routing";
 import { AskAboutConversation, AskAboutProvider, type AttachedItem } from "./AskAbout";
-
-// Every public page has this host, but few readers open the chat: its code loads with the first Ask AI.
-const ChatModal = dynamic(() => import("@/components/features/modals/ChatModal"), { ssr: false });
 
 /**
  * The full-screen chat a public page opens about a publication. The first
@@ -24,15 +21,13 @@ export function AskAboutHost({ children }: { children: ReactNode }) {
 	const isAIEnabled = useLibraryFeature("ai");
 	const { selectedModelId, setSelectedModelId } = useSelectedModel();
 	const [attached, setAttached] = useState<AttachedItem | null>(null);
-	const [opened, setOpened] = useState(false);
-	const [isOpen, setIsOpen] = useState(false);
+	const { open, opened, isOpen, onOpenChange } = useChatWindowVisibility();
 	// A conversation belongs to the model it was had with: another model starts the window again.
 	const [conversation, setConversation] = useState<{ modelId: string | null; started: boolean }>({ modelId: null, started: false });
 	const askAbout = useCallback((item: AttachedItem) => {
 		setAttached(item);
-		setOpened(true);
-		setIsOpen(true);
-	}, []);
+		open();
+	}, [open]);
 	const available = !isAdmin && isAIEnabled && Boolean(selectedModelId);
 	const hasConversation = conversation.started && conversation.modelId === selectedModelId;
 
@@ -41,10 +36,10 @@ export function AskAboutHost({ children }: { children: ReactNode }) {
 			<AskAboutConversation value={hasConversation}>
 				{children}
 				{available && opened && (
-					<ChatModal
+					<ChatWindow
 						key={selectedModelId}
 						isOpen={isOpen}
-						onOpenChange={setIsOpen}
+						onOpenChange={onOpenChange}
 						publication={attached}
 						onPublicationChange={setAttached}
 						modelId={selectedModelId}

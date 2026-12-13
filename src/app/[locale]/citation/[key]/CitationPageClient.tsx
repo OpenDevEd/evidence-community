@@ -868,7 +868,7 @@ export default function CitationPageClient({
 				<div>
 					<ItemHeader item={sourceItem} isLoading={false} />
 					<div className="mt-4">
-						<ItemTitle item={sourceItem} loadingProp={false} />
+						<ItemTitle item={sourceItem} loading={false} />
 						{sourceItem.creators &&
 							sourceItem.creators.length > 0 && (
 								<div className="flex items-center gap-2 mt-2 text-base text-black/60 dark:text-white/60">

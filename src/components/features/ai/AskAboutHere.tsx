@@ -6,7 +6,19 @@ import { useInlineChatDraftActions, useInlineChatLayout } from "@/context/Inline
 import { useLibraryFeature } from "@/context/LibraryConfigProvider";
 import { useSelectedModel } from "@/hooks/useSelectedModel";
 import { usePathname } from "@/i18n/routing";
+import { isLibraryListPath } from "@/lib/path";
 import { AskAboutProvider, useAskAbout, type AttachedItem } from "./AskAbout";
+
+/** Reader lists use a window. Only library results have a chat beside them. */
+export function useSearchChat(ownList: boolean, headless?: boolean) {
+	const { selectedModelId, setSelectedModelId } = useSelectedModel();
+	const onLibraryPage = isLibraryListPath(usePathname());
+	const canAsk = useLibraryFeature("aiSearch") && !headless && (ownList || onLibraryPage);
+	const modelId = canAsk ? selectedModelId : null;
+	const { engaged, setEngaged } = useInlineChatLayout();
+	const inline = Boolean(modelId && !ownList);
+	return { modelId, setSelectedModelId, inline, engaged: inline && engaged, setEngaged };
+}
 
 /**
  * On the library page a publication goes to the chat beside the results,
@@ -14,14 +26,10 @@ import { AskAboutProvider, useAskAbout, type AttachedItem } from "./AskAbout";
  * has no chat beside it, nor does any other page that lists records, so there
  * the page's own choice stands.
  */
-export function AskAboutHere({ ownList, children }: { ownList: boolean; children: ReactNode }) {
+export function AskAboutHere({ ownList, headless, children }: { ownList: boolean; headless?: boolean; children: ReactNode }) {
 	const fromPage = useAskAbout();
-	const { setEngaged } = useInlineChatLayout();
+	const { inline, setEngaged } = useSearchChat(ownList, headless);
 	const { setAttached } = useInlineChatDraftActions();
-	const { selectedModelId } = useSelectedModel();
-	const onLibraryPage = /^\/lib\/?$/.test(usePathname());
-	// The chat beside the results answers about the whole library, which is the AI search feature.
-	const isAISearchEnabled = useLibraryFeature("aiSearch");
 	const attach = useCallback(
 		(item: AttachedItem) => {
 			setAttached(item);
@@ -29,6 +37,5 @@ export function AskAboutHere({ ownList, children }: { ownList: boolean; children
 		},
 		[setAttached, setEngaged],
 	);
-	const beside = Boolean(fromPage && selectedModelId && isAISearchEnabled) && !ownList && onLibraryPage;
-	return <AskAboutProvider value={beside ? attach : fromPage}>{children}</AskAboutProvider>;
+	return <AskAboutProvider value={fromPage && inline ? attach : fromPage}>{children}</AskAboutProvider>;
 }

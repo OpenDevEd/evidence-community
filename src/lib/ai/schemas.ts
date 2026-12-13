@@ -27,6 +27,8 @@ export const publicationGenerationSchema = z
 	})
 	.strict();
 
+export type PublicationFeature = z.infer<typeof publicationGenerationSchema>["feature"];
+
 export const starterQuestionsSchema = z
 	.object({
 		prompt: itemKeySchema,

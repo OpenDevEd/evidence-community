@@ -46,7 +46,7 @@ export default function ItemsList({
 
 	return (
 		<ItemsContext.Provider value={props}>
-			<AskAboutHere ownList={Boolean(userData)}>
+			<AskAboutHere ownList={Boolean(userData)} headless={headless}>
 			<ResourcesView
 				contentId={contentId}
 				header={header}
@@ -55,9 +55,6 @@ export default function ItemsList({
 				{...(!userData
 					? {}
 					: {
-							params: {
-								id: userData.id,
-							},
 							countLabel: (
 								<div>
 									{props.queryParams.collectionId

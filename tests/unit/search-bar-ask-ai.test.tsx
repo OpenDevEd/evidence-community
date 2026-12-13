@@ -45,12 +45,12 @@ describe("asking the assistant from the search field", () => {
 		});
 	}
 
-	async function pressCmdEnter() {
+	async function pressEnter(metaKey = false) {
 		await act(async () => {
 			field().dispatchEvent(
 				new KeyboardEvent("keydown", {
 					key: "Enter",
-					metaKey: true,
+					metaKey,
 					bubbles: true,
 				}),
 			);
@@ -71,11 +71,62 @@ describe("asking the assistant from the search field", () => {
 		});
 
 		await type("teacher training");
-		await pressCmdEnter();
+		await pressEnter(true);
 
 		expect(onAsk.mock.calls[0]?.[0]).toBe("teacher training");
 		expect(field().value).toBe("");
 		expect(handleSearchChange).toHaveBeenLastCalledWith("");
+	});
+
+	it("preserves a new search while the chat is taking the previous question", async () => {
+		const onAsk = vi.fn((_text: string, _clear: () => void) => {});
+		await act(async () => {
+			root.render(<SearchBar handleSearchChange={vi.fn()} search="" onAsk={onAsk} />);
+		});
+		await type("teacher training");
+		await pressEnter(true);
+		await type("radio lessons");
+		await act(async () => onAsk.mock.calls[0][1]());
+		expect(field().value).toBe("radio lessons");
+	});
+
+	it("does not search for a question while the window is opening", async () => {
+		vi.useFakeTimers();
+		try {
+			const onAsk = vi.fn((_text: string, _clear: () => void) => {});
+			const search = vi.fn();
+			await act(async () => {
+				root.render(<SearchBar handleSearchChange={search} search="" onAsk={onAsk} />);
+			});
+			await type("teacher training");
+			await pressEnter(true);
+			await act(async () => { vi.advanceTimersByTime(1000); });
+			expect(search).not.toHaveBeenCalled();
+			expect(field().value).toBe("teacher training");
+			await act(async () => onAsk.mock.calls[0][1]());
+			expect(field().value).toBe("");
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("still searches on Enter when a busy chat leaves the question in the field", async () => {
+		vi.useFakeTimers();
+		try {
+			const search = vi.fn();
+			await act(async () => {
+				root.render(<SearchBar handleSearchChange={search} search="" onAsk={vi.fn()} />);
+			});
+			await type("teacher training");
+			await pressEnter(true);
+			await act(async () => { vi.advanceTimersByTime(1000); });
+			expect(search).not.toHaveBeenCalled();
+			await pressEnter();
+			await pressEnter();
+			expect(search.mock.calls).toEqual([["teacher training"]]);
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it("does nothing special for Enter on its own", async () => {
@@ -91,11 +142,7 @@ describe("asking the assistant from the search field", () => {
 		});
 
 		await type("teacher training");
-		await act(async () => {
-			field().dispatchEvent(
-				new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
-			);
-		});
+		await pressEnter();
 
 		expect(onAsk).not.toHaveBeenCalled();
 		expect(field().value).toBe("teacher training");
@@ -149,11 +196,7 @@ describe("asking the assistant from the search field", () => {
 		expect(onTyped).toHaveBeenLastCalledWith("teacher training");
 		expect(handleSearchChange).not.toHaveBeenCalled();
 
-		await act(async () => {
-			field().dispatchEvent(
-				new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
-			);
-		});
+		await pressEnter();
 		expect(handleSearchChange).toHaveBeenCalledWith("teacher training");
 		expect(onTyped).toHaveBeenLastCalledWith(null);
 	});

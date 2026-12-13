@@ -305,6 +305,7 @@ describe("the screens the check reads", () => {
 				"src/components/features/modals/GenerativeModal.tsx",
 				"src/components/features/newlib/AiWrapper.tsx",
 				"src/components/pages/EvidenceLibrary.tsx",
+				"src/components/features/resources/ContentInteractions.tsx",
 				"src/hooks/useAIStream.ts",
 			]),
 		);

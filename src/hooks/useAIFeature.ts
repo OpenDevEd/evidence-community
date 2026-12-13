@@ -1,25 +1,24 @@
 import { useDisclosure } from "@nextui-org/react";
 import useAIStream from "./useAIStream";
-import { ItemGetResponse } from "@/app/api/item/types";
+import type { PublicationFeature } from "@/lib/ai/schemas";
 
 type AIFeature = {
-    key: "summarize" | "explain";
+    key: PublicationFeature;
     isOpen: boolean;
     onOpenChange: () => void;
     response: string;
     error: Error | undefined;
     isLoading: boolean;
-    stream: (key: string, options: any) => void;
     setCompletion: (completion: string) => void;
     onPress: () => void;
     retry: () => void;
 };
 
 export function useAIFeature(
-    key: "summarize" | "explain",
+    key: PublicationFeature,
     id: string,
     updateHistory: (prompt: string, completion: string, id: string) => void,
-    item: ItemGetResponse | undefined,
+    itemKey: string,
     modelId: string | null,
 ): AIFeature {
     const { isOpen, onOpenChange } = useDisclosure();
@@ -35,7 +34,7 @@ export function useAIFeature(
         id,
     );
 
-    const retry = () => stream(item?.item?.key ?? "", {body: {feature: key, modelId}});
+    const retry = () => stream(itemKey, {body: {feature: key, modelId}});
     const onPress = () => {
         onOpenChange();
         retry();
@@ -48,7 +47,6 @@ export function useAIFeature(
         response,
         error,
         isLoading,
-        stream,
         setCompletion,
         onPress,
         retry,

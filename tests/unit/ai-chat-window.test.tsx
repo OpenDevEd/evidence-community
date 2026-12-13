@@ -3,6 +3,7 @@
 import { act, createRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { normalizeLibrarySearchContext } from "@/lib/search-context";
 
 vi.mock("server-only", () => ({}));
 vi.mock("next-intl", () => ({
@@ -226,19 +227,41 @@ describe("the full-screen chat window", () => {
 
 	// The page opens the window and hands over the question in the same
 	// click, so nothing has to watch for a question arriving later.
-	it("asks a question the page hands to it", async () => {
+	it("keeps the collection and filters but does not search for the question the page hands to it", async () => {
 		const window = createRef<ChatWindowHandle>();
-		await render({ ref: window });
+		const searchContext = normalizeLibrarySearchContext({
+			search: "Which countries were studied?",
+			readerList: { userId: "reader", collectionId: "saved" },
+			range: "2020-2025",
+		});
+		await render({ ref: window, searchContext });
 		expect(asked).toHaveLength(0);
 
 		await act(async () => {
-			window.current?.ask("Which countries were studied?");
+			window.current?.ask(searchContext.search);
 		});
 
 		expect(asked).toHaveLength(1);
+		const filters = { search: "", range: searchContext.range, readerList: searchContext.readerList };
+		expect(asked[0]).toMatchObject({
+			searchContext: filters,
+			messages: expect.arrayContaining([expect.objectContaining({
+				parts: expect.arrayContaining([expect.objectContaining({
+					type: "data-requestContext",
+					data: expect.objectContaining({ searchContext: expect.objectContaining(filters) }),
+				})]),
+			})]),
+		});
 		expect(document.body.textContent).toContain(
 			"Which countries were studied?",
 		);
+	});
+
+	it("keeps the actual search for a question typed inside the window", async () => {
+		const searchContext = normalizeLibrarySearchContext({ search: "teacher training" });
+		await render({ searchContext });
+		await ask("Which countries were studied?");
+		expect(asked[0]).toMatchObject({ searchContext: { search: searchContext.search } });
 	});
 
 	// The AI service runs two questions at once and mixes the answers, so a

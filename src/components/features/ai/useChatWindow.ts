@@ -6,7 +6,6 @@ import { useStickToBottom } from "use-stick-to-bottom";
 
 import { bucketEntriesFromMessages, openAccessFromMessages } from "@/lib/ai/context-bucket";
 import { isAnswering } from "@/lib/ai/chat-request";
-import { withLatestRequestContext } from "@/lib/ai/chat-messages";
 import type { ResearchUIMessage } from "@/lib/ai/agent";
 import type { AIModelId } from "@/lib/ai/models";
 import type { LibrarySearchContext } from "@/lib/search-context";
@@ -18,12 +17,10 @@ import {
 	useChatFailure,
 	useChatMode,
 	useScreeningControls,
-	useSendWithContext,
 	useTranscriptExport,
-	useCurrentRequestContext,
 } from "./useChatActions";
 import { useTranslations } from "next-intl";
-import { useChatWindowSession } from "./useChatWindowSession";
+import { useChatWindowSession } from "./useChatSession";
 import type { AttachedItem } from "./AskAbout";
 
 /** Keeps the newest message in view, and fades the edges while scrolling. */
@@ -71,26 +68,23 @@ function useChatConversation({
 	const [own, setOwn] = useState<AttachedItem | null>(() => publication ?? null);
 	const attached = onPublicationChange ? (publication ?? null) : own;
 	const setAttached = onPublicationChange ?? setOwn;
-	const publicationKey = attached?.key;
 	const {
 		chat,
 		messages,
-		sendMessage,
+		sendMessageWithContext,
 		error,
 		status,
-		regenerate,
+		reload,
 		setMessages,
 		clearError,
 	} = useChatWindowSession({
 		// The attached publication shows as a chip, so the greeting does not name it.
 		greeting: useTranslations("ai")("askMeAnythingPublications"),
-		itemKey: publicationKey,
+		attached,
 		mode,
 		modelId,
 		searchContext,
 	});
-
-	const currentRequestContext = useCurrentRequestContext(attached, searchContext);
 
 	const resetChat = useCallback(() => {
 		clearError();
@@ -98,28 +92,6 @@ function useChatConversation({
 		onConversationStateChange?.(false);
 	}, [clearError, onConversationStateChange, setMessages]);
 
-	// Retrying re-sends the last question, so it carries the context the
-	// reader is looking at now rather than the one they had before.
-	const reload = useCallback(() => {
-		setMessages((currentMessages) =>
-			withLatestRequestContext(currentMessages, currentRequestContext()),
-		);
-
-		return regenerate();
-	}, [currentRequestContext, regenerate, setMessages]);
-
-	const sendWithContext = useSendWithContext({
-		currentRequestContext,
-		messages,
-		sendMessage,
-	});
-	const sendMessageWithContext = useCallback(
-		(question: string) => {
-			onConversationStateChange?.(true);
-			return sendWithContext(question);
-		},
-		[onConversationStateChange, sendWithContext],
-	);
 
 	return {
 		appendMessage: useAppendMessage(setMessages),
@@ -206,17 +178,18 @@ export function useChatWindow({
 	 * is asked because two quick clicks both happen before the window is
 	 * drawn again, so the state from the last drawing is already out of date.
 	 */
-	const ask = (question: string) => {
+	const ask = (question: string, from: "search" | "composer") => {
 		const asked = question.trim();
 		if (!asked) return false;
 		if (screening.isMutating || isAnswering(conversation.chat.status)) {
 			return false;
 		}
-		conversation.sendMessageWithContext(asked);
+		onConversationStateChange?.(true);
+		conversation.sendMessageWithContext(asked, from);
 
 		return true;
 	};
-	const composer = useChatComposer({ isBusy, onSend: ask });
+	const composer = useChatComposer({ isBusy, onSend: text => ask(text, "composer") });
 	// Page links work for every publication the conversation has read, attached or found, as in the chat beside the results.
 	const publications = useBucketPublications(
 		bucketEntriesFromMessages(conversation.messages),
@@ -229,7 +202,7 @@ export function useChatWindow({
 		...screening,
 		...composer,
 		...scrolling,
-		ask,
+		ask: (text: string) => ask(text, "search"),
 		getTranscriptContent: useTranscriptExport({
 			messages: conversation.messages,
 			modelId,

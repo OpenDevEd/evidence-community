@@ -15,6 +15,7 @@ import { Link, useRouter } from "@/i18n/routing";
 import { Input } from "@/components/nextui/Input";
 import { AskAIButton } from "@/components/features/ai/AskAIButton";
 import { handOverQuestion } from "@/components/features/ai/handed-over-question";
+import { isLibraryListPath } from "@/lib/path";
 import { useInlineChatLayout } from "@/context/InlineChatLayout";
 import PageContainer from "@/components/layout/PageContainer";
 import { Button } from "@/components/nextui/Button";
@@ -1420,9 +1421,6 @@ type Props = { name: string; siteUrl: string; today: string; about: HomeContent;
  * Everything the library wrote and the page's structure render at once; the parts built from the library's figures
  * stream in behind their own boundaries as the data arrives, each in a box that already has its final size.
  */
-/** The library list, with or without a locale prefix or filters; a record's own page (/lib/<key>) is not it. */
-const LIBRARY_LIST_PATH = /^(?:\/[a-z]{2}(?:-[A-Z]{2})?)?\/lib\/?$/;
-
 /**
  * A link from here to the library list opens the list itself, so it closes the chat beside the list if a question
  * left it open. The questions that ask the library (marked data-asks-library) keep it open.
@@ -1433,7 +1431,7 @@ function useCloseChatForListLinks() {
 		const link = (event.target as Element).closest<HTMLAnchorElement>("a[href]");
 		if (!link || link.hasAttribute("data-asks-library")) return;
 		const { origin, pathname } = new URL(link.href);
-		if (origin === window.location.origin && LIBRARY_LIST_PATH.test(pathname)) setEngaged(false);
+		if (origin === window.location.origin && isLibraryListPath(pathname)) setEngaged(false);
 	};
 }
 
