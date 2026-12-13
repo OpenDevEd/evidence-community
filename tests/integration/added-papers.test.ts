@@ -23,9 +23,9 @@ import { openAlexWorkOf } from "@/lib/admin/library-query-service";
 import { runSubmissionStatusCycle } from "@/lib/admin/submission-status";
 import { submissionStatusDelivery } from "@/db/schema/source";
 import { ADDED_PAPERS_SOURCE_CONNECTION_KEY } from "@/lib/admin/constants";
-import { REPORTS_PATH, type OpenscholarReport } from "@/lib/openscholar-service";
+import { REPORTS_PATH, type LiveOpenscholarReport, type OpenscholarReport } from "@/lib/openscholar-service";
 import { AdminValidationError } from "@/lib/admin/errors";
-import { createNativeItemDraft, publishItemDraft, unpublishNativeItem } from "@/lib/admin/native-item-service";
+import { createNativeItemDraft, openItemDraft, publishItemDraft, unpublishNativeItem } from "@/lib/admin/native-item-service";
 import { approveItemReview, correctItemReview, resolveItemReview, submitItemReview } from "@/lib/admin/review-service";
 import { syncOpenAlexSource } from "@/lib/source-ingestion/openalex/sync";
 import { syncAddedPapers } from "@/lib/source-ingestion/added/sync";
@@ -748,7 +748,7 @@ it("adds an Openscholar Report from Openscholar alone, and its sync follows a co
 });
 
 /** A report as Openscholar answers for it while it is live. */
-const liveReport = (doi: string, key: string): OpenscholarReport => ({
+const liveReport = (doi: string, key: string): LiveOpenscholarReport => ({
 	state: "live", key, doi, version: "2026-11-10T08:00:00.000Z", title: "Mulch and school gardens", subtitle: "", type: "report", language: "en", date: "2026-11-10",
 	licence: "CC BY 4.0", abstract: "We measure infiltration.", authors: [{ name: "Chikondi Banda", orcid: null, affiliations: [] }], keywords: ["mulch"], topics: [], series: "Openscholar Reports",
 	pageUrl: `https://openscholar.test/papers/${key}`, pdfUrl: `https://openscholar.test/papers/${key}/report.pdf`,
@@ -767,12 +767,113 @@ async function collectionSource(db: Database, storage: MemoryFileStorage) {
 
 const publicWithDoi = async (db: Database, doi: string) => (await db.select({ key: item.key }).from(item).where(and(eq(item.DOI, doi), eq(item.deleted, 0)))).map((row) => row.key);
 
+it("leaves an editor's unpublished report down when a missing PDF returns, without blocking other reports", async () => {
+	await withIsolatedPublicationDatabase(async (db) => {
+		vi.mocked(transport).mockReset().mockImplementation(async () => new TransportResponse(await createPdf("Mulch and school gardens")));
+		const storage = new MemoryFileStorage();
+		const doi = "10.53832/openscholar-r.r100031";
+		const other = "10.53832/openscholar-r.r100032";
+		const report = liveReport(doi, "R100031");
+		const sibling = liveReport(other, "R100032");
+		const reports = new Map([[doi, report], [other, sibling]]);
+		const world = services([], {}, reports);
+		const { results } = await addPapers(db, storage, config, { requestId: "r-restore-pdf", publish: true, actor: owner, papers: [{ doi }, { doi: other }] }, world.lookup);
+		const key = results[0]!.itemKey!;
+		await sync(db, world.fetch, storage);
+		expect(storage.publicFiles.size).toBe(4);
+
+		// The source takes the PDF down before the editor unpublishes the record.
+		reports.set(doi, { ...report, pdfUrl: null });
+		await sync(db, world.fetch, storage);
+		await unpublishNativeItem(db, key);
+		reports.set(doi, report);
+		reports.set(other, { ...sibling, title: "A correction to the other paper", version: "2026-11-15T08:00:00.000Z" });
+		vi.mocked(transport).mockClear();
+
+		await sync(db, world.fetch, storage);
+		expect((await record(db, key))?.deleted).toBe(1);
+		expect(await record(db, results[1]!.itemKey!)).toMatchObject({ title: "A correction to the other paper", deleted: 0 });
+		expect(transport).not.toHaveBeenCalled();
+		expect(storage.publicFiles.size).toBe(2);
+	});
+});
+
+it("respects an editor unpublishing a report during its first PDF download and cleans up the staged file", async () => {
+	await withIsolatedPublicationDatabase(async (db) => {
+		const storage = new MemoryFileStorage();
+		const doi = "10.53832/openscholar-r.r100033";
+		const report = {
+			...liveReport(doi, "R100033"),
+			supplements: [{ id: "data", title: "Data", description: "", url: "https://openscholar.test/data" }],
+		};
+		const world = services([], {}, new Map([[doi, report]]));
+		const { results } = await addPapers(db, storage, config, { requestId: "r-pdf-race", publish: true, actor: owner, papers: [{ doi }] }, world.lookup);
+		const key = results[0]!.itemKey!;
+		vi.mocked(transport).mockReset().mockImplementationOnce(async () => {
+			await unpublishNativeItem(db, key);
+			return new TransportResponse(await createPdf("Mulch and school gardens"));
+		});
+
+		await sync(db, world.fetch, storage);
+		await sync(db, world.fetch, storage);
+		expect(transport).toHaveBeenCalledTimes(1);
+		expect((await record(db, key))?.deleted).toBe(1);
+		expect(await db.select().from(item).where(eq(item.parentItem, key))).toHaveLength(0);
+		expect(await db.select().from(itemFilePublication)).toHaveLength(0);
+		expect(storage.publicFiles.size).toBe(0);
+
+		// The source already reserved both keys. Restoring the parent still needs to create both items.
+		await openItemDraft(db, key);
+		await publishItemDraft(db, key);
+		vi.mocked(transport).mockImplementation(async () => new TransportResponse(await createPdf("Mulch and school gardens")));
+		await sync(db, world.fetch, storage);
+		await sync(db, world.fetch, storage);
+		expect(transport).toHaveBeenCalledTimes(2);
+		expect((await record(db, key))?.deleted).toBe(0);
+		const children = await db.select({ deleted: item.deleted, url: item.url }).from(item).where(eq(item.parentItem, key));
+		expect(children).toHaveLength(2);
+		expect(children.every((child) => child.deleted === 0)).toBe(true);
+		expect(children).toContainEqual({ deleted: 0, url: report.supplements[0]!.url });
+		expect(storage.publicFiles.size).toBe(2);
+	});
+});
+
+it("keeps a shared report unpublished when the collection sees a returning PDF and a new supplement", async () => {
+	await withIsolatedPublicationDatabase(async (db) => {
+		const storage = new MemoryFileStorage();
+		const doi = "10.53832/openscholar-r.r100034";
+		const report = liveReport(doi, "R100034");
+		const reports = new Map<string, OpenscholarReport>([[doi, { ...report, pdfUrl: null }]]);
+		const world = services([], {}, reports);
+		const { results } = await addPapers(db, storage, config, { requestId: "r-shared", publish: true, actor: owner, papers: [{ doi }] }, world.lookup);
+		const key = results[0]!.itemKey!;
+		const collection = await collectionSource(db, storage);
+		await sync(db, world.fetch, storage);
+		await collection.hold([doi], reports);
+		expect(await publicWithDoi(db, doi)).toEqual([key]);
+		expect(await db.select().from(itemSourceLink).where(eq(itemSourceLink.itemKey, key))).toHaveLength(2);
+		await unpublishNativeItem(db, key);
+		reports.set(doi, {
+			...report,
+			supplements: [{ id: "data", title: "Data", description: "", url: "https://openscholar.test/data" }],
+		});
+		vi.mocked(transport).mockReset();
+		await collection.hold([doi], reports);
+		await sync(db, world.fetch, storage);
+		expect(transport).not.toHaveBeenCalled();
+		expect((await record(db, key))?.deleted).toBe(1);
+		expect(await publicWithDoi(db, doi)).toEqual([]);
+		expect(await db.select().from(item).where(eq(item.parentItem, key))).toHaveLength(0);
+		expect(storage.publicFiles.size).toBe(0);
+	});
+});
+
 it("takes down a report no source follows any more once Openscholar withdraws it, stored PDF and all", async () => {
 	await withIsolatedPublicationDatabase(async (db) => {
 		vi.mocked(transport).mockReset().mockImplementation(async () => new TransportResponse(await createPdf("Mulch and school gardens")));
 		const storage = new MemoryFileStorage();
 		const doi = "10.53832/openscholar-r.r100035";
-		const reports = new Map([[doi, liveReport(doi, "R100035")]]);
+		const reports = new Map<string, OpenscholarReport>([[doi, liveReport(doi, "R100035")]]);
 		const world = services([], {}, reports);
 		const collection = await collectionSource(db, storage);
 		await collection.hold([doi], reports);

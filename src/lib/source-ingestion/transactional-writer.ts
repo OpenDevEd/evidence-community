@@ -2,7 +2,7 @@ import { updateOpenAlexReferences } from "./openalex/references";
 import { readOpenAccess } from "@/lib/search-index/open-access";
 import { isOpenAlexWorkProvider, OPENALEX_WORK_PROVIDERS } from "@/lib/source-providers";
 import { itemSourceValue, sourceTopicAssignment } from "@/db/schema/topics";
-import { sourceOverridesByItem } from "@/lib/admin/source-fields";
+import { keptUnpublished, sourceOverridesByItem } from "@/lib/admin/source-fields";
 import { importedTopics, effectiveSourceTopics } from "@/lib/topics/assignments";
 import { institutionCountry } from "@/db/schema/tables/institutionCountry";
 import { reindexAuthorsAt } from "@/lib/admin/institution-countries";
@@ -1677,23 +1677,22 @@ export async function writeSourceIngestionBatch(db: Database, input: unknown) {
 					sourceConnectionKey: batch.sourceConnectionKey, sourceVersion: record.remoteVersion, fetchedAt: batch.fetchedAt})),
 			};
 		});
+		const unpublished = (key: string) => keptUnpublished(existingItemByKey.get(key), overridesByItem.get(key)?.deleted);
 		const changedItemUpserts = currentItemUpserts.filter((record) => {
 			const key = itemKeys.get(record.sourceRecordKey)!;
+			// The editor may have unpublished the parent while we were downloading a file.
+			const state = effectiveItemStateByRecordKey.get(record.sourceRecordKey)!;
+			if (state.parentItem && unpublished(state.parentItem)) return false;
 			const existing = existingItemByKey.get(key);
 			if (!existing) return true;
 			if (existing.deleted === 1) {
-				return (
-					(openAlexWorks || existing.sourceConnectionKey === batch.sourceConnectionKey) && !overridesByItem.get(key)?.deleted
-				);
+				return (openAlexWorks || existing.sourceConnectionKey === batch.sourceConnectionKey) && !unpublished(key);
 			}
 			const sourceChanged = sourceSnapshotChanged(
 				snapshotByItemKey.get(key),
 				record,
 				batch.mappingProfileVersion,
 			);
-			const state = effectiveItemStateByRecordKey.get(
-				record.sourceRecordKey,
-			)!;
 			const publicationChanged = managedPublicationChanged(
 				mayManageFile(record),
 				record,

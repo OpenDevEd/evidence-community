@@ -4,32 +4,16 @@ import type { LiveOpenscholarReport } from "@/lib/openscholar-service";
 import { REPORT_SUPPLEMENT_TAG } from "@/lib/attachment-visibility";
 
 import type { JsonValue } from "../batch-schema";
+import { reportPdfRecordKey, reportSupplementRecordKey } from "./record-keys";
 
 /** A live report as a record's payload, as a DOI lookup's item becomes one. */
 export const reportPayload = (report: LiveOpenscholarReport) => importPayloadFromZoteroItem(reportZoteroItem(report));
 
 /**
- * The source record a report's PDF is, under its report's: the file stays on Openscholar, at an address that lasts.
- * Its key starts as a DOI record's does, so an OpenAlex scan leaves it alone as it leaves those; no DOI starts "pdf:",
- * so it is never read as one.
- */
-export const PDF_RECORD = "doi:pdf:";
-export const reportPdfRecordKey = (doi: string) => `${PDF_RECORD}${doi}`;
-/**
- * The source record each of a report's supplements is, under its report's: a file that stays on Openscholar, or a link
- * elsewhere, opened where it is and never downloaded here, since a supplement can be far larger than a PDF. Its key
- * starts as a DOI record's does, for the same reason as a PDF's.
- */
-export const SUPPLEMENT_RECORD = "doi:supplement:";
-export const reportSupplementRecordKey = (doi: string, id: string) => `${SUPPLEMENT_RECORD}${doi}:${id}`;
-/** The start every supplement record of one report's key has. */
-export const reportSupplementsPrefix = (doi: string) => `${SUPPLEMENT_RECORD}${doi}:`;
-
-/**
  * A report's record and its PDF as a source writes them: the record under `recordKey`, the PDF linked from
  * Openscholar. `version` is when the report's details were last set, so a corrected report replaces the one held.
  */
-export function reportSourceItems(report: LiveOpenscholarReport, recordKey: string) {
+export function reportSourceItems(report: LiveOpenscholarReport, recordKey: string, includeFiles = true) {
 	const { collections: _collections, parentItem: _parentItem, ...payload } = reportPayload(report) as Record<string, JsonValue>;
 	const modifiedAt = new Date(report.version);
 	const record = {
@@ -40,6 +24,7 @@ export function reportSourceItems(report: LiveOpenscholarReport, recordKey: stri
 		metadata: payload,
 		sourceDates: Number.isNaN(modifiedAt.getTime()) ? null : { addedAt: null, modifiedAt },
 	};
+	if (!includeFiles) return [record];
 	// Each supplement, linked from where it is kept.
 	const supplements = (report.supplements ?? []).map((supplement) => ({
 		operation: "upsert" as const,

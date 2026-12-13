@@ -18,7 +18,7 @@ import {
 	MAX_SOURCE_RECORD_ISSUE_MESSAGE_LENGTH,
 	type SourceItemUpsert,
 } from "../batch-schema";
-import { PDF_RECORD } from "../openscholar/report-record";
+import { PDF_RECORD } from "../openscholar/record-keys";
 import { PdfNotFound, downloadPaperPdf, pdfSearchMemory, pdfSearchQueue } from "./pdf-download";
 
 /** The address a record's PDF came from: an OpenAlex location's, or an Openscholar Report's own (report-record.ts). */

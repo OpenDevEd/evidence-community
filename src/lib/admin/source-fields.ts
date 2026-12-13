@@ -107,6 +107,11 @@ export async function publishSourceFieldOverrides(db: DatabaseTransaction, itemK
   }
 }
 
+/** A source can bring back a record it removed, but not one an editor unpublished. */
+export function keptUnpublished(item: {deleted: number | null} | undefined, deletedOverride: unknown) {
+  return item?.deleted === 1 && Boolean(deletedOverride);
+}
+
 export async function sourceOverridesByItem(db: Reader, keys: string[]) {
   const result = new Map<string, Record<string, unknown>>();
   if (!keys.length) return result;

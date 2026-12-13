@@ -21,6 +21,7 @@ import {
 	createNativeItemDraft,
 	discardItemDraft,
 	publishItemDraft,
+	unpublishNativeItem,
 } from "@/lib/admin/native-item-service";
 import { completeNativePdfUpload, stageNativePdfUpload } from "@/lib/admin/native-file-service";
 import { approveItemReview, submitItemReview } from "@/lib/admin/review-service";
@@ -391,6 +392,35 @@ it("imports a work whose title is too long for a btree index entry", async () =>
 		expect(await db.select().from(item).where(eq(item.sourceRecordKey, "W2"))).toHaveLength(1);
 	});
 }, 120_000);
+
+it("keeps an OpenAlex work unpublished if its editor removes it during the PDF stage", async () => {
+	await withIsolatedPublicationDatabase(async (db) => {
+		const [connection] = await db.insert(sourceConnection).values({
+			key: "oa-editor", provider: "openalex", scopeKind: "query", config: { ...settings, downloadPdfs: true },
+		}).returning();
+		const results = [1, 2].map((id) => ({
+			...work(id),
+			best_oa_location: { is_oa: true, pdf_url: `https://example.org/W${id}.pdf`, license: "cc-by" },
+		}));
+		const processor = Object.assign(
+			async (record: SourceItemUpsert) => {
+				if (record.parentSourceRecordKey === "W1") {
+					const [parent] = await db.select().from(item).where(eq(item.sourceRecordKey, "W1"));
+					await unpublishNativeItem(db, parent!.key);
+				}
+				return record;
+			},
+			{ reuse: async (record: SourceItemUpsert) => record, flushCleanup: async () => {} },
+		);
+		await syncOpenAlexSource(
+			{ database: db, sourceConnection: connection!, credentialResolver: async () => "test-key", heartbeat: async () => {} },
+			{ attachmentProcessor: processor, fetch: worksOnly(async () => Response.json({ meta: { count: 2, next_cursor: null }, results })) },
+		);
+		const rows = await db.select({ record: item.sourceRecordKey, deleted: item.deleted }).from(item);
+		expect(rows.filter((row) => row.deleted === 0).map((row) => row.record).sort()).toEqual(["W2", "W2:pdf"]);
+		expect(rows).toContainEqual({ record: "W1", deleted: 1 });
+	});
+});
 
 it("processes up to 48 PDFs at once, four per host, and writes a large page in order, in parts under the batch limit", async () => {
 	await withIsolatedPublicationDatabase(async (db) => {

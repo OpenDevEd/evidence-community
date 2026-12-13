@@ -6,7 +6,8 @@ import { item } from "@/db/schema/tables/item";
 import { itemFieldOverride } from "@/db/schema/topics";
 import { NATIVE_SOURCE_CONNECTION_KEY } from "@/lib/admin/constants";
 import { unpublishNativeItemWithOutcome } from "@/lib/admin/native-item-service";
-import { reportsByDoi, type OpenScholarService, type OpenscholarReport } from "@/lib/openscholar-service";
+import { keptUnpublished } from "@/lib/admin/source-fields";
+import { reportsByDoi, type LiveOpenscholarReport, type OpenScholarService, type OpenscholarReport } from "@/lib/openscholar-service";
 
 import type { SourceAdapterContext } from "../adapter";
 import type { JsonValue } from "../batch-schema";
@@ -20,7 +21,8 @@ import { locateInstitutions } from "../openalex/institution-locations";
 import { inUnchangedSource, withdrawSourceRecords } from "../openalex/reconciliation";
 import { writeChunks, type OpenAlexSourceOptions } from "../openalex/sync";
 import { writeSourceIngestionBatch } from "../transactional-writer";
-import { PDF_RECORD, SUPPLEMENT_RECORD, reportPdfRecordKey, reportSourceItems, reportSupplementRecordKey, reportSupplementsPrefix } from "./report-record";
+import { PDF_RECORD, SUPPLEMENT_RECORD, reportPdfRecordKey, reportSupplementRecordKey, reportSupplementsPrefix } from "./record-keys";
+import { reportSourceItems } from "./report-record";
 
 /** The source's configuration and cursor as this sync read them: a change it writes holds only while they stand. */
 export const asRead = (context: SourceAdapterContext) => ({
@@ -32,7 +34,19 @@ export const asRead = (context: SourceAdapterContext) => ({
 
 /** A report this source holds or is about to: the key its record has in the source, and its record once it has one. */
 export type HeldReport = { recordKey: string; itemKey?: string; report: OpenscholarReport };
+type LiveHeldReport = HeldReport & { report: LiveOpenscholarReport };
 
+/** Skip downloads for unpublished parents. The writer checks again under the item locks. */
+async function unpublishedParents(context: SourceAdapterContext, batch: readonly LiveHeldReport[]) {
+	const keys = batch.flatMap(({ itemKey, report }) => itemKey && (report.pdfUrl || report.supplements?.length) ? [itemKey] : []);
+	if (!keys.length) return new Set<string>();
+	const rows = await context.database
+		.select({ key: item.key, deleted: item.deleted, override: itemFieldOverride.value })
+		.from(itemFieldOverride)
+		.innerJoin(item, eq(item.key, itemFieldOverride.itemKey))
+		.where(and(eq(itemFieldOverride.field, "deleted"), inArray(itemFieldOverride.itemKey, keys)));
+	return new Set(rows.filter((row) => keptUnpublished(row, row.override)).map((row) => row.key));
+}
 
 /**
  * Keeps a source's Openscholar Reports as Openscholar has them now (OpenDevEd/new-el#814). A live report is written as
@@ -48,12 +62,15 @@ export async function keepReports(context: SourceAdapterContext, held: readonly 
 	// Every runtime gives a source one (runtime.ts).
 	const pdfs = options.attachmentProcessor;
 	if (!pdfs) throw new Error("A source that holds Openscholar Reports needs the PDF stage to host their PDFs");
-	const live = held.filter(({ report }) => report.state === "live");
+	const live = held.filter((row): row is LiveHeldReport => row.report.state === "live");
 	let placed = false;
 	try {
 		for (let at = 0; at < live.length; at += REPORTS_PER_BATCH) {
 			const batch = live.slice(at, at + REPORTS_PER_BATCH);
-			const items = batch.flatMap(({ recordKey, report }) => (report.state === "live" ? reportSourceItems(report, recordKey) : [])).map((record) => itemUpsertSchema.parse(record));
+			const unpublished = await unpublishedParents(context, batch);
+			const items = batch.flatMap(({ recordKey, itemKey, report }) =>
+				reportSourceItems(report, recordKey, !itemKey || !unpublished.has(itemKey)),
+			).map((record) => itemUpsertSchema.parse(record));
 			// A report's PDF is hosted here; its supplements stay linked from Openscholar.
 			await mapWithConcurrency(items.flatMap((record, index) => (record.file && record.sourceRecordKey.startsWith(PDF_RECORD) ? [index] : [])), PDFS_AT_ONCE, async (index) => {
 				await context.heartbeat();
@@ -62,7 +79,7 @@ export async function keepReports(context: SourceAdapterContext, held: readonly 
 			// A PDF carries its text, so a batch is split by its size, as a scan's page is; the institutions its reports'
 			// affiliations name go with it.
 			const chunks = writeChunks(items);
-			const facts = chunkValues(reportInstitutionFacts(batch.flatMap(({ report }) => (report.state === "live" ? [report] : []))), MAX_INSTITUTION_FACTS);
+			const facts = chunkValues(reportInstitutionFacts(batch.map(({ report }) => report)), MAX_INSTITUTION_FACTS);
 			for (let at = 0; at < Math.max(chunks.length, facts.length); at++) await writeReports(context, chunks[at] ?? [], facts[at] ?? []);
 			placed ||= facts.length > 0;
 		}
@@ -221,8 +238,8 @@ export async function reportSupplementItems(context: SourceAdapterContext, dois:
  * Takes down the supplements of live reports Openscholar no longer offers this community: one its author removed, or
  * a file once the report's files are held back. Withdrawn as a scan withdraws a work, so it comes back if offered again.
  */
-async function dropLeftSupplements(context: SourceAdapterContext, live: readonly HeldReport[]) {
-	const offered = new Set(live.flatMap(({ report }) => (report.state === "live" ? (report.supplements ?? []).map((supplement) => reportSupplementRecordKey(report.doi, supplement.id)) : [])));
+async function dropLeftSupplements(context: SourceAdapterContext, live: readonly LiveHeldReport[]) {
+	const offered = new Set(live.flatMap(({ report }) => (report.supplements ?? []).map((supplement) => reportSupplementRecordKey(report.doi, supplement.id))));
 	// Under the report's record, whichever source brought them: a supplement another source added is the report's too.
 	const parents = [...new Set([...live.flatMap(({ itemKey }) => (itemKey ? [itemKey] : [])), ...(await heldParents(context, live.filter(({ itemKey }) => !itemKey).map(({ recordKey }) => recordKey)))])];
 	const left = (await reportChildren(context.database, parents, SUPPLEMENT_RECORD)).filter((child) => !offered.has(child.recordKey)).map((child) => child.key);
@@ -244,8 +261,8 @@ const LEFT_NOTE = "This edited supplement's report no longer offers it on Opensc
  * community. Its hosted copy is deleted and its record withdrawn as a withdrawn report's is, so it comes back when
  * Openscholar offers it again.
  */
-async function withholdReportPdfs(context: SourceAdapterContext, live: readonly HeldReport[]) {
-	const withheld = live.filter(({ report }) => report.state === "live" && !report.pdfUrl);
+async function withholdReportPdfs(context: SourceAdapterContext, live: readonly LiveHeldReport[]) {
+	const withheld = live.filter(({ report }) => !report.pdfUrl);
 	// A report this source took up in this sync has its record only now, maybe one another source made first.
 	const fresh = withheld.filter(({ itemKey }) => !itemKey).map(({ recordKey }) => recordKey);
 	const found = fresh.length

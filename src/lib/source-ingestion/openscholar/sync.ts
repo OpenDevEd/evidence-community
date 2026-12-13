@@ -20,6 +20,7 @@ import {
 } from "../openalex/sync";
 import { OpenScholarCollectionGoneError, readOpenScholarCollection } from "./client";
 import { doiRecordsOf, syncDoiRecords, withdrawDoiRecords, type RecordByDoi } from "./doi-records";
+import { doiRecordKey } from "./record-keys";
 import { keepReports } from "./report-records";
 
 export type OpenScholarSourceOptions = OpenAlexSourceOptions & {
@@ -103,7 +104,7 @@ async function followReports(context: SourceAdapterContext, options: OpenScholar
 	const records = await doiRecordsOf(context);
 	if (!records.size) return;
 	const reports = await reportsByDoi(options.service, [...records.keys()], { fetch: options.fetch });
-	await keepReports(context, [...reports].map(([doi, report]) => ({ recordKey: `doi:${doi}`, itemKey: records.get(doi), report })), options);
+	await keepReports(context, [...reports].map(([doi, report]) => ({ recordKey: doiRecordKey(doi), itemKey: records.get(doi), report })), options);
 }
 
 /** The OpenAlex works these DOIs name, by DOI: those OpenAlex has. */
@@ -126,7 +127,7 @@ async function worksForDois(context: SourceAdapterContext, dois: readonly string
  */
 async function listMissing(context: SourceAdapterContext, dois: readonly string[]) {
 	const key = context.sourceConnection.key;
-	const keys = dois.map((doi) => `doi:${doi}`);
+	const keys = dois.map(doiRecordKey);
 	await context.database.transaction(async (transaction) => {
 		await transaction
 			.delete(sourceRecordIssue)
@@ -137,7 +138,7 @@ async function listMissing(context: SourceAdapterContext, dois: readonly string[
 		for (let at = 0; at < dois.length; at += ISSUES_PER_INSERT) {
 			await transaction
 				.insert(sourceRecordIssue)
-				.values(dois.slice(at, at + ISSUES_PER_INSERT).map((doi) => ({ sourceConnectionKey: key, sourceRecordKey: `doi:${doi}`, code: MISSING_CODE, message: `Neither OpenAlex nor the DOI lookup finds ${doi} yet, so it isn't in the library. Each sync looks for it again.`, createdAt: now, updatedAt: now })))
+				.values(dois.slice(at, at + ISSUES_PER_INSERT).map((doi) => ({ sourceConnectionKey: key, sourceRecordKey: doiRecordKey(doi), code: MISSING_CODE, message: `Neither OpenAlex nor the DOI lookup finds ${doi} yet, so it isn't in the library. Each sync looks for it again.`, createdAt: now, updatedAt: now })))
 				.onConflictDoNothing();
 		}
 	});

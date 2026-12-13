@@ -3,6 +3,8 @@ import { createHash } from "node:crypto";
 import { and, asc, eq, isNotNull, isNull, sql } from "drizzle-orm";
 
 import { addedPaper } from "@/db/schema/source";
+import { chunkValues } from "@/lib/chunk-values";
+import { doiRecordKey } from "../openscholar/record-keys";
 import { openAlexItemKeys } from "../openalex/references";
 import { linkAddedPaper } from "@/lib/admin/added-paper-links";
 
@@ -21,13 +23,8 @@ export type AddedPapersSourceOptions = OpenAlexSourceOptions & {
 	service?: OpenScholarService;
 };
 
-/** The accepted papers known only by their DOI, oldest first. */
-const doiOnlyPapers = (context: SourceAdapterContext) =>
-	context.database
-		.select({ itemKey: addedPaper.itemKey, doi: addedPaper.doi })
-		.from(addedPaper)
-		.where(and(eq(addedPaper.state, "accepted"), isNull(addedPaper.openalexId), isNotNull(addedPaper.doi)))
-		.orderBy(asc(addedPaper.addedAt));
+const doiOnly = and(eq(addedPaper.state, "accepted"), isNull(addedPaper.openalexId), isNotNull(addedPaper.doi));
+const paperFields = { itemKey: addedPaper.itemKey, doi: addedPaper.doi };
 
 /**
  * Keeps the accepted papers that are Openscholar Reports as Openscholar has them now (OpenDevEd/new-el#814): a
@@ -36,17 +33,30 @@ const doiOnlyPapers = (context: SourceAdapterContext) =>
  */
 async function followReports(context: SourceAdapterContext, options: AddedPapersSourceOptions) {
 	if (!options.service) return new Set<string>();
-	const doiOnly = await doiOnlyPapers(context);
-	if (!doiOnly.length) return new Set<string>();
-	const reports = await reportsByDoi(options.service, [...new Set(doiOnly.map((row) => row.doi!))], { fetch: options.fetch });
-	const held = doiOnly.flatMap((row) => (reports.has(row.doi!) ? [{ recordKey: `doi:${row.doi}`, itemKey: row.itemKey, report: reports.get(row.doi!)! }] : []));
+	const papers = await context.database
+		.select({ ...paperFields, sourceKey: itemSourceLink.sourceRecordKey })
+		.from(addedPaper)
+		.leftJoin(itemSourceLink, and(eq(itemSourceLink.itemKey, addedPaper.itemKey), eq(itemSourceLink.sourceConnectionKey, context.sourceConnection.key)))
+		.where(doiOnly)
+		.orderBy(asc(addedPaper.addedAt));
+	if (!papers.length) return new Set<string>();
+	const reports = await reportsByDoi(options.service, [...new Set(papers.map((row) => row.doi!))], { fetch: options.fetch });
+	const held = papers.flatMap(({ itemKey, doi, sourceKey }) => {
+		const report = reports.get(doi!);
+		return report ? [{ recordKey: doiRecordKey(doi!), itemKey, sourceKey, report }] : [];
+	});
 	// Accepted, a paper found only by its DOI is linked under its own key. A report's record is written under its DOI,
 	// as a collection's is, which a scan of OpenAlex leaves alone.
-	for (const { recordKey, itemKey } of held) {
-		await context.database
-			.update(itemSourceLink)
-			.set({ sourceRecordKey: recordKey })
-			.where(and(eq(itemSourceLink.itemKey, itemKey), eq(itemSourceLink.sourceConnectionKey, context.sourceConnection.key), eq(itemSourceLink.sourceRecordKey, itemKey)));
+	for (const batch of chunkValues(held.filter((row) => row.sourceKey === row.itemKey), 500)) {
+		const values = sql.join(batch.map(({ itemKey, recordKey }) => sql`(${itemKey}, ${recordKey})`), sql`, `);
+		await context.database.execute(sql`
+			UPDATE ${itemSourceLink} AS link
+			SET "sourceRecordKey" = report.doi_key
+			FROM (VALUES ${values}) AS report(item_key, doi_key)
+			WHERE link."sourceConnectionKey" = ${context.sourceConnection.key}
+				AND link."itemKey" = report.item_key
+				AND link."sourceRecordKey" = link."itemKey"
+		`);
 	}
 	await keepReports(context, held, options);
 	return new Set(reports.keys());
@@ -59,7 +69,9 @@ const workIdOf = (work: unknown) => String((work as { id?: unknown } | null)?.id
  * has now. Returns how many are still only on their DOI.
  */
 async function resolveDoiOnlyPapers(context: SourceAdapterContext, client: OpenAlexClient, reports: ReadonlySet<string>) {
-	const unresolved = (await doiOnlyPapers(context)).filter((row) => !reports.has(row.doi!));
+	// Papers may have been removed while the reports and their files were being read.
+	const papers = await context.database.select(paperFields).from(addedPaper).where(doiOnly).orderBy(asc(addedPaper.addedAt));
+	const unresolved = papers.filter((row) => !reports.has(row.doi!));
 	let left = unresolved.length;
 	for (let at = 0; at < unresolved.length; at += OPENALEX_MAX_IDS_PER_FILTER) {
 		const part = unresolved.slice(at, at + OPENALEX_MAX_IDS_PER_FILTER);
@@ -89,15 +101,14 @@ async function resolveDoiOnlyPapers(context: SourceAdapterContext, client: OpenA
 export async function syncAddedPapers(context: SourceAdapterContext, options: AddedPapersSourceOptions): Promise<SourceSyncResult> {
 	const connection = context.sourceConnection;
 	const config = addedPapersConfigSchema.parse(connection.config);
-	const [{ count }] = await context.database
-		.select({ count: sql<number>`count(*)::int` })
-		.from(addedPaper)
-		.where(eq(addedPaper.state, "accepted"));
 	const synced = Object.keys(connection.syncCursor ?? {}).length > 0;
 	// Reports no source follows any more are still the community's to take down when Openscholar withdraws them.
 	await followOrphanedReports(context, options);
 	// Nothing added yet and nothing to withdraw: no OpenAlex request, so a community without a key isn't refused.
-	if (!count && !synced) return { unchanged: true, version: "empty" };
+	if (!synced) {
+		const [accepted] = await context.database.select({ key: addedPaper.itemKey }).from(addedPaper).where(eq(addedPaper.state, "accepted")).limit(1);
+		if (!accepted) return { unchanged: true, version: "empty" };
+	}
 	// Before the OpenAlex key is asked for: a community's reports are followed without one.
 	const reports = await followReports(context, options);
 	const apiKey = await context.credentialResolver?.(connection.key);
