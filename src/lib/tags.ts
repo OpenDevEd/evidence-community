@@ -38,3 +38,8 @@ export type PublicTagRules = { hidden: readonly string[]; publishBySource: Sourc
 export function publicTagRules(config: PublishTagConfig & { content: { tags: { hidden: readonly string[] } } }): PublicTagRules {
 	return { hidden: config.content.tags.hidden, publishBySource: sourcePublishTags(config) };
 }
+
+/** Record pages and individual downloads compare the stored tags in JavaScript, including Unicode case folding. */
+export function publicRecordTagRules(config: Parameters<typeof publicTagRules>[0], tags: TagsInput) {
+	return hasAnyTag(tags, config.content.tags.hidden) ? null : publicTagRules(config);
+}

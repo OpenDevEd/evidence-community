@@ -1,5 +1,5 @@
 import type { LibraryServerConfig } from "@/config/library-config/schema";
-import { and, eq, inArray, notExists, notInArray, sql, type AnyColumn } from "drizzle-orm";
+import { and, eq, inArray, isNull, notExists, notInArray, sql, type AnyColumn } from "drizzle-orm";
 import type { Database } from "@/db/database-schema";
 import { prepareSingleRecord } from "@/db/record-queries";
 import { item } from "@/db/schema/tables/item";
@@ -48,6 +48,11 @@ export function isRecordType(column: AnyColumn) {
 
 export function publicParentVisibility(database: Reader, hiddenTags: readonly string[], row: ParentRow = item) {
 	return and(notDeleted(row), sql`(${row.parentItem} is null or ${row.parentItem} = '')`, passesPublicationFilters(database, hiddenTags, row));
+}
+
+/** Match isPublicTopLevelItem in the record projection, which requires a null parent even for legacy rows. */
+export function projectedParentVisibility(database: Reader, hiddenTags: readonly string[]) {
+	return and(isNull(item.parentItem), publicParentVisibility(database, hiddenTags));
 }
 
 /** The keys given that name a public record now, each once, in the order given: what the database says, which the search index follows a moment later. */

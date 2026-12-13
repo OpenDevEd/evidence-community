@@ -4,6 +4,7 @@ import { readPublicItem } from "@/lib/search-index/projection";
 import { isCanonicalRecordKey } from "@opendeved/evidence-library-core";
 import { getPublicItemCard } from "@/lib/public-item-card";
 import { getDatabaseForConfig } from "@/db";
+import type { Database } from "@/db/database-schema";
 import { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 import { Collection } from "../../collections/types";
@@ -12,17 +13,19 @@ import { getLibraryConfig } from "@/config/library-config/server";
 import type { LibraryServerConfig } from "@/config/library-config/schema";
 import type { Item } from "../types";
 
-export async function getItemRaw(key: string, config?: LibraryServerConfig) {
-	const libraryConfig = config ?? (await getLibraryConfig());
-	if (isIndexOnly(libraryConfig)) return { item: await readIndexedItem(key, libraryConfig) };
-	const database = await getDatabaseForConfig(libraryConfig);
-	return { item: await readPublicItem(database, key, libraryConfig) };
+/** Index-only libraries have one public document. Database reads select what the caller needs. */
+export async function getItemRaw<T>(
+	key: string, config: LibraryServerConfig,
+	read: (database: Database, key: string, config: LibraryServerConfig) => Promise<T>,
+) {
+	if (isIndexOnly(config)) return { item: await readIndexedItem(key, config) };
+	return { item: await read(await getDatabaseForConfig(config), key, config) };
 }
 
 export async function getItem(key: string) {
 	const libraryConfig = await getLibraryConfig();
 	const [rawResult, collections] = await Promise.all([
-		getItemRaw(key, libraryConfig),
+		getItemRaw(key, libraryConfig, readPublicItem),
 		getCachedCollections(libraryConfig),
 	]);
 
@@ -70,10 +73,7 @@ export async function GET(
 			// What the record's page draws, for a page that has to read its record again.
 			result = await getCachedItemPage(key);
 		} else if (view === "card") {
-			const config = await getLibraryConfig();
-			result = isIndexOnly(config)
-				? await getItemRaw(key, config)
-				: { item: await getPublicItemCard(await getDatabaseForConfig(config), key, config) };
+			result = await getItemRaw(key, await getLibraryConfig(), getPublicItemCard);
 		} else {
 			result = await getItem(key);
 		}

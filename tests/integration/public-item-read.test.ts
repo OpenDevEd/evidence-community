@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
+import { PDFDocument } from "pdf-lib";
+import { createPdf } from "../helpers/file-storage";
 import { withIsolatedPublicationDatabase } from "../helpers/isolated-publication-database";
 import { libraryConfigSchema, type LibraryServerConfig } from "@/config/library-config/schema";
 import type { Client } from "pg";
@@ -22,6 +24,8 @@ import { databaseFor } from "@/db/postgres";
 import { getLibraryConfig } from "@/config/library-config/server";
 import { GET, getItem } from "@/app/api/item/[key]/route";
 import { GET as readCitation } from "@/app/api/item/[key]/citation/route";
+import { GET as downloadFile } from "@/app/api/item/[key]/download/[attachmentKey]/route";
+import * as publicFetch from "@/lib/public-fetch";
 import { readCitationRecordsByKeys, readPublicLibraryKeys } from "@/lib/library-export-records";
 import { exportCitationItems } from "@/lib/citation-export";
 import { publicKeys } from "@/lib/public-item-visibility";
@@ -91,6 +95,105 @@ async function seedPublicRecord(client: Client) {
 	await client.query(`UPDATE item SET url = 'https://doi.org/10.5555/' || lower(key) WHERE "parentItem" = 'PUBAAAAA'`);
 	await client.query('INSERT INTO "itemLink" ("fromKey", "toKey", "kind", "origin") VALUES (\'PUBAAAAA\', \'HIDDENNN\', \'related\', \'manual\')');
 }
+
+function download(attachmentKey: string, key = "PUBAAAAA") {
+	return downloadFile(new NextRequest(`https://library.example.org/lib/${key}/download/${attachmentKey}`), {
+		params: Promise.resolve({ key, attachmentKey }),
+	});
+}
+
+it("serves the requested PDF with its title while record links are locked", async () => {
+	await withIsolatedPublicationDatabase(async (database, client) => {
+		await seedPublicRecord(client);
+		const url = new URL("https://example.org/paper.pdf");
+		const contentType = "application/pdf";
+		await client.query(`UPDATE item SET url = $1, "contentType" = $2, "linkMode" = 'linked_url' WHERE key = 'CHILDDDD'`, [url.href, contentType]);
+		const data = await createPdf("Original article");
+		const reader = await database.$client.connect();
+		const queries = vi.spyOn(reader, "query");
+		const fetchFile = vi.spyOn(publicFetch, "fetchPublicFile").mockResolvedValue({ url, contentType, data });
+		try {
+			vi.mocked(getLibraryConfig).mockResolvedValue(config);
+			vi.mocked(getDatabaseForConfig).mockResolvedValue(databaseFor(reader));
+			await reader.query("SET lock_timeout = '500ms'");
+			await client.query('BEGIN; LOCK TABLE "itemLink" IN ACCESS EXCLUSIVE MODE');
+			queries.mockClear();
+			const response = await download("CHILDDDD");
+			expect(queries).toHaveBeenCalledTimes(1);
+			expect(response.status).toBe(200);
+			expect(fetchFile.mock.calls.map(([file]) => file.href)).toEqual([url.href]);
+			expect(response.headers.get("content-type")).toBe(contentType);
+			expect(response.headers.get("link")).toBe(`<${new URL("/lib/PUBAAAAA", config.identity.baseUrl)}>; rel="canonical"`);
+			expect(response.headers.get("attachment-key")).toBe("CHILDDDD");
+			const pdf = await PDFDocument.load(await response.arrayBuffer());
+			expect(pdf.getTitle()).toBe("Published PDF");
+			expect(pdf.getPageCount()).toBe(1);
+			fetchFile.mockRejectedValueOnce(new Error("File unavailable"));
+			expect((await download("CHILDDDD")).headers.get("location")).toBe(url.href);
+		} finally {
+			vi.mocked(getDatabaseForConfig).mockReset();
+			vi.mocked(getLibraryConfig).mockReset();
+			queries.mockRestore();
+			fetchFile.mockRestore();
+			await client.query("ROLLBACK");
+			reader.release();
+		}
+	});
+});
+
+it("checks the public parent and the requested attachment again on each download", async () => {
+	await withIsolatedPublicationDatabase(async (database, client) => {
+		await seedPublicRecord(client);
+		vi.mocked(getLibraryConfig).mockResolvedValue(config);
+		vi.mocked(getDatabaseForConfig).mockResolvedValue(database);
+		const back = new URL("/lib/PUBAAAAA?error=PDFNotFound", config.identity.baseUrl).href;
+		for (const key of ["SECRETAA", "DELETEDD", "NTEPRIVA", "MISSINGA"]) {
+			expect((await download(key)).headers.get("location")).toBe(back);
+		}
+		expect((await download("CHILDDDD", "HIDDENNN")).status).toBe(404);
+		await client.query(`DELETE FROM "itemToTag" WHERE "itemKey" = 'HIDDENNN'`);
+		const other = await download("CHILDDDD", "HIDDENNN");
+		expect(other.headers.get("location")).toBe(new URL("/lib/HIDDENNN?error=PDFNotFound", config.identity.baseUrl).href);
+		await client.query(`UPDATE item SET "linkMode" = 'imported_file' WHERE key = 'CHILDDDD'`);
+		await client.query(`UPDATE item SET "fileAccess" = '{"mode":"private"}' WHERE key = 'PUBAAAAA'`);
+		expect((await download("CHILDDDD")).headers.get("location")).toBe(back);
+		// A publisher's identifier is still public when the library holds back its own files.
+		await client.query(`UPDATE item SET "linkMode" = 'linked_url' WHERE key = 'CHILDDDD'`);
+		expect((await download("CHILDDDD")).headers.get("location")).toBe("https://doi.org/10.5555/childddd");
+		await screenOut(client, "PUBAAAAA");
+		expect((await download("CHILDDDD")).status).toBe(404);
+	});
+});
+
+it("offers the same stored files, supplements and published links as the record page", async () => {
+	await withIsolatedPublicationDatabase(async (database, client) => {
+		await seedPublicRecord(client);
+		vi.mocked(getLibraryConfig).mockResolvedValue(config);
+		vi.mocked(getDatabaseForConfig).mockResolvedValue(database);
+		const url = "https://example.org/results.csv";
+		const back = new URL("/lib/PUBAAAAA?error=PDFNotFound", config.identity.baseUrl).href;
+		const check = async (visible: boolean) => {
+			const [record] = await readPublicItems(database, ["PUBAAAAA"], config);
+			const file = record.attachmentsData?.find(attachment => attachment.key === "CHILDDDD");
+			expect(file?.url).toBe(visible ? url : undefined);
+			expect((await download("CHILDDDD")).headers.get("location")).toBe(file?.url ?? back);
+		};
+		await client.query(`DELETE FROM "itemToTag" WHERE "itemKey" = 'CHILDDDD'`);
+		await client.query(`UPDATE item SET url = $1, "contentType" = 'text/csv', "linkMode" = 'imported_file' WHERE key = 'CHILDDDD'`, [url]);
+		for (const [until, visible] of [["2999-01-01", false], ["2001-01-01", true]] as const) {
+			await client.query(`UPDATE item SET "fileAccess" = $1 WHERE key = 'PUBAAAAA'`, [{ mode: "embargo", until }]);
+			await check(visible);
+		}
+		await client.query(`UPDATE item SET "linkMode" = 'linked_url' WHERE key = 'CHILDDDD'`);
+		await check(false);
+		await client.query(`INSERT INTO tag (name) VALUES ('_r:supplement')`);
+		for (const tag of ["_r:supplement", "publish-record"]) {
+			await client.query(`INSERT INTO "itemToTag" ("itemKey", "tagName") VALUES ('CHILDDDD', $1)`, [tag]);
+			await check(true);
+			await client.query(`DELETE FROM "itemToTag" WHERE "itemKey" = 'CHILDDDD'`);
+		}
+	});
+});
 
 it("indexes an unfiled record from its PDF while the folder catalog is locked", async () => {
 	await withIsolatedPublicationDatabase(async (database, client) => {
