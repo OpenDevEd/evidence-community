@@ -10,7 +10,7 @@ import { countryFocusNames } from "@/lib/country-focus";
 import { normalizeDoi } from "@/lib/doi";
 import { canonicalItemTypeToZotero, primaryCreatorType } from "@/lib/item-field-codec";
 import { jsonObjectSchema, type SourceItemUpsert } from "../batch-schema";
-import { openAlexWorkSchema, type OpenAlexWork } from "./work";
+import { readOpenAlexWork, type OpenAlexWork } from "./work";
 
 const itemTypes = new Map(
 	Object.entries({
@@ -123,15 +123,33 @@ function otherCopies(work: OpenAlexWork, chosen: string) {
 	return [...new Set(urls.filter((url): url is string => url !== null && url !== chosen))].slice(0, MAX_OTHER_COPIES);
 }
 
-function abstract(work: OpenAlexWork) {
-	if (!work.abstract_inverted_index) return null;
-	return Object.entries(work.abstract_inverted_index)
+function sparseAbstract(index: Record<string, number[]>) {
+	return Object.entries(index)
 		.flatMap(([word, positions]) =>
 			positions.map((position) => ({ word, position })),
 		)
 		.sort((left, right) => left.position - right.position)
 		.map(({ word }) => word)
 		.join(" ");
+}
+
+function abstract(work: OpenAlexWork) {
+	const index = work.abstract_inverted_index;
+	if (!index) return null;
+	const words = Object.keys(index);
+	const text = new Array<string>(words.length);
+	let filled = 0;
+	for (const word of words) {
+		for (const place of index[word]!) {
+			// Normally positions start at zero with no gaps. Bound the space
+			// for repeated words even if the provider sends a huge offset.
+			if (place >= words.length * 8) return sparseAbstract(index);
+			const previous = text[place];
+			if (previous === undefined) filled++;
+			text[place] = previous === undefined ? word : previous + " " + word;
+		}
+	}
+	return (filled === text.length ? text : text.filter((word) => word !== undefined)).join(" ");
 }
 
 function itemTypeFor(work: OpenAlexWork) {
@@ -408,8 +426,7 @@ export function mapOpenAlexWork(input: unknown): {
 	items: SourceItemUpsert[];
 	institutions: InstitutionFact[];
 } {
-	const raw = jsonObjectSchema.parse(input);
-	const work = openAlexWorkSchema.parse(raw);
+	const { raw, work } = readOpenAlexWork(input);
 	const sourceRecordKey = work.id.split("/").pop()!;
 	const authorships = work.authorships ?? [];
 	const parent: SourceItemUpsert = {

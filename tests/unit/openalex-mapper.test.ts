@@ -26,6 +26,24 @@ function work(overrides: Record<string, unknown> = {}) {
 }
 
 describe("OpenAlex work mapping", () => {
+	it("keeps repeated words and ties in order even with sparse abstract positions", () => {
+		for (const end of [4, Number.MAX_SAFE_INTEGER]) {
+			const index = { end: [end], again: [2, 0], second: [2], unused: [] };
+			const { items } = mapOpenAlexWork(work({ abstract_inverted_index: index }));
+			expect(items[0]!.metadata.abstractNote).toBe("again again second end");
+			expect(items[0]!.raw.abstract_inverted_index).toStrictEqual(index);
+		}
+	});
+
+	it("rejects invalid word positions before building a record", () => {
+		for (const positions of [1, [-1], [1.5], ["1"], [2 ** 53]]) {
+			const path = ["abstract_inverted_index", "word", ...(Array.isArray(positions) ? [0] : [])];
+			expect(() => mapOpenAlexWork(work({
+				abstract_inverted_index: { word: positions },
+			}))).toThrow(expect.objectContaining({ issues: [expect.objectContaining({ path })] }));
+		}
+	});
+
 	it("bounds affiliations without losing the complete provider data or blocking the work", () => {
 		const institutions = [
 			...Array.from({ length: 60 }, (_, index) => ({

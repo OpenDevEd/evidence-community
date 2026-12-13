@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
+import { z } from "zod";
 
 import {
+	jsonObjectSchema,
+	jsonValueSchema,
 	MAX_SOURCE_RECORD_BYTES,
 	sourceIngestionBatchSchema,
 	type SourceCollectionUpsert,
@@ -128,6 +131,48 @@ describe("sourceIngestionBatchSchema", () => {
 					),
 				),
 			).toBe(true);
+		}
+	});
+
+	it("keeps a detached snapshot of nested data, including unrecognised fields", () => {
+		const input = {
+			nested: [{ list: [0, false, null, "value"], ["__proto__"]: 42 }],
+			constructor: { active: true },
+		};
+		const parsed = jsonObjectSchema.parse(input);
+		input.nested[0]!.list[0] = 1;
+		input.constructor.active = false;
+		expect(parsed.nested).toStrictEqual([{ list: [0, false, null, "value"] }]);
+		expect(parsed.constructor).toStrictEqual({ active: true });
+	});
+
+	it("matches the JSON schema on provider data and malformed fields", () => {
+		const json = z.json();
+		for (const value of [{ nested: [false, 0, "text", null], ["__proto__"]: {} }, [[-0]], { bad: [Infinity] }, { nested: undefined }]) {
+			const expected = json.safeParse(value);
+			const result = jsonValueSchema.safeParse(value);
+			expect(result.success).toBe(expected.success);
+			expect(result.data).toStrictEqual(expected.data);
+			expect(result.error?.issues).toEqual(expected.error?.issues);
+		}
+	});
+
+	it("refuses cycles and extreme nesting before fingerprinting", () => {
+		const cycle: unknown[] = [];
+		cycle.push(cycle);
+		let deep: unknown = null;
+		for (let i = 0; i < 3000; i++) deep = { child: deep };
+		for (const raw of [cycle, deep]) {
+			const result = jsonObjectSchema.safeParse({ raw });
+			expect(result.error?.issues[0]?.path).toEqual(["raw"]);
+		}
+	});
+
+	it("rejects non-JSON values nested in arrays and records at the original field", () => {
+		for (const bad of [undefined, NaN, Infinity, new Date(), new Map(), Symbol("value"), { [Symbol("key")]: 0 }]) {
+			const result = jsonObjectSchema.safeParse({ extra: [{ bad }] });
+			expect(result.success).toBe(false);
+			expect(result.error?.issues[0]?.path).toEqual(["extra"]);
 		}
 	});
 

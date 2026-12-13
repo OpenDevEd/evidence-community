@@ -5,26 +5,9 @@ import {
 } from "@opendeved/evidence-library-core";
 import { z } from "zod";
 
-export type JsonValue =
-	| boolean
-	| null
-	| number
-	| string
-	| JsonValue[]
-	| { [key: string]: JsonValue };
+import { jsonObjectSchema } from "./source-json";
 
-export const jsonValueSchema: z.ZodType<JsonValue> = z.lazy(() =>
-	z.union([
-		z.string(),
-		z.number().finite(),
-		z.boolean(),
-		z.null(),
-		z.array(jsonValueSchema),
-		z.record(z.string(), jsonValueSchema),
-	]),
-);
-
-export const jsonObjectSchema = z.record(z.string(), jsonValueSchema);
+export { jsonObjectSchema, jsonValueSchema, type JsonValue } from "./source-json";
 export const MAX_SOURCE_RECORD_BYTES = 2 * 1024 * 1024;
 export const MAX_SOURCE_BATCH_BYTES = 64 * 1024 * 1024;
 /** Institution facts one batch may carry. */
