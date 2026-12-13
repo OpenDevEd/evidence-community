@@ -53,23 +53,30 @@ describe("where readers can ask AI about a publication", () => {
 	const button = (index = 0) => container.querySelectorAll<HTMLButtonElement>('button[aria-label="askAI"]')[index] ?? null;
 	const dialog = () => container.querySelector('[role="dialog"]')?.getAttribute("aria-label");
 
-	it("does not send a queued question to a different collection when the window loads", async () => {
+	it.each([
+		{ field: "collection", collectionId: "second", country: "Kenya" },
+		{ field: "country", collectionId: "first", country: "Ghana" },
+	])("keeps a queued question in the field if the $field changes before the window loads", async ({ collectionId, country }) => {
+		received.mockClear();
 		const clear = vi.fn();
 		const panel = { idPrefix: "list", view: "results" as const, setView: vi.fn(), abstract: false, setAbstract: vi.fn(), extraFilters: null, filterChips: null };
-		function List({ collectionId, ready }: { collectionId: string; ready: boolean }) {
-			const chat = useLibraryChat(normalizeLibrarySearchContext({ readerList: { userId: "me", collectionId } }), panel);
+		function List({ ready }: { ready: boolean }) {
+			const chat = useLibraryChat(normalizeLibrarySearchContext({
+				readerList: { userId: "me", collectionId: ready ? collectionId : "first" },
+				country: [ready ? country : "Kenya"],
+			}), panel);
 			return <>
-				<button onClick={() => chat?.ask(collectionId, clear)}>Ask</button>
+				<button onClick={() => chat?.ask("Teaching methods", clear)}>Ask</button>
 				{ready && chat?.listener}
 			</>;
 		}
-		await act(async () => root.render(<List collectionId="first" ready={false} />));
+		await act(async () => root.render(<List ready={false} />));
 		await act(async () => container.querySelector("button")?.click());
-		await act(async () => root.render(<List collectionId="second" ready />));
+		await act(async () => root.render(<List ready />));
 		expect(received).not.toHaveBeenCalled();
 		expect(clear).not.toHaveBeenCalled();
 		await act(async () => container.querySelector("button")?.click());
-		expect(received).toHaveBeenCalledExactlyOnceWith("second");
+		expect(received).toHaveBeenCalledExactlyOnceWith("Teaching methods");
 		expect(clear).toHaveBeenCalledOnce();
 	});
 

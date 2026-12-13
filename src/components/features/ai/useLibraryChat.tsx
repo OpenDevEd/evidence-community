@@ -17,7 +17,8 @@ export function useLibraryChat(searchContext: LibrarySearchContext, panel: Panel
 		import("./LibrarySearchChat").then(module => module.libraryChat),
 	);
 	const { open, opened, isOpen, onOpenChange } = useChatWindowVisibility();
-	const { connect, dispatch } = usePendingAction<ChatWindowHandle>(JSON.stringify([modelId, searchContext.readerList]));
+	// Don't send or clear a waiting question if the reader has moved to different results.
+	const { connect, dispatch } = usePendingAction<ChatWindowHandle>(JSON.stringify([modelId, inline, searchContext]));
 	const ask = (text: string, clear: () => void) => dispatch(chat => {
 		if (chat.ask(text)) clear();
 	});
