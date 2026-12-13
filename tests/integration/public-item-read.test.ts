@@ -18,6 +18,7 @@ vi.mock("next/cache", () => ({ cacheLife: () => {}, cacheTag: () => {} }));
 vi.mock("@/i18n/server", () => ({ getRuntimeRequestLocale: async () => "en-GB" }));
 
 import { getDatabaseForConfig } from "@/db";
+import { databaseFor } from "@/db/postgres";
 import { getLibraryConfig } from "@/config/library-config/server";
 import { GET, getItem } from "@/app/api/item/[key]/route";
 import { GET as readCitation } from "@/app/api/item/[key]/citation/route";
@@ -30,7 +31,7 @@ import { lookUpOpenAccess } from "@/lib/open-access-lookup";
 import { OpenAlexClient } from "@/lib/source-ingestion/openalex/client";
 import { publicationTestConfig } from "../fixtures/publication-config";
 import { getPublicItemLinksForKeys } from "@/lib/links/item-links";
-import { generateFullSearchProjectionPlans, publicItemFrom, readPublicItems } from "@/lib/search-index/projection";
+import { generateFullSearchProjectionPlans, generateSearchProjectionPlans, publicItemFrom, readPublicItems } from "@/lib/search-index/projection";
 import { createNativeCollection } from "@/lib/admin/native-collection-service";
 import { createNativeItemDraft } from "@/lib/admin/native-item-service";
 
@@ -90,6 +91,88 @@ async function seedPublicRecord(client: Client) {
 	await client.query(`UPDATE item SET url = 'https://doi.org/10.5555/' || lower(key) WHERE "parentItem" = 'PUBAAAAA'`);
 	await client.query('INSERT INTO "itemLink" ("fromKey", "toKey", "kind", "origin") VALUES (\'PUBAAAAA\', \'HIDDENNN\', \'related\', \'manual\')');
 }
+
+it("indexes an unfiled record from its PDF while the folder catalog is locked", async () => {
+	await withIsolatedPublicationDatabase(async (database, client) => {
+		await seedPublicRecord(client);
+		const reader = await database.$client.connect();
+		try {
+			await reader.query("SET lock_timeout = '500ms'");
+			await client.query("BEGIN; LOCK TABLE collection IN ACCESS EXCLUSIVE MODE");
+			const plans = await Array.fromAsync(generateSearchProjectionPlans(databaseFor(reader), config, [
+				{ entityType: "item", entityKey: "CHILDDDD" },
+			]));
+			expect(plans).toMatchObject([{
+				documents: [{ key: "PUBAAAAA", collections: [], collectionsAncestry: [] }],
+				deleteKeys: ["CHILDDDD"],
+				removedRecordKeys: [],
+			}]);
+		} finally {
+			reader.release();
+			await client.query("ROLLBACK");
+		}
+	});
+});
+
+it("walks through deleted folders and rejects cycles for public, single-batch and multi-batch reads", async () => {
+	await withIsolatedPublicationDatabase(async (database, client) => {
+		await seedPublicRecord(client);
+		const root = await createNativeCollection(database, { name: "Root", parentCollection: null });
+		const middle = await createNativeCollection(database, { name: "Middle", parentCollection: root.key });
+		const leaf = await createNativeCollection(database, { name: "Leaf", parentCollection: middle.key });
+		await client.query('INSERT INTO "itemToCollection" ("itemKey", "collectionKey") VALUES ($1, $2)', ["PUBAAAAA", leaf.key]);
+		await client.query('UPDATE collection SET deleted = 1, "deletedAt" = now() WHERE key = $1', [middle.key]);
+		const indexed = async (batchSize: number) => {
+			const plans = await Array.fromAsync(generateSearchProjectionPlans(database, config, [
+				{ entityType: "item", entityKey: "CHILDDDD" },
+			], batchSize));
+			return plans.flatMap(plan => plan.documents);
+		};
+		const reads = [() => readPublicItems(database, ["PUBAAAAA"], config), () => indexed(2), () => indexed(1)];
+		for (const read of reads) {
+			expect(await read()).toMatchObject([{
+				key: "PUBAAAAA", collections: [leaf.key], collectionsAncestry: [root.key, leaf.key].sort(),
+			}]);
+		}
+		await client.query('UPDATE collection SET "parentCollection" = $1 WHERE key = $2', [leaf.key, root.key]);
+		for (const read of reads) {
+			await expect(read()).rejects.toThrow(`Collection hierarchy contains a cycle at ${leaf.key}`);
+		}
+	});
+});
+
+it("finds the same ancestors for an attachment, overlapping folder edits and a full rebuild", async () => {
+	await withIsolatedPublicationDatabase(async (database, client) => {
+		await seedPublicRecord(client);
+		const root = await createNativeCollection(database, { name: "Root", parentCollection: null });
+		const child = await createNativeCollection(database, { name: "Child", parentCollection: root.key });
+		await client.query('INSERT INTO "itemToCollection" ("itemKey", "collectionKey") VALUES ($1, $2)', ["PUBAAAAA", child.key]);
+		const attachment = { entityType: "item", entityKey: "CHILDDDD" } as const;
+		const [single] = await Array.fromAsync(generateSearchProjectionPlans(database, config, [attachment]));
+		expect(single.documents).toMatchObject([{
+			key: "PUBAAAAA",
+			collections: [child.key],
+			collectionsAncestry: [root.key, child.key].sort(),
+		}]);
+		const branch = { entityType: "collection", entityKey: root.key } as const;
+		const [wholeBranch] = await Array.fromAsync(generateSearchProjectionPlans(database, config, [branch]));
+		expect(wholeBranch.documents).toStrictEqual(single.documents);
+		const batches = await Array.fromAsync(generateSearchProjectionPlans(database, config, [
+			branch,
+			{ entityType: "collection", entityKey: child.key },
+			attachment,
+			{ entityType: "item", entityKey: "ABSENTAA" },
+		], 1));
+		expect(batches.flatMap(plan => plan.deleteKeys)).toEqual(["ABSENTAA", "CHILDDDD"]);
+		expect(batches.flatMap(plan => plan.documents)).toStrictEqual(single.documents);
+		const rebuild = await Array.fromAsync(generateFullSearchProjectionPlans(database, config, 1));
+		expect(rebuild.flatMap(plan => plan.documents).filter(row => row.key === "PUBAAAAA")).toStrictEqual(single.documents);
+		await client.query("DELETE FROM collection WHERE key = $1", [child.key]);
+		const missing = { entityType: "collection", entityKey: child.key } as const;
+		expect(await Array.fromAsync(generateSearchProjectionPlans(database, config, [missing]))).toEqual([]);
+		expect(await readPublicItems(database, ["PUBAAAAA"], config)).toMatchObject([{ collections: [], collectionsAncestry: [] }]);
+	});
+});
 
 it("looks up only the DOI readers see, skipping hidden records, hidden attachments and conflicts", async () => {
 	await withIsolatedPublicationDatabase(async (database, client) => {
