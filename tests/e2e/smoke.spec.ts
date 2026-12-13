@@ -845,7 +845,8 @@ test("the Download dialog's citation styles reach assistive technology", { tag: 
 	// Accessibility contract: an open dialog hides everything outside it from screen readers, and the style picker is
 	// drawn outside it. Role queries skip what is hidden, so these find the picker only if a screen reader can reach it.
 	await expect(page.getByRole("combobox", { name: /Search styles or journals/ })).toBeFocused();
-	await page.getByRole("option", { name: /^Chicago/ }).first().click();
+	// A second click during the list's exit animation is still inside the dialog.
+	await page.getByRole("option", { name: /^Chicago/ }).first().dblclick({ delay: 14 });
 	await expect(dialog.getByRole("button", { name: /^Citation style: Chicago/ })).toBeVisible();
 });
 

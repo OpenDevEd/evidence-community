@@ -1,0 +1,39 @@
+diff --git a/node_modules/@react-aria/overlays/dist/ariaHideOutside.main.js b/node_modules/@react-aria/overlays/dist/ariaHideOutside.main.js
+index 8cc16e40..708385ca 100644
+--- a/node_modules/@react-aria/overlays/dist/ariaHideOutside.main.js
++++ b/node_modules/@react-aria/overlays/dist/ariaHideOutside.main.js
+@@ -78,7 +78,7 @@ function $08ef1685902b6011$export$1c3ebcada18427bf(targets, root = document.body
+                     hiddenNodes.delete(node);
+                 }
+                 for (let node of change.addedNodes){
+-                    if ((node instanceof HTMLElement || node instanceof SVGElement) && (node.dataset.liveAnnouncer === 'true' || node.dataset.reactAriaTopLayer === 'true')) visibleNodes.add(node);
++                    if ((node instanceof HTMLElement || node instanceof SVGElement) && (node.dataset.liveAnnouncer === 'true' || node.dataset.reactAriaTopLayer === 'true' || node.dataset.dialogOverlay === 'true')) visibleNodes.add(node);
+                     else if (node instanceof Element) walk(node);
+                 }
+             }
+diff --git a/node_modules/@react-aria/overlays/dist/ariaHideOutside.module.js b/node_modules/@react-aria/overlays/dist/ariaHideOutside.module.js
+index 374cb99a..4a4bc66a 100644
+--- a/node_modules/@react-aria/overlays/dist/ariaHideOutside.module.js
++++ b/node_modules/@react-aria/overlays/dist/ariaHideOutside.module.js
+@@ -72,7 +72,7 @@ function $5e3802645cc19319$export$1c3ebcada18427bf(targets, root = document.body
+                     hiddenNodes.delete(node);
+                 }
+                 for (let node of change.addedNodes){
+-                    if ((node instanceof HTMLElement || node instanceof SVGElement) && (node.dataset.liveAnnouncer === 'true' || node.dataset.reactAriaTopLayer === 'true')) visibleNodes.add(node);
++                    if ((node instanceof HTMLElement || node instanceof SVGElement) && (node.dataset.liveAnnouncer === 'true' || node.dataset.reactAriaTopLayer === 'true' || node.dataset.dialogOverlay === 'true')) visibleNodes.add(node);
+                     else if (node instanceof Element) walk(node);
+                 }
+             }
+diff --git a/node_modules/@react-aria/overlays/dist/ariaHideOutside.mjs b/node_modules/@react-aria/overlays/dist/ariaHideOutside.mjs
+index 374cb99a..4a4bc66a 100644
+--- a/node_modules/@react-aria/overlays/dist/ariaHideOutside.mjs
++++ b/node_modules/@react-aria/overlays/dist/ariaHideOutside.mjs
+@@ -72,7 +72,7 @@ function $5e3802645cc19319$export$1c3ebcada18427bf(targets, root = document.body
+                     hiddenNodes.delete(node);
+                 }
+                 for (let node of change.addedNodes){
+-                    if ((node instanceof HTMLElement || node instanceof SVGElement) && (node.dataset.liveAnnouncer === 'true' || node.dataset.reactAriaTopLayer === 'true')) visibleNodes.add(node);
++                    if ((node instanceof HTMLElement || node instanceof SVGElement) && (node.dataset.liveAnnouncer === 'true' || node.dataset.reactAriaTopLayer === 'true' || node.dataset.dialogOverlay === 'true')) visibleNodes.add(node);
+                     else if (node instanceof Element) walk(node);
+                 }
+             }

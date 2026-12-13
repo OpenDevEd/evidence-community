@@ -1,23 +1,8 @@
-import { extendVariants } from "@nextui-org/react";
-import { Autocomplete as NextUIAutocomplete } from "@nextui-org/react";
+"use client";
 
-export const Autocomplete = extendVariants(NextUIAutocomplete, {
-  variants: {
-    color: {
-      secondary: {
+import { Autocomplete as NextUIAutocomplete, type AutocompleteProps } from "@nextui-org/react";
+import { useDialogOverlay } from "./Popover";
 
-      }
-    },
-    variant: {
-      default: {
-      }
-    },
-    custom: {
-      default: {
-      }
-    }
-  },
-  defaultVariants: {
-
-  }
-});
+export function Autocomplete<T extends object>(props: AutocompleteProps<T>) {
+	return <NextUIAutocomplete {...props} popoverProps={{ ...props.popoverProps, ...useDialogOverlay() }} />;
+}

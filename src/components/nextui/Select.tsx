@@ -3,6 +3,7 @@ import { extendVariants, Select as NextUISelect } from "@nextui-org/react";
 import type { ComponentProps } from "react";
 
 import { filledFieldSurface } from "./field-styles";
+import { useDialogOverlay } from "./Popover";
 
 const VariantSelect = extendVariants(NextUISelect, {
 	variants: {
@@ -76,5 +77,11 @@ const VariantSelect = extendVariants(NextUISelect, {
  * doesn't virtualize.
  */
 export function Select(props: ComponentProps<typeof VariantSelect>) {
-	return <VariantSelect isVirtualized={false} {...props} popoverProps={{ shouldCloseOnScroll: false, ...props.popoverProps }} />;
+	return (
+		<VariantSelect
+			isVirtualized={false}
+			{...props}
+			popoverProps={{ shouldCloseOnScroll: false, ...props.popoverProps, ...useDialogOverlay() }}
+		/>
+	);
 }
