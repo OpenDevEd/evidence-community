@@ -8,6 +8,7 @@ import { item } from "@/db/schema/tables/item";
 import { outbox } from "@opendeved/evidence-library-core";
 import { publicationTarget } from "@/db/schema/publication";
 import { itemSourceLink, sourceConnection, sourceSnapshot } from "@/db/schema/source";
+import { itemSourceValue, sourceTopicAssignment } from "@/db/schema/topics";
 import type { Database } from "@/db/database-schema";
 import { getPublicItemLinks } from "@/lib/links/item-links";
 import { syncOpenAlexSource } from "@/lib/source-ingestion/openalex/sync";
@@ -375,6 +376,41 @@ it("leaves a source the sweep refreshed tonight until the next night, but runs i
 		const forced = await runActiveSourceConnections({ ...options, force: true });
 		expect(nightly(forced)).toEqual([expect.objectContaining({ connectionKey: "oa-nightly", status: "succeeded" })]);
 		expect(requests).toBe(3);
+	});
+}, 120_000);
+
+it("refreshes the source values and topics without rewriting an unchanged link", async () => {
+	await withIsolatedPublicationDatabase(async (db) => {
+		const key = "oa-topics";
+		await addSource(db, key);
+		const paper = { ...work(1), topics: [{ id: "T12260", score: 0.8 }, { id: "T12345", score: 0.7 }] };
+		await run(db, key, async () => page([paper]));
+		const [original] = await db.select().from(itemSourceLink);
+		const [first] = await db.select().from(sourceSnapshot);
+
+		await run(db, key, async () => page([paper]));
+		const [fresh] = await db.select().from(sourceSnapshot);
+		expect(fresh!.fetchedAt.getTime()).toBeGreaterThan(first!.fetchedAt.getTime());
+		expect(await db.select().from(itemSourceLink)).toEqual([original]);
+		expect(await db.select().from(itemSourceValue)).toMatchObject([{ fetchedAt: fresh!.fetchedAt }]);
+		expect(await db.select().from(sourceTopicAssignment)).toMatchObject([
+			{ fetchedAt: fresh!.fetchedAt }, { fetchedAt: fresh!.fetchedAt },
+		]);
+
+		const replacement = { id: "T12345", score: 0.9 };
+		const revised = { ...paper, updated_date: "2026-11-14T11:04:58Z", topics: [replacement], primary_topic: replacement };
+		await run(db, key, async () => page([revised]));
+		const [link] = await db.select().from(itemSourceLink);
+		expect(link!.remoteVersion).not.toBe(original!.remoteVersion);
+		expect(link!.lastAcknowledgedRemoteVersion).toBe(link!.remoteVersion);
+		expect(await db.select().from(sourceTopicAssignment)).toMatchObject([
+			{ topicId: replacement.id, score: replacement.score, primary: true, sourceVersion: link!.remoteVersion },
+		]);
+
+		const cleared = { ...work(1), updated_date: "2026-11-15T11:04:58Z", topics: [] };
+		await run(db, key, async () => page([cleared]));
+		expect(await db.select().from(sourceTopicAssignment)).toEqual([]);
+		expect((await itemsByRecord(db)).get("W1")!.topics).toEqual([]);
 	});
 }, 120_000);
 

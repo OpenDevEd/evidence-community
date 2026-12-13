@@ -11,7 +11,7 @@ import { and, eq, inArray, ne, notExists, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 
 import type { Database } from "./database-schema";
-import { isOpenAlexWorkProvider, OPENALEX_WORK_PROVIDERS } from "@/lib/source-providers";
+import { OPENALEX_WORK_PROVIDERS } from "@/lib/source-providers";
 
 type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
 type Executor = Database | Transaction;
@@ -166,14 +166,39 @@ async function joinKeptRecords(db: Executor, sourceConnectionKey: string, source
 	return moves.rows.map((row) => row.kept);
 }
 
+/** OpenAlex sources can share a work. Prefer its original identity to a later link found by DOI. */
+async function otherWorkLinks(db: Executor, sourceConnectionKey: string, unlinked: string[]) {
+	const byIdentity = await db
+		.select({ itemKey: itemIdentity.key, sourceRecordKey: itemIdentity.sourceRecordKey })
+		.from(itemIdentity)
+		.innerJoin(sourceConnection, eq(sourceConnection.key, itemIdentity.sourceConnectionKey))
+		.where(and(
+			inArray(sourceConnection.provider, OPENALEX_WORK_PROVIDERS),
+			inArray(itemIdentity.sourceRecordKey, unlinked),
+		));
+	// A record first added by its DOI, which OpenAlex has since, holds the work through its link alone.
+	const byLink = await db
+		.select({ itemKey: itemSourceLink.itemKey, sourceRecordKey: itemSourceLink.sourceRecordKey })
+		.from(itemSourceLink)
+		.innerJoin(sourceConnection, eq(sourceConnection.key, itemSourceLink.sourceConnectionKey))
+		.where(and(
+			inArray(sourceConnection.provider, OPENALEX_WORK_PROVIDERS),
+			ne(itemSourceLink.sourceConnectionKey, sourceConnectionKey),
+			inArray(itemSourceLink.sourceRecordKey, unlinked),
+		));
+	return [...new Map([...byLink, ...byIdentity].map((row) => [row.sourceRecordKey, row])).values()];
+}
+
 export async function reserveItemSourceLinks(
 	db: Executor,
 	{
 		sourceConnectionKey,
 		sourceRecordKeys,
+		openAlexWorks,
 	}: {
 		sourceConnectionKey: string;
 		sourceRecordKeys: string[];
+		openAlexWorks: boolean;
 	},
 ) {
 	const uniqueSourceRecordKeys = uniqueRecordKeys(sourceRecordKeys);
@@ -182,8 +207,6 @@ export async function reserveItemSourceLinks(
 	}
 
 	const result = new Map<string, string>();
-	// Records already here that this source now holds too: another OpenAlex source brought them first.
-	const joined = new Set<string>();
 	const loadLinks = async () => {
 		const rows = await db
 			.select({
@@ -205,58 +228,36 @@ export async function reserveItemSourceLinks(
 		}
 	};
 
-	const [connection] = await db
-		.select({ provider: sourceConnection.provider })
-		.from(sourceConnection)
-		.where(eq(sourceConnection.key, sourceConnectionKey));
-	if (isOpenAlexWorkProvider(connection?.provider)) {
-		// Sources of OpenAlex works share work identity inside this library, never DOI-match manual or Zotero records.
-		const byIdentity = await db
-			.select({ itemKey: itemIdentity.key, sourceRecordKey: itemIdentity.sourceRecordKey })
-			.from(itemIdentity)
-			.innerJoin(sourceConnection, eq(sourceConnection.key, itemIdentity.sourceConnectionKey))
-			.where(and(
-				inArray(sourceConnection.provider, OPENALEX_WORK_PROVIDERS),
-				inArray(itemIdentity.sourceRecordKey, uniqueSourceRecordKeys),
-			));
-		// A record first added by its DOI, which OpenAlex has since, holds the work through its link alone.
-		const byLink = await db
-			.select({ itemKey: itemSourceLink.itemKey, sourceRecordKey: itemSourceLink.sourceRecordKey })
-			.from(itemSourceLink)
-			.innerJoin(sourceConnection, eq(sourceConnection.key, itemSourceLink.sourceConnectionKey))
-			.where(and(
-				inArray(sourceConnection.provider, OPENALEX_WORK_PROVIDERS),
-				ne(itemSourceLink.sourceConnectionKey, sourceConnectionKey),
-				inArray(itemSourceLink.sourceRecordKey, uniqueSourceRecordKeys),
-			));
-		for (const itemKey of await joinKeptRecords(db, sourceConnectionKey, uniqueSourceRecordKeys)) joined.add(itemKey);
-		const shared = [...new Map([...byLink, ...byIdentity].map((row) => [row.sourceRecordKey, row])).values()];
-		if (shared.length) {
-			const added = await db.insert(itemSourceLink)
-				.values(shared.map((row) => ({ ...row, sourceConnectionKey })))
-				.onConflictDoNothing()
-				.returning({ itemKey: itemSourceLink.itemKey });
-			for (const row of added) joined.add(row.itemKey);
-		}
-	}
+	const addLinks = async (records: { itemKey: string; sourceRecordKey: string }[]) => {
+		if (!records.length) return [];
+		const added = await db.insert(itemSourceLink)
+			.values(records.map((row) => ({ ...row, sourceConnectionKey })))
+			.onConflictDoNothing()
+			.returning({ itemKey: itemSourceLink.itemKey, sourceRecordKey: itemSourceLink.sourceRecordKey });
+		for (const row of added) result.set(row.sourceRecordKey, row.itemKey);
+		// Read back only on conflict, when another writer may have won a key.
+		if (added.length !== records.length) await loadLinks();
+		return added;
+	};
+
+	// Move a returning source to a record another source kept public before looking up its links.
+	const joined = new Set(openAlexWorks ? await joinKeptRecords(db, sourceConnectionKey, uniqueSourceRecordKeys) : []);
 	await loadLinks();
-	const pending = uniqueSourceRecordKeys.filter((key) => !result.has(key));
+	const unlinked = uniqueSourceRecordKeys.filter((key) => !result.has(key));
+	if (openAlexWorks && unlinked.length) {
+		const shared = await otherWorkLinks(db, sourceConnectionKey, unlinked);
+		for (const row of await addLinks(shared)) joined.add(row.itemKey);
+	}
+	const pending = unlinked.filter((key) => !result.has(key));
 	if (pending.length > 0) {
 		const allocated = await reserveRecordIdentities(db, itemIdentity, {
 			sourceConnectionKey,
 			sourceRecordKeys: pending,
 		});
-		await db
-			.insert(itemSourceLink)
-			.values(
-				pending.map((sourceRecordKey) => ({
-					itemKey: allocated.get(sourceRecordKey)!,
-					sourceConnectionKey,
-					sourceRecordKey,
-				})),
-			)
-			.onConflictDoNothing();
-		await loadLinks();
+		await addLinks(pending.map((sourceRecordKey) => ({
+			itemKey: allocated.get(sourceRecordKey)!,
+			sourceRecordKey,
+		})));
 
 		const insertedItemKeys = pending.flatMap((sourceRecordKey) => {
 			const itemKey = result.get(sourceRecordKey);
@@ -265,7 +266,7 @@ export async function reserveItemSourceLinks(
 		// A record imported from a source writes back to that source by
 		// default, but only when the record has no enabled source yet. A
 		// record the admin already directs elsewhere keeps that choice.
-		if (insertedItemKeys.length > 0 && !isOpenAlexWorkProvider(connection?.provider)) {
+		if (insertedItemKeys.length > 0 && !openAlexWorks) {
 			const enabledLink = alias(itemSourceLink, "enabledItemSourceLink");
 			await db
 				.update(itemSourceLink)
