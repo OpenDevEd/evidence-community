@@ -1,7 +1,24 @@
 import { z } from "zod";
 
+import { jsonObjectSchema, snapshotSchema } from "../source-json";
+
 const text = z.string().nullish();
 const count = z.number().int().nonnegative().nullish();
+// readOpenAlexWork has already taken a detached JSON snapshot. Check the word
+// positions without copying each array a second time.
+const wordIndex = snapshotSchema(
+	z.record(z.string(), z.array(z.number().int().nonnegative())),
+	(value) => {
+		if (!z.util.isPlainObject(value)) return undefined;
+		for (const places of Object.values(value)) {
+			if (!Array.isArray(places)) return undefined;
+			for (const place of places) {
+				if (!Number.isSafeInteger(place) || place < 0) return undefined;
+			}
+		}
+		return value as Record<string, number[]>;
+	},
+);
 const institutionSchema = z
 	.object({
 		id: text,
@@ -32,7 +49,7 @@ const locationSchema = z
 	.loose();
 
 /** Only fields consumed by the mapper are constrained; the source payload stays intact. */
-export const openAlexWorkSchema = z
+const openAlexWorkSchema = z
 	.object({
 		id: z.string().regex(/^(?:https?:\/\/openalex\.org\/)?W\d+$/u),
 		title: text,
@@ -47,9 +64,7 @@ export const openAlexWorkSchema = z
 		publication_date: text,
 		publication_year: z.number().int().min(1).max(9999).nullish(),
 		language: text,
-		abstract_inverted_index: z
-			.record(z.string(), z.array(z.number().int().nonnegative()))
-			.nullish(),
+		abstract_inverted_index: wordIndex.nullish(),
 		biblio: z
 			.object({
 				volume: text,
@@ -88,6 +103,11 @@ export const openAlexWorkSchema = z
 	.loose();
 
 export type OpenAlexWork = z.infer<typeof openAlexWorkSchema>;
+
+export function readOpenAlexWork(input: unknown) {
+	const raw = jsonObjectSchema.parse(input);
+	return { raw, work: openAlexWorkSchema.parse(raw) };
+}
 
 /** OpenAlex's `open_access.is_oa` in a work as stored, or null when it has none. */
 export function workIsOpenAccess(work: unknown) {
