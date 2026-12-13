@@ -11,7 +11,6 @@ type Node = Parameters<typeof visit>[0];
 import { ComponentProps, PropsWithChildren, ReactNode, useMemo } from "react";
 import { twMerge } from "@/lib/tw-merge";
 import { defaultRehypePlugins, Streamdown, type Components } from "streamdown";
-import Link from "next/link";
 import Resource from "../items/Resource";
 import React from "react";
 import { Card } from "@/components/nextui/Card";
@@ -187,12 +186,6 @@ const rehypePlugins: NonNullable<RehypePlugins> = [
 ];
 
 const publicationHrefPattern = /^\/lib\/([^/?#]+)\/?(?:[?#].*)?$/;
-
-function publicationKey(href: unknown) {
-	return typeof href === "string"
-		? href.match(publicationHrefPattern)?.[1]
-		: undefined;
-}
 
 function PageCitationSpan({
 	children,
@@ -378,23 +371,10 @@ export function AIMarkdown({
 				),
 			// A titled link to a publication stays a link, marked as this
 			// library's own. Only the RESOURCE token becomes a full card.
-			a: ({ href, children }) =>
-				publicationKey(href) ? (
-					<PublicationLink
-						href={href as string}
-						itemKey={publicationKey(href) as string}
-					>
-						{children}
-					</PublicationLink>
-				) : href?.startsWith("/") ? (
-					<Link
-						href={href}
-						className="text-link underline"
-						target="_blank"
-						rel="noopener noreferrer"
-					>
-						{children}
-					</Link>
+			a: ({ href, children }) => {
+				const key = href?.match(publicationHrefPattern)?.[1];
+				return href && key ? (
+					<PublicationLink href={href} itemKey={key}>{children}</PublicationLink>
 				) : (
 					<a
 						href={href}
@@ -404,7 +384,8 @@ export function AIMarkdown({
 					>
 						{children}
 					</a>
-				),
+				);
+			},
 			table: ({ children, className, style }) => (
 				<div className="my-6 w-full overflow-x-auto rounded-xl border border-black/10 bg-white dark:border-white/10 dark:bg-secondary">
 					<table

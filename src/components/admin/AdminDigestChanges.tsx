@@ -1,5 +1,4 @@
 // An edition's text marked up against the text AI wrote, so a reviewer sees what a person changed.
-import Link from "next/link";
 import { Fragment, type ReactNode, use } from "react";
 
 import { InlineCitationCard, InlineCitationCardBody, InlineCitationCardTrigger, InlineCitationSource } from "@/components/ai-elements/InlineCitation";
@@ -20,7 +19,7 @@ function Cited({ label, href }: { label: string; href: string }) {
 	const openAccess = use(CitedPublications)[itemKey ?? ""]?.openAccess;
 	if (!itemKey) return <span className={CHIP}>{label}</span>;
 	return <InlineCitationCard>
-		<InlineCitationCardTrigger><Link href={href} target="_blank" rel="noopener noreferrer" className={CHIP}><OpenAccessLabel openAccess={openAccess} iconOnly className="me-1 align-[-0.12em]" iconClassName="size-3.5" />{label}</Link></InlineCitationCardTrigger>
+		<InlineCitationCardTrigger><a href={href} target="_blank" rel="noopener noreferrer" className={CHIP}><OpenAccessLabel openAccess={openAccess} iconOnly className="me-1 align-[-0.12em]" iconClassName="size-3.5" />{label}</a></InlineCitationCardTrigger>
 		<InlineCitationCardBody className="w-96 max-w-[calc(100vw-1.5rem)]">
 			<InlineCitationSource><PublicationLinkPreview itemKey={itemKey} href={href} /></InlineCitationSource>
 		</InlineCitationCardBody>
