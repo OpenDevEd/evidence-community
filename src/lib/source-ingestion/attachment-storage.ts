@@ -1,10 +1,12 @@
-import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
+import { and, eq, exists, inArray, isNull, or, sql } from "drizzle-orm";
 import type { Database, DatabaseTransaction } from "@/db/database-schema";
 import {
 	itemFilePublication,
 	itemSourceLink,
 	sourceConnection,
 	sourceFileCleanup,
+	sourceRecordIssue,
+	sourceSnapshot,
 } from "@/db/schema/source";
 import { item } from "@/db/schema/tables/item";
 import type { EvidenceFileStorage } from "@/lib/admin/file-storage";
@@ -38,71 +40,88 @@ export function truncateUtf8(text: string, maxBytes: number) {
 	throw new Error("Could not truncate UTF-8 text at a valid boundary");
 }
 
+const fileColumns = {
+	itemKey: itemSourceLink.itemKey,
+	publicationSourceConnectionKey:
+		itemFilePublication.sourceConnectionKey,
+	remoteVersion: itemSourceLink.remoteVersion,
+	contentType: item.contentType,
+	coverHeight: item.PDFCoverPageHeight,
+	coverObjectPath: itemFilePublication.coverObjectPath,
+	coverUrl: item.PDFCoverPageImage,
+	coverWidth: item.PDFCoverPageWidth,
+	filename: item.filename,
+	fullText: item.fullTextPDF,
+	linkMode: item.linkMode,
+	md5: item.md5,
+	mtime: item.mtime,
+	objectPath: itemFilePublication.objectPath,
+	pageCount: itemFilePublication.pageCount,
+	sha256: itemFilePublication.sha256,
+	sizeBytes: itemFilePublication.sizeBytes,
+	url: item.url,
+};
+
+/** A Zotero file belongs to a single connection. */
 export async function readSourceFilePublication(
 	database: Database,
 	sourceConnectionKey: string,
 	sourceRecordKey: string,
-	sharedOpenAlex = false,
 ) {
-	const [row] = await database
+	const rows = await database
+		.select(fileColumns)
+		.from(itemSourceLink)
+		.innerJoin(item, eq(item.key, itemSourceLink.itemKey))
+		.leftJoin(itemFilePublication, and(
+			eq(itemFilePublication.itemKey, item.key),
+			eq(itemFilePublication.sourceConnectionKey, sourceConnectionKey),
+		))
+		.where(and(
+			eq(itemSourceLink.sourceConnectionKey, sourceConnectionKey),
+			eq(itemSourceLink.sourceRecordKey, sourceRecordKey),
+		))
+		.limit(1);
+	return rows.at(0);
+}
+
+/**
+ * Several sources can follow the same work. Read the file and original address
+ * from the source that hosted it. An issue on either source requires a retry.
+ */
+export function readOpenAlexFiles(
+	database: Database,
+	sourceConnectionKey: string,
+	recordKeys: string[],
+) {
+	const issue = database.select({ one: sql`1` }).from(sourceRecordIssue).where(and(
+		eq(sourceRecordIssue.sourceRecordKey, itemSourceLink.sourceRecordKey),
+		or(
+			eq(sourceRecordIssue.sourceConnectionKey, sourceConnectionKey),
+			eq(sourceRecordIssue.sourceConnectionKey, itemFilePublication.sourceConnectionKey),
+		),
+	));
+	return database
 		.select({
-			itemKey: itemSourceLink.itemKey,
-			publicationSourceConnectionKey:
-				itemFilePublication.sourceConnectionKey,
-			remoteVersion: itemSourceLink.remoteVersion,
-			contentType: item.contentType,
-			coverHeight: item.PDFCoverPageHeight,
-			coverObjectPath: itemFilePublication.coverObjectPath,
-			coverUrl: item.PDFCoverPageImage,
-			coverWidth: item.PDFCoverPageWidth,
-			filename: item.filename,
-			fullText: item.fullTextPDF,
-			linkMode: item.linkMode,
-			md5: item.md5,
-			mtime: item.mtime,
-			objectPath: itemFilePublication.objectPath,
-			pageCount: itemFilePublication.pageCount,
-			sha256: itemFilePublication.sha256,
-			sizeBytes: itemFilePublication.sizeBytes,
-			url: item.url,
+			...fileColumns,
+			sourceRecordKey: itemSourceLink.sourceRecordKey,
+			payload: sourceSnapshot.payload,
+			hasIssue: exists(issue),
 		})
 		.from(itemSourceLink)
-		.innerJoin(
-			sourceConnection,
-			eq(sourceConnection.key, itemSourceLink.sourceConnectionKey),
-		)
+		.innerJoin(sourceConnection, eq(sourceConnection.key, itemSourceLink.sourceConnectionKey))
 		.innerJoin(item, eq(item.key, itemSourceLink.itemKey))
-		.leftJoin(
-			itemFilePublication,
-			and(
-				eq(itemFilePublication.itemKey, item.key),
-				sharedOpenAlex
-					? undefined
-					: eq(
-							itemFilePublication.sourceConnectionKey,
-							sourceConnectionKey,
-						),
-			),
-		)
-		.where(
-			and(
-				sharedOpenAlex
-					? and(
-							inArray(sourceConnection.provider, OPENALEX_WORK_PROVIDERS),
-							eq(
-								itemSourceLink.sourceConnectionKey,
-								itemFilePublication.sourceConnectionKey,
-							),
-						)
-					: eq(
-							itemSourceLink.sourceConnectionKey,
-							sourceConnectionKey,
-						),
-				eq(itemSourceLink.sourceRecordKey, sourceRecordKey),
-			),
-		)
-		.limit(1);
-	return row;
+		.innerJoin(itemFilePublication, and(
+			eq(itemFilePublication.itemKey, item.key),
+			eq(itemFilePublication.sourceConnectionKey, itemSourceLink.sourceConnectionKey),
+		))
+		.leftJoin(sourceSnapshot, and(
+			eq(sourceSnapshot.itemKey, item.key),
+			eq(sourceSnapshot.sourceConnectionKey, itemFilePublication.sourceConnectionKey),
+		))
+		.where(and(
+			inArray(sourceConnection.provider, OPENALEX_WORK_PROVIDERS),
+			inArray(itemSourceLink.sourceRecordKey, recordKeys),
+		));
 }
 
 export function sourceFileFromPublication(

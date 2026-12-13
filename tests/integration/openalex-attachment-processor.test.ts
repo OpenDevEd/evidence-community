@@ -17,6 +17,7 @@ import {
 	itemFilePublication,
 	sourceConnection,
 	sourceFileCleanup,
+	sourceRecordIssue,
 } from "@/db/schema/source";
 import { openItemDraft, publishItemDraft, unpublishNativeItem } from "@/lib/admin/native-item-service";
 import { libraryConfigSchema } from "@/config/library-config/schema";
@@ -270,6 +271,41 @@ describe("OpenAlex PDF processing", () => {
 			expect(await later.pending("openalex-pdf-a", 10)).toEqual([]);
 		});
 	});
+
+	it("retries just the shared PDF with an issue on its host or the importing source", async () => {
+		await withIsolatedPublicationDatabase(async (database) => {
+			await sources(database);
+			const processor = createOpenAlexAttachmentProcessor({
+				database, storage: new MemoryFileStorage(), maxPdfBytes: 1_000_000,
+			});
+			const [first, pdf] = mapped();
+			const [second, other] = mapped(`${externalUrl}?other`, undefined, 456);
+			const bytes = await createPdf("SHARED PDF");
+			vi.mocked(transport).mockImplementation(async () => new Response(bytes));
+			const host = "openalex-pdf-a";
+			const importer = "openalex-pdf-b";
+			const files = await Promise.all([processor(pdf!, host), processor(other!, host)]);
+			await writeSourceIngestionBatch(database, {
+				sourceConnectionKey: host, expectedCursor: {}, nextCursor: {},
+				mappingProfileVersion: "test", fetchedAt: new Date(), items: [first, second, ...files],
+			});
+			for (const sourceConnectionKey of [importer, host]) {
+				await database.insert(sourceRecordIssue).values({
+					sourceConnectionKey, sourceRecordKey: pdf!.sourceRecordKey,
+					code: "openalex_pdf_download_failed", message: "Try again",
+				});
+				vi.mocked(transport).mockClear();
+				const checked = await Promise.all([processor(other!, importer), processor(pdf!, importer)]);
+				expect(checked.map(result => result.file?.url)).toEqual([files[1]!.file!.url, files[0]!.file!.url]);
+				expect(transport).toHaveBeenCalledTimes(1);
+				expect(String(vi.mocked(transport).mock.calls[0]![0])).toBe(externalUrl);
+				await database.delete(sourceRecordIssue).where(eq(sourceRecordIssue.sourceConnectionKey, sourceConnectionKey));
+			}
+			vi.mocked(transport).mockClear();
+			expect((await processor(pdf!, importer)).file?.url).toBe(files[0]!.file!.url);
+			expect(transport).not.toHaveBeenCalled();
+		});
+	}, 60_000);
 
 	it("shares hosted PDFs, survives refresh failure and rejects a reuse that lost its publication", async () => {
 		await withIsolatedPublicationDatabase(async (database) => {

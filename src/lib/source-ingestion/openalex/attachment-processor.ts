@@ -1,14 +1,12 @@
 import { createHash, randomUUID } from "node:crypto";
 import { isSourceConnectionKey } from "@opendeved/evidence-library-core";
-import { and, eq, inArray } from "drizzle-orm";
 import type { Database } from "@/db/database-schema";
-import { sourceRecordIssue, sourceSnapshot } from "@/db/schema/source";
 import type { EvidenceFileStorage } from "@/lib/admin/file-storage";
 import { processPdfInWorkers } from "@/lib/admin/pdf-pool";
 import {
 	MAX_SOURCE_FULL_TEXT_BYTES,
 	flushSourceFileCleanup,
-	readSourceFilePublication,
+	readOpenAlexFiles,
 	sourceFileFromPublication,
 	truncateUtf8,
 	uploadSourcePublication,
@@ -107,7 +105,31 @@ function phaseTimings() {
 }
 type SourceFile = NonNullable<SourceItemUpsert["file"]>;
 type PdfRecord = SourceItemUpsert & { file: SourceFile & { url: string } };
-type Publication = Awaited<ReturnType<typeof readSourceFilePublication>>;
+type Publication = Awaited<ReturnType<typeof readOpenAlexFiles>>[number] | undefined;
+
+/** Combine reads starting together on the download lanes. Later calls read
+ * again, including a retry on the same source or a subsequent scan. */
+function publicationReader(database: Database) {
+	function batch(connection: string) {
+		const keys = new Set<string>();
+		const result = Promise.resolve().then(async () => {
+			pending.delete(connection);
+			const rows = await readOpenAlexFiles(database, connection, [...keys]);
+			return new Map(rows.map(row => [row.sourceRecordKey, row]));
+		});
+		return { keys, result };
+	}
+	const pending = new Map<string, ReturnType<typeof batch>>();
+	return async (connection: string, key: string) => {
+		let current = pending.get(connection);
+		if (!current) {
+			current = batch(connection);
+			pending.set(connection, current);
+		}
+		current.keys.add(key);
+		return (await current.result).get(key);
+	};
+}
 /** The failure code and reusable file at the step that failed. */
 type Attempt = { issueCode: string; reusable: SourceItemUpsert["file"] };
 
@@ -151,44 +173,11 @@ function reusableFile(existing: Publication, sourceRecordKey: string) {
  * bumps a work's version for any change, such as a citation count, so the
  * version only matters when the records stage cleared it to ask for a look.
  */
-async function isUnchangedPublication(
-	database: Database,
-	record: PdfRecord,
-	existing: Publication,
-	sourceConnectionKey: string,
-) {
-	if (!existing || existing.remoteVersion === null) return false;
-	const [issue] = await database
-		.select()
-		.from(sourceRecordIssue)
-		.where(
-			and(
-				eq(sourceRecordIssue.sourceRecordKey, record.sourceRecordKey),
-				inArray(sourceRecordIssue.sourceConnectionKey, [
-					sourceConnectionKey,
-					existing.publicationSourceConnectionKey!,
-				]),
-			),
-		)
-		.limit(1);
-	const [snapshot] = await database
-		.select({ payload: sourceSnapshot.payload })
-		.from(sourceSnapshot)
-		.where(
-			and(
-				eq(sourceSnapshot.itemKey, existing.itemKey),
-				eq(
-					sourceSnapshot.sourceConnectionKey,
-					existing.publicationSourceConnectionKey!,
-				),
-			),
-		)
-		.limit(1);
-	return (
-		!issue &&
-		snapshot !== undefined &&
-		originalPdfUrl(snapshot.payload) === record.file.url
-	);
+function isUnchangedPublication(record: PdfRecord, existing: Publication) {
+	return existing?.remoteVersion != null &&
+		!existing.hasIssue &&
+		existing.payload !== null &&
+		originalPdfUrl(existing.payload) === record.file.url;
 }
 
 async function publishNewPdf(
@@ -240,29 +229,17 @@ async function publishNewPdf(
 
 async function publishPdf(
 	options: RunOptions,
+	read: ReturnType<typeof publicationReader>,
 	record: PdfRecord,
 	sourceConnectionKey: string,
 	attempt: Attempt,
 	quick: boolean,
 ) {
 	assertPublicationIdentity(record, sourceConnectionKey);
-	const existing = await readSourceFilePublication(
-		options.database,
-		sourceConnectionKey,
-		record.sourceRecordKey,
-		true,
-	);
+	const existing = await read(sourceConnectionKey, record.sourceRecordKey);
 	const reusable = reusableFile(existing, record.sourceRecordKey);
 	attempt.reusable = reusable;
-	if (
-		reusable &&
-		(await isUnchangedPublication(
-			options.database,
-			record,
-			existing,
-			sourceConnectionKey,
-		))
-	) {
+	if (reusable && isUnchangedPublication(record, existing)) {
 		return withPublishedFile(record, reusable);
 	}
 	attempt.issueCode = "openalex_pdf_download_failed";
@@ -315,6 +292,7 @@ export function createOpenAlexAttachmentProcessor(processorOptions: ProcessorOpt
 	}
 	const options: RunOptions = { ...processorOptions, timings: phaseTimings(), memory: pdfSearchMemory(processorOptions.database) };
 	const queue = pdfSearchQueue(processorOptions.database);
+	const read = publicationReader(options.database);
 	const publish = async (record: SourceItemUpsert, sourceConnectionKey: string, quick: boolean): Promise<SourceItemUpsert> => {
 		if (!isUnpublishedPdf(record)) return record;
 		const attempt: Attempt = {
@@ -324,6 +302,7 @@ export function createOpenAlexAttachmentProcessor(processorOptions: ProcessorOpt
 		try {
 			return await publishPdf(
 				options,
+				read,
 				record,
 				sourceConnectionKey,
 				attempt,
@@ -351,22 +330,12 @@ export function createOpenAlexAttachmentProcessor(processorOptions: ProcessorOpt
 		sourceConnectionKey: string,
 	): Promise<SourceItemUpsert> => {
 		if (!isUnpublishedPdf(record)) return record;
-		const existing = await readSourceFilePublication(
-			options.database,
-			sourceConnectionKey,
-			record.sourceRecordKey,
-			true,
-		);
+		const existing = await read(sourceConnectionKey, record.sourceRecordKey);
 		const reusable = reusableFile(existing, record.sourceRecordKey);
 		if (!reusable) return record;
 		// A PDF whose URL changed, or whose last refresh failed, keeps its file
 		// until the PDF stage looks again. Clearing its version asks for that look.
-		const unchanged = await isUnchangedPublication(
-			options.database,
-			record,
-			existing,
-			sourceConnectionKey,
-		);
+		const unchanged = isUnchangedPublication(record, existing);
 		return withPublishedFile(
 			unchanged ? record : { ...record, remoteVersion: null },
 			reusable,

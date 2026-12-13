@@ -415,16 +415,32 @@ async function updateClaimedRun(
 	return Boolean(run);
 }
 
-async function heartbeatRun(
+/** PDF lanes often ask together. Share one renewal for callers already
+ * waiting when it starts. Anyone arriving later needs another lease check. */
+function runHeartbeat(
 	options: SourceOrchestratorOptions,
 	claimed: ClaimedRun,
 	leaseDurationMs: number,
 	workerId: string,
 ) {
-	const now = (options.now ?? (() => new Date()))();
-	await options.database.transaction(async (transaction) => {
-		await updateClaimedRun(transaction, claimed, workerId, now, { leaseExpiresAt: expiryFrom(now, leaseDurationMs) });
-	});
+	let previous = Promise.resolve();
+	let waiting: Promise<void> | undefined;
+	function renew() {
+		waiting = undefined;
+		return options.database.transaction(async (transaction) => {
+			const now = (options.now ?? (() => new Date()))();
+			await updateClaimedRun(transaction, claimed, workerId, now, {
+				leaseExpiresAt: expiryFrom(now, leaseDurationMs),
+			});
+		});
+	}
+	return () => {
+		if (waiting) return waiting;
+		// Every caller gets the failure. A subsequent check still runs.
+		waiting = previous.then(renew, renew);
+		previous = waiting;
+		return waiting;
+	};
 }
 
 /**
@@ -519,11 +535,8 @@ async function reportRunProgress(
 }
 
 async function heartbeatLoop(
-	options: SourceOrchestratorOptions,
-	claimed: ClaimedRun,
+	heartbeat: () => Promise<void>,
 	heartbeatIntervalMs: number,
-	leaseDurationMs: number,
-	workerId: string,
 	signal: AbortSignal,
 	onFailure: (error: unknown) => void,
 ) {
@@ -536,12 +549,7 @@ async function heartbeatLoop(
 			return;
 		}
 		try {
-			await heartbeatRun(
-				options,
-				claimed,
-				leaseDurationMs,
-				workerId,
-			);
+			await heartbeat();
 		} catch (error) {
 			onFailure(error);
 			return;
@@ -566,12 +574,10 @@ export async function runSourceConnection(
 	}
 	const abortController = new AbortController();
 	let heartbeatFailure: unknown;
+	const heartbeat = runHeartbeat(options, claimed, leaseDurationMs, workerId);
 	const loop = heartbeatLoop(
-		options,
-		claimed,
+		heartbeat,
 		heartbeatIntervalMs,
-		leaseDurationMs,
-		workerId,
 		abortController.signal,
 		(error) => {
 			heartbeatFailure = error;
@@ -584,13 +590,7 @@ export async function runSourceConnection(
 			await adapter.sync({
 				credentialResolver: options.credentialResolver,
 				database: options.database,
-				heartbeat: () =>
-					heartbeatRun(
-						options,
-						claimed,
-						leaseDurationMs,
-						workerId,
-					),
+				heartbeat,
 				run: {
 					id: claimed.runId,
 					report: (done, total, pdfs) =>
@@ -600,7 +600,7 @@ export async function runSourceConnection(
 			}),
 		);
 		if (heartbeatFailure) throw heartbeatFailure;
-		await heartbeatRun(options, claimed, leaseDurationMs, workerId);
+		await heartbeat();
 		await finishRunSucceeded(options, claimed, result, workerId);
 		logRuns([{ ...line, seconds: Math.round((Date.now() - startedAt.getTime()) / 1000), status: "succeeded", result }]);
 		return {
