@@ -348,49 +348,50 @@ export function enqueueItemSearchReprojection(
 	return enqueueItemSearchReprojections(transaction, [input], input.queuedAt);
 }
 
-/** Queues records for search again without a new revision. A run's own re-queues count toward its search update. */
+/**
+ * Queue the current revision again. A writer keeps its lease but sees a new id
+ * and releases that version for a fresh read. Link imports instead need a new
+ * revision for actively leased records. Return those keys without changing them.
+ */
 export async function enqueueItemSearchReprojections(
 	transaction: DatabaseTransaction,
 	items: readonly { itemKey: string; revision: number }[],
 	queuedAt: Date,
 	sourceSyncRunId: number | null = null,
+	whenLeased: "requeue" | "new-revision" = "requeue",
 ) {
-	for (const chunk of chunkValues(items, 1_000)) {
-		await transaction
-			.insert(outbox)
-			.values(chunk.map((entry) => ({
-				entityType: "item" as const,
-				entityKey: entry.itemKey,
-				operation: "upsert" as const,
-				revision: entry.revision,
-				nextAttemptAt: queuedAt,
-				sourceSyncRunId,
-			})))
-			.onConflictDoUpdate({
-				target: [outbox.entityType, outbox.entityKey, outbox.revision],
-				set: {
-					// A new id changes the record's version, so cached item pages read the change.
-					// Drizzle leaves identity columns out of its update types.
-					...({ id: sql`DEFAULT` } as object),
-					attempts: 0,
-					lastError: null,
-					nextAttemptAt: queuedAt,
-					leaseOwner: null,
-					leaseExpiresAt: null,
-					processedAt: null,
-					deadLetteredAt: null,
-					// A re-queue counts from now, so a run's search update does not date from the record's import.
-					// A row still waiting in a run's search update keeps its time, which says which stage queued it.
-					createdAt: sql`CASE WHEN ${outbox.processedAt} IS NULL AND ${outbox.sourceSyncRunId} IS NOT NULL THEN ${outbox.createdAt} ELSE ${queuedAt}::timestamptz END`,
-					// A row another run queued and search has not reached stays that run's.
-					...(sourceSyncRunId === null
-						? {}
-						: {
-								sourceSyncRunId: sql`CASE WHEN ${outbox.processedAt} IS NULL AND ${outbox.sourceSyncRunId} IS NOT NULL THEN ${outbox.sourceSyncRunId} ELSE ${sourceSyncRunId} END`,
-							}),
-				},
-			});
+	// Take locks in the worker's key order, including across chunks.
+	const ordered = items.toSorted((a, b) => a.itemKey < b.itemKey ? -1 : a.itemKey > b.itemKey ? 1 : 0);
+	const leased: string[] = [];
+	// ON CONFLICT locks even the rows it skips. Only inserts and updates are returned.
+	const skipLeased = whenLeased === "new-revision";
+	const returning = skipLeased ? sql`
+		WHERE o."leaseExpiresAt" IS NULL OR o."leaseExpiresAt" <= excluded."nextAttemptAt"
+		RETURNING o."entityKey"` : sql``;
+	for (const chunk of chunkValues(ordered, 1_000)) {
+		const keys = chunk.map(entry => entry.itemKey);
+		const result = await transaction.execute<{ entityKey: string }>(sql`
+			INSERT INTO ${outbox} AS o ("entityType", "entityKey", operation, revision, "nextAttemptAt", "sourceSyncRunId")
+			SELECT 'item', v.key, 'upsert', v.revision, ${queuedAt.toISOString()}::timestamptz, ${sourceSyncRunId}::bigint
+			FROM unnest(${sql.param(keys)}::varchar[], ${sql.param(chunk.map(entry => entry.revision))}::bigint[]) AS v(key, revision)
+			ORDER BY v.key
+			ON CONFLICT ("entityType", "entityKey", revision) DO UPDATE SET
+				-- The id is also the version read by cached record pages.
+				id = DEFAULT, attempts = 0, "lastError" = NULL, "nextAttemptAt" = excluded."nextAttemptAt",
+				"processedAt" = NULL, "deadLetteredAt" = NULL,
+				-- A pending run keeps the stage and time that first queued it.
+				"createdAt" = CASE WHEN o."processedAt" IS NULL AND o."sourceSyncRunId" IS NOT NULL
+					THEN o."createdAt" ELSE excluded."nextAttemptAt" END,
+				"sourceSyncRunId" = CASE WHEN o."processedAt" IS NULL AND o."sourceSyncRunId" IS NOT NULL
+					THEN o."sourceSyncRunId" ELSE coalesce(excluded."sourceSyncRunId", o."sourceSyncRunId") END
+			${returning}
+		`);
+		if (skipLeased && result.rows.length < keys.length) {
+			const queued = new Set(result.rows.map(row => row.entityKey));
+			for (const key of keys) if (!queued.has(key)) leased.push(key);
+		}
 	}
+	return leased;
 }
 
 type BeforeClaim = (provider: PublicationProvider) => Promise<void>;

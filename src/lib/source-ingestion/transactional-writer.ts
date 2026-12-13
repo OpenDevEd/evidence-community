@@ -151,23 +151,7 @@ async function requeueLinkedRecords(
 			.from(item)
 			.where(and(inArray(item.key, chunk), eq(item.deleted, 0)))));
 	}
-	// One key order across chunks, so two imports locking the same records cannot deadlock.
-	current.sort((left, right) => (left.itemKey < right.itemKey ? -1 : left.itemKey > right.itemKey ? 1 : 0));
-	const leased = new Set<string>();
-	for (const chunk of chunkValues(current, 1_000)) {
-		const values = sql.join(chunk.map((entry) => sql`(${entry.itemKey}, ${entry.revision}::bigint)`), sql`, `);
-		const rows = await transaction.execute<{ entityKey: string; leased: boolean }>(sql`
-			SELECT o."entityKey", (o."processedAt" IS NULL AND o."leaseExpiresAt" > ${queuedAt}) AS leased
-			FROM "outbox" o
-			JOIN (VALUES ${values}) AS v("key", "revision")
-				ON o."entityType" = 'item' AND o."entityKey" = v."key" AND o."revision" = v."revision"
-			ORDER BY o."entityKey"
-			FOR UPDATE OF o
-		`);
-		for (const row of rows.rows) if (row.leased) leased.add(row.entityKey);
-	}
-	await enqueueItemSearchReprojections(transaction, current.filter((entry) => !leased.has(entry.itemKey)), queuedAt, sourceSyncRunId);
-	return [...leased];
+	return enqueueItemSearchReprojections(transaction, current, queuedAt, sourceSyncRunId, "new-revision");
 }
 
 async function publicationTargetedKeys(transaction: Transaction, keys: string[]) {

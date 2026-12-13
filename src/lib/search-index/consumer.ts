@@ -61,7 +61,7 @@ export type SearchOutboxConsumerOptions = {
 	database: Database;
 	heartbeatIntervalMs?: number;
 	/** Where the library's records go, in the engine it searches. */
-	writer: SearchIndexWriter;
+	writer: Pick<SearchIndexWriter, "batch">;
 	leaseDurationMs?: number;
 	maxDocumentBatchBytes?: number;
 	maxAttempts?: number;
@@ -232,7 +232,7 @@ async function claimEvents(
 		await transaction.execute(
 			sql`select pg_advisory_xact_lock(hashtextextended('search-outbox-claim', 0))`,
 		);
-		const candidates = await transaction
+		const candidates = transaction.$with("candidates").as(transaction
 			.select({ id: outbox.id })
 			.from(outbox)
 			.where(
@@ -252,28 +252,23 @@ async function claimEvents(
 			)
 			.orderBy(asc(outbox.id))
 			.for("update", { skipLocked: true })
-			.limit(limit);
-		if (candidates.length === 0) return [];
+			.limit(limit));
 
 		return transaction
+			.with(candidates)
 			.update(outbox)
 			.set({
 				leaseExpiresAt: expiresAt(claimedAt, leaseDurationMs),
 				leaseOwner: workerId,
 			})
-			.where(
-				inArray(
-					outbox.id,
-					candidates.map(({ id }) => id),
-				),
-			)
+			.where(inArray(outbox.id, transaction.select().from(candidates)))
 			.returning();
 	});
 }
 
 /**
  * Updates events after locking them in entity key order, the order a source
- * import locks them in (`requeueLinkedRecords`). A plain `id IN (...)` update
+ * import locks them in (`enqueueItemSearchReprojections`). A plain `id IN (...)` update
  * locks in id order, so it could deadlock with an import holding a later id.
  */
 function updateInKeyOrder<T>(
@@ -292,14 +287,39 @@ function updateInKeyOrder<T>(
 	});
 }
 
-/** Events this worker still holds: leased to it and not yet finished. */
-function stillLeased(ids: readonly number[], workerId: string) {
-	return and(
-		inArray(outbox.id, [...ids]),
-		eq(outbox.leaseOwner, workerId),
-		isNull(outbox.processedAt),
-		isNull(outbox.deadLetteredAt),
-	);
+const unleased = { leaseExpiresAt: null, leaseOwner: null };
+const eventsById = (ids: number[]) => sql`${outbox.id} = ANY(${sql.param(ids)}::bigint[])`;
+
+/**
+ * A requeue replaces the public version (id), but the writer still owns that
+ * entity and revision until it finishes. Match on the unique key so even a
+ * requeue committed while we wait for its row lock is seen. Lock in import
+ * order so the next statement can use the current ids safely.
+ */
+async function lockedClaim(
+	transaction: DatabaseTransaction,
+	events: readonly ClaimedEvent[],
+	workerId: string,
+) {
+	const rows = await transaction.execute<{ id: string; original: string }>(sql`
+		SELECT o.id, sent.original FROM ${outbox} o
+		JOIN unnest(
+			${sql.param(events.map(event => event.entityType))}::text[],
+			${sql.param(events.map(event => event.entityKey))}::varchar[],
+			${sql.param(events.map(event => event.revision))}::bigint[],
+			${sql.param(events.map(event => event.id))}::bigint[]
+		) AS sent(kind, key, revision, original)
+			ON o."entityType" = sent.kind AND o."entityKey" = sent.key AND o.revision = sent.revision
+		WHERE o."leaseOwner" = ${workerId} AND o."processedAt" IS NULL AND o."deadLetteredAt" IS NULL
+		ORDER BY o."entityKey", o.id
+		FOR UPDATE OF o
+	`);
+	return new Map(rows.rows.map(row => [Number(row.original), Number(row.id)]));
+}
+
+function requireAllLeases(events: readonly ClaimedEvent[], current: Map<number, number>) {
+	const missing = events.find(event => !current.has(event.id));
+	if (missing) throw new SearchOutboxLeaseLostError(missing.id);
 }
 
 async function releaseEvents(
@@ -307,11 +327,10 @@ async function releaseEvents(
 	events: readonly ClaimedEvent[],
 	workerId: string,
 ) {
-	const ids = events.map(({ id }) => id);
-	await updateInKeyOrder(options.database, ids, (transaction) => transaction
-		.update(outbox)
-		.set({ leaseExpiresAt: null, leaseOwner: null })
-		.where(stillLeased(ids, workerId)));
+	await options.database.transaction(async transaction => {
+		const current = await lockedClaim(transaction, events, workerId);
+		await transaction.update(outbox).set(unleased).where(eventsById([...current.values()]));
+	});
 }
 
 async function heartbeatEvents(
@@ -319,19 +338,33 @@ async function heartbeatEvents(
 	events: readonly ClaimedEvent[],
 	leaseDurationMs: number,
 	workerId: string,
+	renewThrough?: Date,
 ) {
-	const heartbeatAt = now(options);
-	const ids = events.map(({ id }) => id);
-	const updated = await updateInKeyOrder(options.database, ids, (transaction) => transaction
-		.update(outbox)
-		.set({
-			leaseExpiresAt: expiresAt(heartbeatAt, leaseDurationMs),
-		})
-		.where(stillLeased(ids, workerId))
-		.returning({ id: outbox.id }));
-	if (updated.length !== events.length) {
-		throw new SearchOutboxLeaseLostError(events[0]!.id);
-	}
+	return options.database.transaction(async transaction => {
+		const current = await lockedClaim(transaction, events, workerId);
+		requireAllLeases(events, current);
+		const ids = [...current.values()];
+		await transaction.update(outbox)
+			.set({ leaseExpiresAt: expiresAt(now(options), leaseDurationMs) })
+			.where(and(eventsById(ids), renewThrough && lte(outbox.leaseExpiresAt, renewThrough)));
+		return ids;
+	});
+}
+
+/** Recheck the latest ids before every write. An edit alone doesn't require extending a whole batch. */
+async function checkBeforeWrite(
+	options: SearchOutboxConsumerOptions,
+	events: readonly ClaimedEvent[],
+	validated: ValidatedConsumerOptions,
+	ids: number[],
+) {
+	const { workerId, leaseDurationMs, heartbeatIntervalMs } = validated;
+	const nextBeat = expiresAt(now(options), heartbeatIntervalMs);
+	const [held] = await options.database.select({ count: count() }).from(outbox).where(and(
+		eventsById(ids), eq(outbox.leaseOwner, workerId), gt(outbox.leaseExpiresAt, nextBeat),
+	));
+	if (held?.count === events.length) return ids;
+	return heartbeatEvents(options, events, leaseDurationMs, workerId, nextBeat);
 }
 
 async function heartbeatLoop(
@@ -360,25 +393,39 @@ async function heartbeatLoop(
 	}
 }
 
+/** Release a newer version for the next claim. Only versions we actually sent can succeed or fail. */
+async function finishClaim(
+	transaction: DatabaseTransaction,
+	events: readonly ClaimedEvent[],
+	workerId: string,
+	requireAll: boolean,
+) {
+	const current = await lockedClaim(transaction, events, workerId);
+	if (requireAll) requireAllLeases(events, current);
+	const changed: number[] = [];
+	const same: ClaimedEvent[] = [];
+	const lost: number[] = [];
+	for (const event of events) {
+		const id = current.get(event.id);
+		if (id === undefined) lost.push(event.id);
+		else if (id === event.id) same.push(event);
+		else changed.push(id);
+	}
+	if (changed.length) await transaction.update(outbox).set(unleased).where(eventsById(changed));
+	return { same, lost };
+}
+
 async function acknowledgeEvents(
 	options: SearchOutboxConsumerOptions,
 	events: readonly ClaimedEvent[],
 	workerId: string,
 ) {
-	const ids = events.map(({ id }) => id);
-	const acknowledged = await updateInKeyOrder(options.database, ids, (transaction) => transaction
-		.update(outbox)
-		.set({
-			lastError: null,
-			leaseExpiresAt: null,
-			leaseOwner: null,
-			processedAt: now(options),
-		})
-		.where(stillLeased(ids, workerId))
-		.returning({ id: outbox.id }));
-	if (acknowledged.length !== events.length) {
-		throw new SearchOutboxLeaseLostError(events[0]!.id);
-	}
+	await options.database.transaction(async transaction => {
+		const { same } = await finishClaim(transaction, events, workerId, true);
+		if (same.length) await transaction.update(outbox)
+			.set({ ...unleased, lastError: null, processedAt: now(options) })
+			.where(eventsById(same.map(event => event.id)));
+	});
 }
 
 async function failEvents(
@@ -390,40 +437,26 @@ async function failEvents(
 	retryBaseMs: number,
 	retryMaxMs: number,
 ) {
-	// Each event is marked on its own. A lease that was lost on one event
-	// must not stop the others from getting their retry time, or they stay
-	// leased until the lease expires and block every later event for the
-	// same entity.
 	const failedAt = now(options);
-	const lost: number[] = [];
-	for (const event of events) {
-		const attempts = event.attempts + 1;
-		const retryDelay = Math.min(
-			retryMaxMs,
-			retryBaseMs * 2 ** Math.min(attempts - 1, 30),
-		);
-		const [failed] = await options.database
-			.update(outbox)
-			.set({
-				attempts,
-				deadLetteredAt: attempts >= maxAttempts ? failedAt : null,
-				lastError: errorMessage(error),
-				leaseExpiresAt: null,
-				leaseOwner: null,
-				nextAttemptAt: new Date(failedAt.getTime() + retryDelay),
-			})
-			.where(
-				and(
-					eq(outbox.id, event.id),
-					eq(outbox.leaseOwner, workerId),
-					isNull(outbox.processedAt),
-					isNull(outbox.deadLetteredAt),
-				),
-			)
-			.returning({ id: outbox.id });
-		if (!failed) lost.push(event.id);
-	}
-	return lost;
+	const lastError = errorMessage(error);
+	return options.database.transaction(async transaction => {
+		// A lost lease must not strand the other events. Those with the same
+		// retry budget also have the same delay, so they can be updated together.
+		const { same, lost } = await finishClaim(transaction, events, workerId, false);
+		for (const [attempts, batch] of Map.groupBy(same, event => event.attempts + 1)) {
+			const retryDelay = Math.min(retryMaxMs, retryBaseMs * 2 ** Math.min(attempts - 1, 30));
+			await transaction.update(outbox)
+				.set({
+					...unleased,
+					attempts,
+					deadLetteredAt: attempts >= maxAttempts ? failedAt : null,
+					lastError,
+					nextAttemptAt: new Date(failedAt.getTime() + retryDelay),
+				})
+				.where(eventsById(batch.map(event => event.id)));
+		}
+		return lost;
+	});
 }
 
 /** Writes one projection plan to the library's index, searchable once this returns. */
@@ -489,6 +522,7 @@ async function indexClaimedEvents(
 	heartbeatFailure: () => unknown,
 ) {
 	const eventIds = events.map(({ id }) => id);
+	let leaseIds = eventIds;
 	const batch = options.writer.batch({
 		checkLease: () => {
 			if (heartbeatFailure()) throw heartbeatFailure();
@@ -513,12 +547,7 @@ async function indexClaimedEvents(
 	)) {
 		throwIfAborted(options.signal);
 		if (heartbeatFailure()) throw heartbeatFailure();
-		await heartbeatEvents(
-			options,
-			events,
-			validated.leaseDurationMs,
-			validated.workerId,
-		);
+		leaseIds = await checkBeforeWrite(options, events, validated, leaseIds);
 		await options.onProgress?.({
 			batchProgress: null,
 			batchUid: null,
@@ -581,7 +610,6 @@ async function processClaimedEvents(
 			() => heartbeatFailure,
 		);
 		if (heartbeatFailure) throw heartbeatFailure;
-		await heartbeatEvents(options, events, leaseDurationMs, workerId);
 		await acknowledgeEvents(options, events, workerId);
 		options.onPagesChanged?.(pageKeys);
 		return {
