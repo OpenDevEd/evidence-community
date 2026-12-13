@@ -5,7 +5,7 @@ import { it, expect, vi } from "vitest";
 vi.mock("server-only", () => ({}));
 const smtp = vi.hoisted(() => ({sendMail: vi.fn()}));
 vi.mock("nodemailer", () => ({default: {createTransport: () => ({sendMail: smtp.sendMail, close() {}})}}));
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { withIsolatedPublicationDatabase } from "../helpers/isolated-publication-database";
 import { libraryConfigSchema } from "@/config/library-config/schema";
 import { maximalLibraryConfig } from "../fixtures/library-config";
@@ -135,6 +135,55 @@ it("checks back while OpenScholar writes a digest without spending an attempt, t
   });
 }, 120_000);
 
+it("edits a published record without waiting for the notification table", async () => {
+  await withIsolatedPublicationDatabase(async (db, client) => {
+    const draft = await createNativeItemDraft(db, {itemType: "Report", title: "First publication"});
+    await publishItemDraft(db, draft.itemKey);
+    await client.query('BEGIN; LOCK TABLE "notificationItem" IN ACCESS EXCLUSIVE MODE');
+    try {
+      await db.transaction(async tx => {
+        await tx.execute(sql`SET LOCAL lock_timeout = '500ms'`);
+        const edited = await tx.execute(sql`
+          UPDATE "item" SET title = 'Correction', revision = revision + 1, deleted = deleted
+          WHERE key = ${draft.itemKey}
+        `);
+        expect(edited.rowCount).toBe(1);
+      });
+    } finally {
+      await client.query("ROLLBACK");
+    }
+  });
+}, 120_000);
+
+it("records a first publication when a child, attachment or returning key becomes a standalone report", async () => {
+  await withIsolatedPublicationDatabase(async (db, client) => {
+    await client.query(`
+      INSERT INTO "itemIdentity" (key, "sourceConnectionKey", "sourceRecordKey")
+        SELECT k, 'native', k FROM unnest(ARRAY['PARE2222','CHLD2222','FILE2222','BACK2222']) AS k;
+      INSERT INTO item (key, "sourceConnectionKey", "sourceRecordKey", "itemType", title, "parentItem")
+        VALUES ('PARE2222', 'native', 'PARE2222', 'Report', 'Parent', NULL),
+               ('CHLD2222', 'native', 'CHLD2222', 'Report', 'Child', 'PARE2222'),
+               ('FILE2222', 'native', 'FILE2222', 'Attachment', 'File', NULL),
+               ('BACK2222', 'native', 'BACK2222', 'Note', 'Note', NULL);
+      DELETE FROM item WHERE key = 'BACK2222';
+    `);
+    const additions = async () => (await db.select().from(notificationItem))
+      .filter(row => row.itemKey !== "PARE2222");
+    const held = await additions();
+    expect(held).toHaveLength(3);
+    for (const row of held) expect(row).toMatchObject({eligible: false, firstPublishedAt: null});
+    await client.query(`
+      UPDATE item SET "parentItem" = NULL WHERE key = 'CHLD2222';
+      UPDATE item SET "itemType" = 'Report' WHERE key = 'FILE2222';
+      INSERT INTO item (key, "sourceConnectionKey", "sourceRecordKey", "itemType", title)
+        VALUES ('BACK2222', 'native', 'BACK2222', 'Report', 'Returned');
+    `);
+    const published = await additions();
+    expect(published).toHaveLength(3);
+    for (const row of published) expect(row).toMatchObject({eligible: true, firstPublishedAt: expect.any(Date)});
+  });
+}, 120_000);
+
 it("excludes the first Zotero sync but includes subsequent additions, including after an empty initial sync", async () => {
   await withIsolatedPublicationDatabase(async (db, client) => {
     await client.query(`INSERT INTO "sourceConnection" ("key", "provider", "scopeKind", "externalScopeKey", "syncCursor") VALUES ('zotero-test', 'zotero', 'group', '123456', '{}')`);
@@ -156,15 +205,20 @@ it("excludes the first Zotero sync but includes subsequent additions, including 
 it("excludes an import source's first run but includes what it adds later, and backfills those additions", async () => {
   await withIsolatedPublicationDatabase(async (db, client) => {
     await client.query(`INSERT INTO "sourceConnection" ("key", "provider", "scopeKind") VALUES ('openalex-test', 'openalex', 'query')`);
-    const add = async (key: string) => {
+    const add = async (key: string, deleted = 0) => {
       await client.query('INSERT INTO "itemIdentity" ("key", "sourceConnectionKey", "sourceRecordKey") VALUES ($1, $2, $1)', [key, "openalex-test"]);
-      await client.query('INSERT INTO "item" ("key", "sourceConnectionKey", "sourceRecordKey", "itemType", "title") VALUES ($1, $2, $1, $3, $4)', [key, "openalex-test", "JournalArticle", "Imported work"]);
+      await client.query('INSERT INTO "item" ("key", "sourceConnectionKey", "sourceRecordKey", "itemType", "title", deleted) VALUES ($1, $2, $1, $3, $4, $5)', [key, "openalex-test", "JournalArticle", "Imported work", deleted]);
     };
     const eligible = async () => Object.fromEntries((await db.select().from(notificationItem)).map(row => [row.itemKey, row.eligible]));
     await add("FIRST222");
+    await add("HELD2222", 1);
+    expect((await db.select().from(notificationItem).where(eq(notificationItem.itemKey, "HELD2222")))[0].firstPublishedAt).toBeNull();
     await client.query(`INSERT INTO "sourceSyncState" ("sourceConnectionKey", "lastSuccessAt") VALUES ('openalex-test', now())`);
+    // Only the record that was never published is a new addition when both become visible.
+    await client.query(`UPDATE "item" SET deleted = 1 WHERE key = 'FIRST222'`);
+    await client.query(`UPDATE "item" SET deleted = 0 WHERE key IN ('FIRST222', 'HELD2222')`);
     await add("LATER222");
-    expect(await eligible()).toMatchObject({FIRST222: false, LATER222: true});
+    expect(await eligible()).toMatchObject({FIRST222: false, HELD2222: true, LATER222: true});
 
     // The old rule left later additions out; the backfill takes back only those.
     await client.query(`INSERT INTO "sourceSyncRun" ("sourceConnectionKey", "workerId", "status", "startedAt", "finishedAt", "result") VALUES ('openalex-test', 'worker', 'succeeded', '2026-09-28T00:00:00Z', '2026-09-28T01:00:00Z', '{}')`);
