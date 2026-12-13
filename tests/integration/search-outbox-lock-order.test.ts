@@ -13,7 +13,7 @@ import {
 } from "@/lib/search-index/consumer";
 import { withIsolatedPublicationDatabase } from "../helpers/isolated-publication-database";
 
-it("renews a worker's leases while an import locks the same search events in key order", async () => {
+it("renews and releases the right leases when an import replaces a version while the heartbeat waits", async () => {
 	await withIsolatedPublicationDatabase(async (db, importConnection) => {
 		// Row ids run opposite to key order, the order imports lock events in.
 		await db.insert(outbox).values([
@@ -54,6 +54,8 @@ it("renews a worker's leases while an import locks the same search events in key
 			await delay(20);
 		}
 		await lockEvent("BBBBBBBB");
+		// A requeue changes the id after the heartbeat has already found the old row.
+		await importConnection.query(`UPDATE "outbox" SET id = DEFAULT WHERE "entityKey" = 'AAAAAAAA'`);
 		await importConnection.query("COMMIT");
 
 		finishIndexing();
