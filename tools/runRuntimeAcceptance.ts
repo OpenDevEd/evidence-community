@@ -1696,6 +1696,7 @@ function publicExpectations(profile: Profile) {
 		PLAYWRIGHT_EXPECTED_AI_SEARCH: String(config.features.aiSearch),
 		PLAYWRIGHT_EXPECTED_DEEP_RESEARCH: String(config.features.deepResearch),
 		PLAYWRIGHT_EXPECTED_GAP_MAP: String(Boolean(enabledGapMap)),
+		PLAYWRIGHT_EXPECTED_DOWNLOADS: String(config.features.downloads),
 		PLAYWRIGHT_EXPECTED_EXPORT_RIS: String(
 			config.features.downloads && config.exports.ris,
 		),
