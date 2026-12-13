@@ -1,18 +1,23 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { processPdfInWorkers } from "@/lib/admin/pdf-pool";
+import { pdfWorkerCount, processPdfInWorkers } from "@/lib/admin/pdf-pool";
 import { InvalidPdfError } from "@/lib/admin/pdf-processing";
 import { createPdf } from "../helpers/file-storage";
 
 describe("processPdfInWorkers", () => {
-	it("reads several PDFs at once in worker threads, each with its own text", async () => {
-		const pdfs = await Promise.all(Array.from({ length: 6 }, (_, index) => createPdf(`Document ${index}`)));
-		const sizes = pdfs.map((pdf) => pdf.byteLength);
+	it("reads more PDFs than there are workers and keeps each input intact", async () => {
+		const length = pdfWorkerCount() + 2;
+		const originals = await Promise.all(Array.from({ length }, (_, index) => createPdf(`Document ${index}`)));
+		const pdfs = originals.map((pdf) => {
+			const padded = new Uint8Array(pdf.length + 64).fill(0xff);
+			padded.set(pdf, 32);
+			return padded.subarray(32, 32 + pdf.length);
+		});
 		const read = await Promise.all(pdfs.map((pdf) => processPdfInWorkers(pdf)));
-		expect(read.map((pdf) => pdf.text.includes(`Document ${read.indexOf(pdf)}`))).toEqual(Array(6).fill(true));
+		read.forEach((pdf, index) => expect(pdf.text).toContain(`Document ${index}`));
 		expect(read.every((pdf) => pdf.pageCount === 1 && pdf.coverWidth === 1600 && pdf.cover.byteLength > 0)).toBe(true);
 		// The caller keeps its bytes.
-		expect(pdfs.map((pdf) => pdf.byteLength)).toEqual(sizes);
+		expect(pdfs).toEqual(originals);
 	});
 
 	it("gives the same errors as reading in this thread", async () => {

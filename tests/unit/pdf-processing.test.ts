@@ -14,9 +14,26 @@ vi.mock("pdfjs-dist/legacy/build/pdf.mjs", async (importOriginal) => {
 	};
 });
 
-import { InvalidPdfError, processPdf } from "@/lib/admin/pdf-processing";
+import { assertPdfHeader, InvalidPdfError, processPdf } from "@/lib/admin/pdf-processing";
 
 afterEach(() => vi.useRealTimers());
+
+it("accepts a PDF marker starting at byte 1024 of the file but no later", () => {
+	const file = Buffer.alloc(1070);
+	file.write("%PDF-", 0);
+	file.write("%PDF-", 1040);
+	assertPdfHeader(file.subarray(16));
+	expect(() => assertPdfHeader(file.subarray(15))).toThrow(InvalidPdfError);
+	expect(() => assertPdfHeader(file.subarray(16, 1044))).toThrow(InvalidPdfError);
+});
+
+it("reads a PDF from a slice of a Node buffer and leaves the original intact", async () => {
+	const pdf = await createPdf("Buffer example");
+	const stored = Buffer.concat([Buffer.from("prefix"), pdf, Buffer.from("suffix")]);
+	const file = stored.subarray(6, 6 + pdf.length);
+	expect((await processPdf(file)).text).toContain("Buffer example");
+	expect(file.equals(pdf)).toBe(true);
+});
 
 it("gives up on a PDF that never finishes and processes the next one", async () => {
 	vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });

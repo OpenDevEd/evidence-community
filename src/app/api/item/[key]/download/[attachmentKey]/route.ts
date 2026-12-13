@@ -5,6 +5,7 @@ import { PDFDocument } from "pdf-lib";
 import { fetchPublicFile } from "@/lib/public-fetch";
 import { getLibraryConfig } from "@/config/library-config/server";
 import { buildSiteUrl } from "@/lib/site-url";
+import { responseBytes } from "@/lib/response-bytes";
 
 async function modifyPDFMetadata(
 	pdfUrl: string,
@@ -72,7 +73,7 @@ export async function GET(
 		);
 
 		if (modifiedPdf) {
-			return new NextResponse(Buffer.from(modifiedPdf), {
+			return new NextResponse(responseBytes(modifiedPdf), {
 				status: 200,
 				headers: {
 					"Content-Type": "application/pdf",

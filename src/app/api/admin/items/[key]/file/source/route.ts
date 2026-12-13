@@ -3,6 +3,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { getNativeFileRuntime } from "@/lib/admin/file-runtime";
 import { ADMIN_RESPONSE_HEADERS, adminErrorResponse, requireAdminSession } from "@/lib/admin/http";
 import { downloadSourcePdf, stageSourcePdf } from "@/lib/admin/source-file-choice";
+import { responseBytes } from "@/lib/response-bytes";
 
 type Context = { params: Promise<{ key: string }> };
 
@@ -13,7 +14,7 @@ export async function GET(request: NextRequest, { params }: Context) {
 	try {
 		const [{ key }, runtime] = await Promise.all([params, getNativeFileRuntime()]);
 		const { bytes, filename } = await downloadSourcePdf(runtime.db, runtime.config, key);
-		return new NextResponse(new Uint8Array(bytes), {
+		return new NextResponse(responseBytes(bytes), {
 			headers: {
 				...ADMIN_RESPONSE_HEADERS,
 				"Content-Type": "application/pdf",

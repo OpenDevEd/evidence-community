@@ -3,6 +3,7 @@ import { itemFileDraft } from "@opendeved/evidence-library-core";
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import type { Database } from "@/db/database-schema";
+import { responseBytes } from "@/lib/response-bytes";
 import { itemReviewFile } from "@/db/schema/review";
 import { itemFilePublication } from "@/db/schema/source";
 import { downloadPublished } from "./withdrawn-path";
@@ -117,7 +118,7 @@ export function handleAdminPdfObjectRequest(
 			review,
 			published === "1",
 		);
-		return new NextResponse(new Uint8Array(bytes), {
+		return new NextResponse(responseBytes(bytes), {
 			headers: {
 				...ADMIN_RESPONSE_HEADERS,
 				...PDF_OBJECT_HEADERS[object](located),

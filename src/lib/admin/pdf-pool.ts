@@ -70,8 +70,9 @@ function assign(slot: Slot, job: Job) {
 		() => retire(slot, new InvalidPdfError("This PDF took too long to process. Try exporting it again or choose another file.")),
 		PROCESSING_TIMEOUT_MS,
 	);
-	// The worker gets its own copy, so the caller keeps its bytes.
-	slot.worker.postMessage({ id: 0, bytes: job.bytes.slice() });
+	// Transfer a private copy. The caller still needs the original for storage.
+	const bytes = new Uint8Array(job.bytes);
+	slot.worker.postMessage({ id: 0, bytes }, [bytes.buffer]);
 }
 
 /** A free worker, or a new one while the pool has room. */

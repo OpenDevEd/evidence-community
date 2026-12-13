@@ -1,5 +1,6 @@
 import { getLibraryConfig } from "@/config/library-config/server";
 import { fetchPublicFile } from "@/lib/public-fetch";
+import { responseBytes } from "@/lib/response-bytes";
 
 /** Raster logos only: an SVG served from this site could run script here, and loads from its own address instead. */
 const LOGO_TYPES = new Set(["image/png", "image/webp"]);
@@ -27,7 +28,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ revi
 		const { data, contentType } = await fetchPublicFile(new URL(source), { accept: [...LOGO_TYPES].join(","), timeoutMs: 10_000, maxBytes: MAX_LOGO_BYTES });
 		const type = contentType.split(";")[0]!.trim().toLowerCase();
 		if (!LOGO_TYPES.has(type)) return notFound();
-		return new Response(new Uint8Array(data), { headers: { "Content-Type": type, "Cache-Control": "public, max-age=86400", "X-Content-Type-Options": "nosniff" } });
+		return new Response(responseBytes(data), { headers: { "Content-Type": type, "Cache-Control": "public, max-age=86400", "X-Content-Type-Options": "nosniff" } });
 	} catch {
 		return notFound();
 	}
