@@ -305,18 +305,13 @@ export async function setAdminItemWritebackSources(
 	const childKeys = await childItemKeys(database, itemKey);
 	await database.transaction(async (transaction) => {
 		await lockItemMutations(transaction, [itemKey, ...childKeys]);
-		const [identity] = await transaction
-			.select({ key: itemIdentity.key })
-			.from(itemIdentity)
-			.where(eq(itemIdentity.key, itemKey))
-			.limit(1);
-		if (!identity) throw new ItemNotFoundError(itemKey);
-		const [published] = await transaction
+		const [record] = await transaction
 			.select({ parentItem: item.parentItem })
-			.from(item)
-			.where(eq(item.key, itemKey))
-			.limit(1);
-		if (published?.parentItem) {
+			.from(itemIdentity)
+			.leftJoin(item, eq(item.key, itemIdentity.key))
+			.where(eq(itemIdentity.key, itemKey));
+		if (!record) throw new ItemNotFoundError(itemKey);
+		if (record.parentItem) {
 			throw new ItemWritebackSourcesChildError(itemKey);
 		}
 		const selection = await ensureItemWritebackLinks(transaction, {
@@ -325,18 +320,10 @@ export async function setAdminItemWritebackSources(
 			sourceKeys,
 		});
 		const children = await cascadeChildWritebackLinks(transaction, itemKey);
-		await enqueueFullWritebackForSources(transaction, {
-			itemKey,
-			sourceKeys: selection.newlyEnabled,
-			updatedAt: now,
-		});
-		for (const child of children) {
-			await enqueueFullWritebackForSources(transaction, {
-				itemKey: child.itemKey,
-				sourceKeys: child.newlyEnabled,
-				updatedAt: now,
-			});
-		}
+		await enqueueFullWritebackForSources(transaction, [
+			{ itemKey, newlyEnabled: selection.newlyEnabled },
+			...children,
+		], now);
 	});
 	return resolveItemWritebackTargets(database, itemKey, config);
 }
@@ -430,11 +417,7 @@ export async function resolveAdminSourceWritebackConflict(
 						eq(itemSourceLink.sourceConnectionKey, sourceKey),
 					),
 				);
-			await enqueueFullWritebackForSources(transaction, {
-				itemKey,
-				sourceKeys: [sourceKey],
-				updatedAt: now,
-			});
+			await enqueueFullWritebackForSources(transaction, [{ itemKey, newlyEnabled: [sourceKey] }], now);
 		});
 		return {
 			indexingRecords: [],

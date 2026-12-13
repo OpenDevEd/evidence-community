@@ -6,7 +6,7 @@ import {
 	sourceWritebackJob,
 	type SourceWritebackOperation,
 } from "@opendeved/evidence-library-core";
-import { and, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
+import { and, eq, ne, sql } from "drizzle-orm";
 
 import type { Database } from "@/db/database-schema";
 import { matchesItemKeys, recordKeyArray, uniqueRecordKeys } from "@/db/record-queries";
@@ -65,26 +65,62 @@ function fieldNames(fields: readonly string[]) {
 	return [...new Set(fields)].sort();
 }
 
-export async function enqueueWritebackJobs(
+type QueuedEdit = WritebackJob & { existingOnly?: boolean };
+
+type FullSend = {
+	jobJson: string;
+	linkFields: string[];
+	linkJson: string;
+	at: Date;
+};
+
+export function enqueueWritebackJobs(transaction: Transaction, jobs: readonly WritebackJob[]) {
+	return writeJobs(transaction, jobs);
+}
+
+async function writeJobs(
 	transaction: Transaction,
-	jobs: readonly WritebackJob[],
+	jobs: readonly QueuedEdit[],
+	full?: FullSend,
 ) {
+	// Sending the whole record also reopens a failed, superseded or completed job
+	// for the same revision. A running worker will re-arm its own job from the link.
+	const conflict = full ? sql`
+		on conflict ("itemKey", "sourceConnectionKey", "canonicalRevision", operation) where "itemKey" is not null
+		do update set attempts = 0, "deadLetteredAt" = null, "dirtyFields" = excluded."dirtyFields",
+			"lastError" = null, "nextAttemptAt" = excluded."nextAttemptAt", "processedAt" = null, superseded = false
+		where job."leaseOwner" is null or job."leaseExpiresAt" <= excluded."nextAttemptAt"
+	` : sql`on conflict do nothing`;
 	for (const batch of chunkValues(jobs, 1_000)) {
-		await transaction.execute(sql`
-			insert into ${sourceWritebackJob} (
-				"itemKey", "collectionKey", "sourceConnectionKey", "operation",
-				"canonicalRevision", "dirtyFields", "idempotencyKey"
+		// Keeping the local copy in a conflict can reset a job on a paused
+		// link, but cannot start a new one there.
+		const paused = batch.filter(job => job.existingOnly).map(sourceWritebackIdempotencyKey);
+		const existing = paused.length ? sql`
+			where token <> all(${recordKeyArray(paused)}) or exists (
+				select 1 from ${sourceWritebackJob} old
+				where old."itemKey" = pending.item_key and old."sourceConnectionKey" = pending.source
+					and old."canonicalRevision" = pending.revision and old.operation = pending.op
 			)
-			select * from unnest(
+		` : sql``;
+		await transaction.execute(sql`
+			insert into ${sourceWritebackJob} as job (
+				"itemKey", "collectionKey", "sourceConnectionKey", "operation",
+				"canonicalRevision", "dirtyFields", "idempotencyKey", "nextAttemptAt"
+			)
+			select item_key, collection_key, source, op, revision,
+				${full ? sql`${full.jobJson}::jsonb` : sql`fields`}, token, ${full?.at ?? sql`now()`}
+			from unnest(
 				${sql.param(batch.map(job => job.entity === "item" ? job.entityKey : null))}::varchar[],
 				${sql.param(batch.map(job => job.entity === "collection" ? job.entityKey : null))}::varchar[],
 				${recordKeyArray(batch.map(job => job.sourceConnectionKey))},
 				${sql.param(batch.map(job => job.operation))}::text[],
 				${sql.param(batch.map(job => job.canonicalRevision))}::bigint[],
-				${sql.param(batch.map(job => JSON.stringify(fieldNames(job.dirtyFields))))}::jsonb[],
+				${sql.param(full ? [] : batch.map(job => JSON.stringify(fieldNames(job.dirtyFields))))}::jsonb[],
 				${recordKeyArray(batch.map(sourceWritebackIdempotencyKey))}
-			)
-			on conflict do nothing
+			) with ordinality as pending(item_key, collection_key, source, op, revision, fields, token, position)
+			${existing}
+			order by position
+			${conflict}
 		`);
 	}
 }
@@ -114,30 +150,40 @@ function pendingChanges(entity: WritebackTargetKey["entity"], changes: readonly 
 	});
 }
 
+function fieldsForLink(link: WritebackLink, change: Change, full?: FullSend) {
+	const common = change.dirtyFields;
+	const specific = change.dirtyFieldsBySource?.[link.source] ?? [];
+	if (!common.length && !specific.length) return;
+	// Reuse the sorted list so a batch can bind it once for all such links.
+	if (!link.dirtyFields.length && !common.length && specific === full?.linkFields) return specific;
+	return fieldNames([...link.dirtyFields, ...common, ...specific]);
+}
+
 function changesForLinks(
 	entity: WritebackTargetKey["entity"],
 	changes: readonly Change[],
 	links: WritebackLink[],
 	operation: SourceWritebackOperation,
+	full?: FullSend,
 ) {
 	const byKey = Map.groupBy(links, link => link.key);
 	const edits: WritebackJob[] = [];
-	const jobs: WritebackJob[] = [];
+	const jobs: QueuedEdit[] = [];
 	for (const change of changes) {
-		const common = change.dirtyFields;
 		for (const link of byKey.get(change.key) ?? []) {
-			const specific = change.dirtyFieldsBySource?.[link.source] ?? [];
-			if (!common.length && !specific.length) continue;
+			const dirtyFields = fieldsForLink(link, change, full);
+			if (!dirtyFields) continue;
 			const edit = {
 				canonicalRevision: change.revision,
 				entity,
 				entityKey: change.key,
 				sourceConnectionKey: link.source,
-				dirtyFields: fieldNames([...link.dirtyFields, ...common, ...specific]),
+				dirtyFields,
 				operation,
 			};
 			edits.push(edit);
 			if (link.enabled) jobs.push(edit);
+			else if (full) jobs.push({ ...edit, existingOnly: true });
 		}
 	}
 	return { edits, jobs };
@@ -145,13 +191,30 @@ function changesForLinks(
 
 /** Callers hold the canonical mutation locks. Lock links in key
  * order per batch, then queue in edit order. Disabled links retain changes without a job. */
-export async function markWritebackChanges(
+export function markWritebackChanges(
 	transaction: Transaction,
 	entity: WritebackTargetKey["entity"],
 	changes: readonly Change[],
 	operation: SourceWritebackOperation,
 	updatedAt: Date,
 ) {
+	return writeChanges(transaction, entity, changes, operation, updatedAt);
+}
+
+async function writeChanges(
+	transaction: Transaction,
+	entity: WritebackTargetKey["entity"],
+	changes: readonly Change[],
+	operation: SourceWritebackOperation,
+	updatedAt: Date,
+	whole?: { fields: string[]; linkFields: string[] },
+) {
+	const full = whole && {
+		jobJson: JSON.stringify(whole.fields),
+		linkFields: whole.linkFields,
+		linkJson: JSON.stringify(whole.linkFields),
+		at: updatedAt,
+	};
 	uniqueRecordKeys(changes.map(change => change.key));
 	const table = entity === "item" ? itemSourceLink : collectionSourceLink;
 	const key = entity === "item" ? itemSourceLink.itemKey : collectionSourceLink.collectionKey;
@@ -160,26 +223,33 @@ export async function markWritebackChanges(
 			.select({
 				key,
 				source: table.sourceConnectionKey,
-				dirtyFields: table.dirtyFields,
+				// A whole-record send already includes these fields. Only read back
+				// a different list, which may also include pending collection changes.
+				dirtyFields: full
+					? sql<string[]>`case when ${table.dirtyFields} = ${full.linkJson}::jsonb then '[]'::jsonb else ${table.dirtyFields} end`
+					: table.dirtyFields,
 				enabled: table.writebackEnabled,
 			})
 			.from(table)
 			.where(matchesItemKeys(key, batch.map(change => change.key)))
 			.orderBy(key, table.sourceConnectionKey)
 			.for("update");
-		const { edits, jobs } = changesForLinks(entity, batch, links, operation);
+		const { edits, jobs } = changesForLinks(entity, batch, links, operation, full);
 		if (!edits.length) continue;
+		const lists = edits.map(edit =>
+			edit.dirtyFields === full?.linkFields ? null : JSON.stringify(edit.dirtyFields),
+		);
 		await transaction.execute(sql`
 			update ${table}
-			set "dirtyFields" = changed.fields::jsonb, "updatedAt" = ${updatedAt}
+			set "dirtyFields" = coalesce(changed.fields::jsonb, ${full?.linkJson ?? null}::jsonb), "updatedAt" = ${updatedAt}
 			from unnest(
 				${recordKeyArray(edits.map(e => e.entityKey))},
 				${recordKeyArray(edits.map(e => e.sourceConnectionKey))},
-				${sql.param(edits.map(e => JSON.stringify(e.dirtyFields)))}::text[]
+				${sql.param(lists)}::text[]
 			) as changed(key, source, fields)
 			where ${key} = changed.key and ${table.sourceConnectionKey} = changed.source
 		`);
-		await enqueueWritebackJobs(transaction, jobs);
+		await writeJobs(transaction, jobs, full);
 	}
 }
 
@@ -214,6 +284,31 @@ export class SourceWritebackUnknownSourceError extends Error {
 	}
 }
 
+type ExistingLink = {
+	sourceConnectionKey: string;
+	writebackEnabled: boolean;
+};
+
+function linkChanges(links: readonly ExistingLink[], enabled: ReadonlySet<string>) {
+	const existing = new Map<string, boolean>();
+	const disable: string[] = [];
+	for (const { sourceConnectionKey: key, writebackEnabled } of links) {
+		existing.set(key, writebackEnabled);
+		if (writebackEnabled && !enabled.has(key)) disable.push(key);
+	}
+	const insert: string[] = [];
+	const enable: string[] = [];
+	const newlyEnabled: string[] = [];
+	for (const key of enabled) {
+		const active = existing.get(key);
+		if (active) continue;
+		newlyEnabled.push(key);
+		if (active === undefined) insert.push(key);
+		else enable.push(key);
+	}
+	return { disable, enable, insert, newlyEnabled };
+}
+
 /**
  * Works out how a record's source links must change so that exactly the
  * given sources are enabled. Links are never deleted; unselected sources are
@@ -225,40 +320,13 @@ export function planItemWritebackLinkChanges({
 	sourceKeys,
 }: {
 	allowedSourceKeys: ReadonlySet<string>;
-	existingLinks: readonly {
-		sourceConnectionKey: string;
-		writebackEnabled: boolean;
-	}[];
+	existingLinks: readonly ExistingLink[];
 	sourceKeys: readonly string[];
 }) {
 	const wanted = [...new Set(sourceKeys)];
 	const invalid = wanted.filter((key) => !allowedSourceKeys.has(key));
 	const enabled = wanted.filter((key) => allowedSourceKeys.has(key));
-	const enabledSet = new Set(enabled);
-	const existingByKey = new Map(
-		existingLinks.map((link) => [link.sourceConnectionKey, link] as const),
-	);
-	const insert = enabled.filter((key) => !existingByKey.has(key));
-	const enable = enabled.filter((key) => {
-		const link = existingByKey.get(key);
-		return link !== undefined && !link.writebackEnabled;
-	});
-	const disable = existingLinks
-		.filter(
-			(link) =>
-				link.writebackEnabled && !enabledSet.has(link.sourceConnectionKey),
-		)
-		.map((link) => link.sourceConnectionKey);
-	return {
-		disable,
-		enable,
-		enabled,
-		insert,
-		invalid,
-		newlyEnabled: enabled.filter(
-			(key) => insert.includes(key) || enable.includes(key),
-		),
-	};
+	return { enabled, invalid, ...linkChanges(existingLinks, new Set(enabled)) };
 }
 
 async function allowedWritebackSourceKeys(
@@ -284,76 +352,67 @@ async function allowedWritebackSourceKeys(
 	);
 }
 
-async function applyItemWritebackLinkPlan(
-	transaction: Transaction,
-	itemKey: string,
-	plan: ReturnType<typeof planItemWritebackLinkChanges>,
-) {
-	if (plan.invalid.length > 0) {
-		throw new SourceWritebackUnknownSourceError(plan.invalid);
-	}
-	for (const sourceConnectionKey of plan.insert) {
-		const [inserted] = await transaction
-			.insert(itemSourceLink)
-			.values({
-				itemKey,
-				sourceConnectionKey,
-				sourceRecordKey: itemKey,
-				writebackEnabled: true,
-			})
-			.onConflictDoNothing()
-			.returning({ itemKey: itemSourceLink.itemKey });
-		if (!inserted) {
-			throw new SourceWritebackTargetKeyCollisionError(
-				itemKey,
-				sourceConnectionKey,
-			);
+type ItemTarget = { itemKey: string; source: string };
+type EnabledSources = { itemKey: string; newlyEnabled: readonly string[] };
+
+function targetPairs(batch: readonly ItemTarget[]) {
+	return sql`${recordKeyArray(batch.map(link => link.itemKey))}, ${recordKeyArray(batch.map(link => link.source))}`;
+}
+
+async function addItemTargets(transaction: Transaction, insert: ItemTarget[]) {
+	for (const batch of chunkValues(insert, 1_000)) {
+		const result = await transaction.execute<ItemTarget>(sql`
+			insert into ${itemSourceLink} ("itemKey", "sourceConnectionKey", "sourceRecordKey", "writebackEnabled")
+			select key, source, key, true from unnest(${targetPairs(batch)}) as added(key, source)
+			on conflict do nothing
+			returning "itemKey", "sourceConnectionKey" as source
+		`);
+		if (result.rows.length === batch.length) continue;
+		const added = Map.groupBy(result.rows, row => row.itemKey);
+		for (const { itemKey, source } of batch) {
+			if (!added.get(itemKey)?.some(row => row.source === source)) {
+				throw new SourceWritebackTargetKeyCollisionError(itemKey, source);
+			}
 		}
 	}
-	if (plan.insert.length > 0) {
-		// The record is in a new source now, which readers filter by, so it is searched again.
-		const [record] = await transaction
-			.select({ itemKey: item.key, revision: item.revision })
-			.from(item)
-			.where(eq(item.key, itemKey));
-		if (record) await enqueueItemSearchReprojections(transaction, [record], new Date());
+	// Readers can filter by the new source. A record gaining several sources
+	// needs only one search update, and a draft has no published revision yet.
+	const keys = [...new Set(insert.map(link => link.itemKey))];
+	const records = await transaction
+		.select({ itemKey: item.key, revision: item.revision })
+		.from(item)
+		.where(matchesItemKeys(item.key, keys));
+	await enqueueItemSearchReprojections(transaction, records, new Date());
+}
+
+type ItemLinkPlan = ReturnType<typeof linkChanges> & { itemKey: string };
+
+async function applyItemWritebackLinkPlans(transaction: Transaction, plans: ItemLinkPlan[]) {
+	const insert: ItemTarget[] = [];
+	const toggle: (ItemTarget & { enabled: boolean })[] = [];
+	for (const { itemKey, insert: added, enable, disable } of plans) {
+		for (const source of added) insert.push({ itemKey, source });
+		for (const source of enable) toggle.push({ itemKey, source, enabled: true });
+		for (const source of disable) toggle.push({ itemKey, source, enabled: false });
 	}
-	if (plan.enable.length > 0) {
-		// A source that already holds a copy must be checked for changes made
-		// while this link was paused, before anything is sent to it. The check
-		// is bound to this exact moment so an older check cannot answer for it.
-		const enabledAt = new Date();
-		await transaction
-			.update(itemSourceLink)
-			.set({
-				remoteCheckRequestedAt: sql`CASE WHEN ${itemSourceLink.remoteVersion} IS NOT NULL THEN ${enabledAt.toISOString()}::timestamptz ELSE NULL END`,
-				updatedAt: enabledAt,
-				writebackEnabled: true,
-			})
-			.where(
-				and(
-					eq(itemSourceLink.itemKey, itemKey),
-					inArray(itemSourceLink.sourceConnectionKey, plan.enable),
-				),
-			);
+	if (insert.length) await addItemTargets(transaction, insert);
+	if (!toggle.length) return;
+	// Recheck an existing remote copy for edits made while paused. Bind the
+	// request to this change so a check from before it cannot clear the request.
+	const now = new Date().toISOString();
+	for (const batch of chunkValues(toggle, 1_000)) {
+		await transaction.execute(sql`
+			update ${itemSourceLink} as link
+			set "writebackEnabled" = target.enabled,
+				"updatedAt" = ${now}::timestamptz,
+				"conflictRemoteVersion" = case when target.enabled then link."conflictRemoteVersion" end,
+				"remoteCheckRequestedAt" = case when target.enabled and link."remoteVersion" is not null
+					then ${now}::timestamptz end
+			from unnest(${targetPairs(batch)}, ${sql.param(batch.map(link => link.enabled))}::boolean[])
+				as target(key, source, enabled)
+			where link."itemKey" = target.key and link."sourceConnectionKey" = target.source
+		`);
 	}
-	if (plan.disable.length > 0) {
-		await transaction
-			.update(itemSourceLink)
-			.set({
-				conflictRemoteVersion: null,
-				remoteCheckRequestedAt: null,
-				updatedAt: new Date(),
-				writebackEnabled: false,
-			})
-			.where(
-				and(
-					eq(itemSourceLink.itemKey, itemKey),
-					inArray(itemSourceLink.sourceConnectionKey, plan.disable),
-				),
-			);
-	}
-	return { enabled: plan.enabled, newlyEnabled: plan.newlyEnabled };
 }
 
 async function lockedItemWritebackLinks(
@@ -396,15 +455,10 @@ export async function ensureItemWritebackLinks(
 		allowedWritebackSourceKeys(transaction, configuration),
 		lockedItemWritebackLinks(transaction, [itemKey]),
 	]);
-	return applyItemWritebackLinkPlan(
-		transaction,
-		itemKey,
-		planItemWritebackLinkChanges({
-			allowedSourceKeys: allowed,
-			existingLinks,
-			sourceKeys,
-		}),
-	);
+	const plan = planItemWritebackLinkChanges({ allowedSourceKeys: allowed, existingLinks, sourceKeys });
+	if (plan.invalid.length) throw new SourceWritebackUnknownSourceError(plan.invalid);
+	await applyItemWritebackLinkPlans(transaction, [{ itemKey, ...plan }]);
+	return { enabled: plan.enabled, newlyEnabled: plan.newlyEnabled };
 }
 
 /** A parent has already passed the source checks. Read its selection once and
@@ -414,18 +468,17 @@ async function inheritWritebackLinks(transaction: Transaction, parentItemKey: st
 		resolveChildWritebackSourceKeys(transaction, parentItemKey),
 		lockedItemWritebackLinks(transaction, keys),
 	]);
-	const allowedSourceKeys = new Set(sourceKeys);
+	const enabled = new Set(sourceKeys);
 	const byChild = Map.groupBy(links, link => link.itemKey);
-	const changed: { itemKey: string; newlyEnabled: string[] }[] = [];
+	const plans: ItemLinkPlan[] = [];
+	const changed: EnabledSources[] = [];
 	for (const itemKey of keys) {
-		const plan = planItemWritebackLinkChanges({
-			allowedSourceKeys,
-			existingLinks: byChild.get(itemKey) ?? [],
-			sourceKeys,
-		});
-		const { newlyEnabled } = await applyItemWritebackLinkPlan(transaction, itemKey, plan);
-		if (newlyEnabled.length) changed.push({ itemKey, newlyEnabled });
+		const plan = linkChanges(byChild.get(itemKey) ?? [], enabled);
+		if (!plan.disable.length && !plan.newlyEnabled.length) continue;
+		plans.push({ itemKey, ...plan });
+		if (plan.newlyEnabled.length) changed.push({ itemKey, newlyEnabled: plan.newlyEnabled });
 	}
+	await applyItemWritebackLinkPlans(transaction, plans);
 	return { enabled: sourceKeys, changed };
 }
 
@@ -460,67 +513,36 @@ export function fullItemWritebackFields() {
  */
 export async function enqueueFullWritebackForSources(
 	transaction: Transaction,
-	{
-		itemKey,
-		sourceKeys,
-		updatedAt = new Date(),
-	}: {
-		itemKey: string;
-		sourceKeys: readonly string[];
-		updatedAt?: Date;
-	},
+	selections: readonly EnabledSources[],
+	updatedAt: Date,
 ) {
-	if (sourceKeys.length === 0) return;
-	const [row] = await transaction
-		.select({ deleted: item.deleted, revision: item.revision })
-		.from(item)
-		.where(eq(item.key, itemKey))
-		.limit(1);
-	if (!row || row.deleted === 1) return;
+	const changed = selections.filter(selection => selection.newlyEnabled.length);
+	if (!changed.length) return;
 	const fields = fullItemWritebackFields();
-	await markItemWritebackDirty(transaction, {
-		canonicalRevision: row.revision,
-		dirtyFields: [],
-		dirtyFieldsBySource: Object.fromEntries(
-			sourceKeys.map((sourceKey) => [sourceKey, fields]),
-		),
-		itemKey,
-		updatedAt,
-	});
-	// A job for this revision may already exist: run, superseded, dead, or
-	// still pending with only a few fields. Its idempotency key blocks a second
-	// insert, so make that job carry the whole record and be runnable again.
-	// A job a worker is running right now is left alone: the fields stay dirty
-	// on the link and the worker re-arms the job for them when it finishes.
-	for (const sourceConnectionKey of sourceKeys) {
-		await transaction
-			.update(sourceWritebackJob)
-			.set({
-				attempts: 0,
-				deadLetteredAt: null,
-				dirtyFields: fields,
-				lastError: null,
-				nextAttemptAt: updatedAt,
-				processedAt: null,
-				superseded: false,
-			})
-			.where(
-				and(
-					eq(sourceWritebackJob.itemKey, itemKey),
-					eq(sourceWritebackJob.sourceConnectionKey, sourceConnectionKey),
-					eq(sourceWritebackJob.canonicalRevision, row.revision),
-					eq(sourceWritebackJob.operation, "upsert"),
-					or(
-						isNull(sourceWritebackJob.leaseOwner),
-						sql`${sourceWritebackJob.leaseExpiresAt} <= ${updatedAt}`,
-					),
-				),
-			);
+	// Links keep the sorted union with any outstanding edits. Every new job
+	// takes the fields in the existing whole-record order, once per batch.
+	const linkFields = fieldNames(fields);
+	const records = await transaction
+		.select({ key: item.key, deleted: item.deleted, revision: item.revision })
+		.from(item)
+		.where(matchesItemKeys(item.key, changed.map(row => row.itemKey)));
+	const revisions = new Map(records.filter(row => row.deleted !== 1).map(row => [row.key, row.revision]));
+	const changes: Change[] = [];
+	for (const { itemKey, newlyEnabled } of changed) {
+		const revision = revisions.get(itemKey);
+		if (revision === undefined) continue;
+		changes.push({
+			key: itemKey,
+			revision,
+			dirtyFields: [],
+			dirtyFieldsBySource: Object.fromEntries(newlyEnabled.map(source => [source, linkFields])),
+		});
 	}
+	await writeChanges(transaction, "item", changes, "upsert", updatedAt, { fields, linkFields });
 }
 
-/** The sources a parent record currently sends to; children copy this. */
-export async function resolveChildWritebackSourceKeys(
+/** Children copy the sources their parent sends to. */
+async function resolveChildWritebackSourceKeys(
 	transaction: Transaction,
 	parentItemKey: string,
 ) {

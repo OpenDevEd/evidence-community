@@ -1307,13 +1307,7 @@ export async function publishItemDraftWithContext(
 				updatedAt: now,
 			});
 		}
-		for (const child of changedChildren) {
-			await enqueueFullWritebackForSources(transaction, {
-				itemKey: child.itemKey,
-				sourceKeys: child.newlyEnabled,
-				updatedAt: now,
-			});
-		}
+		await enqueueFullWritebackForSources(transaction, changedChildren, now);
 		const publicationRecordKey = validated.item.parentItem ?? itemKey;
 		const publicationRecordRevision = indexingRecords.find(
 			(record) => record.key === publicationRecordKey,

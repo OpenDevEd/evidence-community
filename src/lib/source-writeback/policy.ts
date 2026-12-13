@@ -262,12 +262,7 @@ export async function resolveItemWritebackTargets(
 	itemKey: string,
 	config: SourceWritebackConfiguration,
 ): Promise<ItemWritebackTargets> {
-	const [[identity], connections, links] = await Promise.all([
-		executor
-			.select({ sourceConnectionKey: itemIdentity.sourceConnectionKey })
-			.from(itemIdentity)
-			.where(eq(itemIdentity.key, itemKey))
-			.limit(1),
+	const [connections, records] = await Promise.all([
 		executor
 			.select({
 				displayName: sourceConnection.displayName,
@@ -279,17 +274,21 @@ export async function resolveItemWritebackTargets(
 			.from(sourceConnection),
 		executor
 			.select({
-				sourceConnectionKey: itemSourceLink.sourceConnectionKey,
-				writebackEnabled: itemSourceLink.writebackEnabled,
+				origin: itemIdentity.sourceConnectionKey,
+				link: {
+					sourceConnectionKey: itemSourceLink.sourceConnectionKey,
+					writebackEnabled: itemSourceLink.writebackEnabled,
+				},
 			})
-			.from(itemSourceLink)
-			.where(eq(itemSourceLink.itemKey, itemKey)),
+			.from(itemIdentity)
+			.leftJoin(itemSourceLink, eq(itemSourceLink.itemKey, itemIdentity.key))
+			.where(eq(itemIdentity.key, itemKey)),
 	]);
 	return buildItemWritebackTargets({
 		config,
 		connections,
-		links: identity ? links : [],
-		originSourceKey: identity?.sourceConnectionKey ?? null,
+		links: records.flatMap(row => row.link ? [row.link] : []),
+		originSourceKey: records[0]?.origin ?? null,
 	});
 }
 
