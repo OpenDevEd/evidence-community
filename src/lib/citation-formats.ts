@@ -9,10 +9,13 @@ export const CITATION_FORMATS = [
 	{ id: "bibtex", label: "BibTeX", style: null },
 ] as const;
 
-export type CitationStyle = { label: string } & (
-  | { id: CitationFormat; asset?: undefined }
-  | { id: string; asset: string }
-);
+export type CitationStyle =
+	| ((typeof CITATION_FORMATS)[number] & { asset?: undefined })
+	| { id: string; label: string; asset: string };
+
+export function commonCitationStyle(id: string) {
+	return CITATION_FORMATS.find((style) => style.id === id);
+}
 
 export type CitationFormat = (typeof CITATION_FORMATS)[number]["id"];
 export type FormattedCitation = { text: string; html: string | null };

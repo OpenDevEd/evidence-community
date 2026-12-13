@@ -4,20 +4,16 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { Citations, CitationData, FormattedCitation } from "@/lib/citation-formats";
+import { SWRConfig } from "swr";
+import { formatCitation } from "@/lib/citation-formatter";
+import { loadCitationStyles } from "@/lib/citation-styles";
+import type { FormattedCitation } from "@/lib/citation-formats";
 import type { Item } from "@/app/api/item/types";
 
 const testState = vi.hoisted(() => ({
 	citationsEnabled: true,
 	citationsShowUrl: false,
 	collectionsEnabled: false,
-	extraResult: { data: undefined as FormattedCitation | undefined, isLoading: false },
-	swrResult: {
-		data: undefined as
-			| { citations: Citations | null; record?: CitationData }
-			| undefined,
-		isLoading: false,
-	},
 }));
 
 vi.mock("server-only", () => ({}));
@@ -33,25 +29,7 @@ vi.mock("next-intl", () => ({
 	useTranslations: () => (key: string) => key,
 }));
 
-vi.mock("swr", () => ({
-	default: (key: unknown) => {
-		if (Array.isArray(key) && key[0] === "citations")
-			return testState.swrResult;
-		if (Array.isArray(key) && key[0] === "citation-style")
-			return testState.extraResult;
-		if (key === "citation-styles")
-			return {
-				data: [
-					{
-						id: "nature",
-						label: "Nature",
-						asset: "/citation-styles/nature.json.gz",
-					},
-				],
-			};
-		return { data: undefined, isLoading: false };
-	},
-}));
+vi.mock("@/lib/citation-formatter", () => ({ formatCitation: vi.fn() }));
 
 vi.mock("@/context/LibraryConfigProvider", () => ({
 	useLibraryConfig: () => ({
@@ -87,14 +65,14 @@ describe("public item empty sections", () => {
 	let root: Root;
 
 	beforeEach(() => {
+		vi.stubGlobal("scrollTo", vi.fn());
 		vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
 		Object.defineProperty(document, "fonts", { configurable: true, value: new EventTarget() });
 		localStorage.clear();
-		testState.extraResult = { data: undefined, isLoading: false };
+		vi.mocked(formatCitation).mockReset();
 		testState.citationsEnabled = true;
 		testState.citationsShowUrl = false;
 		testState.collectionsEnabled = false;
-		testState.swrResult = { data: undefined, isLoading: false };
 		container = document.createElement("div");
 		document.body.append(container);
 		root = createRoot(container);
@@ -118,115 +96,63 @@ describe("public item empty sections", () => {
 		expect(container.querySelectorAll("svg")).toHaveLength(1);
 	});
 
+	const item = { key: "REPORT01", title: "A report", itemType: "Report" } as Item;
+
+	function showCitation(record = item) {
+		return act(async () => {
+			root.render(
+				<SWRConfig value={{ provider: () => new Map() }}>
+					<ItemCitation item={record} />
+				</SWRConfig>,
+			);
+		});
+	}
+
 	it("never renders the citation row when citations are disabled", async () => {
 		testState.citationsEnabled = false;
-		testState.swrResult = { data: undefined, isLoading: true };
-
-		await act(async () => {
-			root.render(
-				<ItemCitation
-					item={{ key: "REPORT01", title: "A report" } as Item}
-				/>,
-			);
-		});
-
+		await showCitation();
+		expect(formatCitation).not.toHaveBeenCalled();
 		expect(container.textContent).not.toContain("itemCitationTitle");
 		expect(container.querySelector("[data-citation-state]")).toBeNull();
 	});
 
-	it("shows citation loading while citation formatting is pending", async () => {
-		testState.swrResult = { data: undefined, isLoading: true };
-
-		await act(async () => {
-			root.render(
-				<ItemCitation
-					item={{ key: "REPORT01", title: "A report" } as Item}
-				/>,
-			);
-		});
-
+	it("shows citation loading until the chosen style is ready", async () => {
+		const result = Promise.withResolvers<FormattedCitation>();
+		vi.mocked(formatCitation).mockReturnValue(result.promise);
+		await showCitation();
 		expect(container.textContent).toContain("itemCitationTitle");
-		expect(
-			container.querySelector('[data-citation-state="loading"]'),
-		).not.toBeNull();
-	});
-
-	it("does not show citation loading after the server returns no citation", async () => {
-		testState.swrResult = {
-			data: { citations: null },
-			isLoading: false,
-		};
-
-		await act(async () => {
-			root.render(
-				<ItemCitation
-					item={
-						{
-							key: "REPORT01",
-							title: "A report without citation support",
-							citation: "<div>Loading...</div>",
-						} as Item
-					}
-				/>,
-			);
-		});
-
-		expect(container.textContent).not.toContain("itemCitationTitle");
-		expect(container.querySelector("[data-citation-state]")).toBeNull();
-	});
-
-	it("shows a citation returned by the server", async () => {
-		testState.swrResult = {
-			data: {
-				citations: {
-					apa: { text: "A useful citation.", html: null },
-					harvard: { text: "Harvard reference.", html: null },
-					chicago: { text: "Chicago reference.", html: null },
-					mla: { text: "MLA reference.", html: null },
-					vancouver: { text: "Vancouver reference.", html: null },
-					bibtex: { text: "@misc{el_REPORT01, title={A report}}", html: null },
-				},
-			},
-			isLoading: false,
-		};
-
-		await act(async () => {
-			root.render(
-				<ItemCitation
-					item={{ key: "REPORT01", title: "A report" } as Item}
-				/>,
-			);
-		});
-
-		expect(container.textContent).toContain("itemCitationTitle");
+		expect(container.querySelector('[data-citation-state="loading"]')).not.toBeNull();
+		await act(async () => result.resolve({ text: "A useful citation.", html: null }));
 		expect(container.textContent).toContain("A useful citation.");
+		expect(container.querySelector('[data-citation-state="loading"]')).toBeNull();
+		expect(formatCitation).toHaveBeenCalledTimes(1);
+	});
+
+	it("omits the citation when the item has no bibliographic record", async () => {
+		await showCitation({ ...item, itemType: "Annotation" });
+		expect(formatCitation).not.toHaveBeenCalled();
+		expect(container.textContent).not.toContain("itemCitationTitle");
+		expect(container.querySelector("[data-citation-state]")).toBeNull();
+	});
+
+	it("starts in the saved common style without also rendering APA", async () => {
+		localStorage.setItem("citation-style", JSON.stringify("bibtex"));
+		vi.mocked(formatCitation).mockResolvedValue({ text: "@misc{el_REPORT01}", html: null });
+		await showCitation();
+		expect(container.textContent).toContain("@misc{el_REPORT01}");
+		expect(vi.mocked(formatCitation).mock.calls.map(([, , style]) => style.id)).toEqual(["bibtex"]);
 	});
 
 	it("retains citation text while a saved style changes and restores that style on remount", async () => {
-		const item = { key: "REPORT01", title: "A report" } as Item;
-		testState.swrResult = {
-			data: {
-				citations: {
-					apa: { text: "The original citation.", html: null },
-					harvard: { text: "Harvard.", html: null },
-					chicago: { text: "Chicago.", html: null },
-					mla: { text: "MLA.", html: null },
-					vancouver: { text: "Vancouver.", html: null },
-					bibtex: { text: "BibTeX.", html: null },
-				},
-				record: {
-					id: "REPORT01",
-					type: "report",
-					title: "A report",
-					"citation-key": "REPORT01",
-				},
-			},
-			isLoading: false,
-		};
-		await act(async () => root.render(<ItemCitation item={item} />));
+		const nature = Promise.withResolvers<FormattedCitation>();
+		vi.mocked(formatCitation).mockImplementation(async (_, __, style) =>
+			style.id === "nature" ? nature.promise : { text: "The original citation.", html: null },
+		);
+		await showCitation();
 		expect(container.textContent).toContain("The original citation.");
 
-		testState.extraResult = { data: undefined, isLoading: true };
+		// The style picker has loaded the catalog before Nature can be chosen.
+		await loadCitationStyles();
 		await act(async () => {
 			localStorage.setItem("citation-style", JSON.stringify("nature"));
 			window.dispatchEvent(
@@ -248,11 +174,7 @@ describe("public item empty sections", () => {
 			)?.disabled,
 		).toBe(true);
 
-		testState.extraResult = {
-			data: { text: "The Nature citation.", html: "<i>The Nature citation.</i>" },
-			isLoading: false,
-		};
-		await act(async () => root.render(<ItemCitation item={item} />));
+		await act(async () => nature.resolve({ text: "The Nature citation.", html: "<i>The Nature citation.</i>" }));
 		expect(container.textContent).toContain("The Nature citation.");
 		expect(container.textContent).not.toContain("The original citation.");
 		expect(
@@ -263,7 +185,7 @@ describe("public item empty sections", () => {
 
 		await act(async () => root.unmount());
 		root = createRoot(container);
-		await act(async () => root.render(<ItemCitation item={item} />));
+		await showCitation();
 		expect(
 			container.querySelector(
 				'button[aria-label="citationStyle: Nature"]',

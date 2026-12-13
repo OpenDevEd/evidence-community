@@ -108,7 +108,7 @@ it("omits reference numbering from a standalone numeric citation without strippi
 });
 
 it("keeps numbers across a complete bibliography and leaves the source style unchanged", async () => {
- const { formatBibliography } = await import("@/lib/citation-formatter");
+ const { formatBibliography } = await import("@/lib/citation-csl");
  const { default: assets } = await import("@/lib/citation-assets/csl.json");
  const first = itemToCitationData(article)!;
  const second = { ...first, id: "ARTICLE2", title: "Second study" };

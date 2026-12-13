@@ -1,27 +1,32 @@
 import { CITATION_FORMATS, type CitationStyle } from "./citation-formats";
 
-export async function loadCitationStyles(): Promise<CitationStyle[]> {
+let catalog: readonly CitationStyle[] | undefined;
+
+export async function loadCitationStyles(): Promise<readonly CitationStyle[]> {
+	if (catalog) return catalog;
 	const { default: styles } = await import("./citation-assets/catalog.json");
-	return [...CITATION_FORMATS, ...styles];
+	return catalog ??= [...CITATION_FORMATS, ...styles];
 }
+
+function searchable(text: string) {
+	return text.toLocaleLowerCase().normalize("NFKD").replace(/\p{M}/gu, "");
+}
+
+// The catalog is immutable. Fold accents and case once per style, across keystrokes and pickers.
+const labels = new WeakMap<CitationStyle, string>();
 
 export function searchCitationStyles(
 	styles: readonly CitationStyle[],
 	query: string,
 ): CitationStyle[] {
-	const words = query
-		.trim()
-		.toLocaleLowerCase()
-		.normalize("NFKD")
-		.replace(/\p{M}/gu, "")
-		.split(/\s+/)
-		.filter(Boolean);
+	const words = searchable(query.trim()).split(/\s+/).filter(Boolean);
 	if (!words.length) return [...styles];
 	return styles.filter((style) => {
-		const text = `${style.label} ${style.id}`
-			.toLocaleLowerCase()
-			.normalize("NFKD")
-			.replace(/\p{M}/gu, "");
+		let text = labels.get(style);
+		if (text === undefined) {
+			text = searchable(`${style.label} ${style.id}`);
+			labels.set(style, text);
+		}
 		return words.every((word) => text.includes(word));
 	});
 }

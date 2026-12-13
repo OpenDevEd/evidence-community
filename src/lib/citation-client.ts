@@ -1,29 +1,48 @@
-import type { CitationData, CitationResponse, CitationItem } from "@/lib/citation-formats";
+import { itemToCitationData } from "./citation-data";
+import { formatCitation } from "./citation-formatter";
+import type { CitationData, CitationItem, CitationResponse, CitationStyle } from "./citation-formats";
 
-import { itemToCitationData } from "@/lib/citation-data";
+type CitationCard = Pick<CitationItem, "key" | "revision" | "DOI" | "updatedAt">;
+type CardRequest = readonly ["citations", CitationCard, string, string | undefined];
 
-export type CitationSource = { record: CitationData | null } | Pick<CitationItem, "key" | "revision" | "DOI" | "updatedAt">;
-export type CitationRequest = readonly ["citations", CitationSource, string, string | undefined];
+/** The popover and its preload share a key, including the revision of the published metadata. */
+export function cardRequest(item: CitationItem, locale: string, libraryUrl?: string): CardRequest {
+	const { key, revision, DOI, updatedAt } = item;
+	return ["citations", { key, revision, DOI, updatedAt }, locale, libraryUrl];
+}
 
-/** Full item pages already have the published metadata; only compact cards need a read. */
-export async function loadCitations([, source, locale, libraryUrl]: CitationRequest): Promise<CitationResponse> {
-	if ("record" in source) {
-		if (!source.record) return { citations: null, record: null };
-		const { formatCitations } = await import("@/lib/citation-formatter");
-		return { citations: await formatCitations(source.record, locale, libraryUrl), record: source.record };
-	}
+export async function loadCardCitations([, source, locale]: CardRequest): Promise<CitationResponse> {
 	const response = await fetch(`/api/item/${encodeURIComponent(source.key)}/citation`, { headers: { "Accept-Language": locale } });
 	if (!response.ok) throw new Error("Citation request failed");
 	return response.json();
 }
 
-export function citationSource(item: CitationItem, completeRecord: boolean): CitationSource {
-	return completeRecord ? { record: itemToCitationData(item) } : { key: item.key, revision: item.revision, DOI: item.DOI, updatedAt: item.updatedAt };
+export function citationRequest(item: CitationItem, complete: boolean, locale: string, libraryUrl?: string) {
+	return {
+		card: complete ? null : cardRequest(item, locale, libraryUrl),
+		record: complete ? itemToCitationData(item) : null,
+		locale,
+		libraryUrl,
+	};
 }
 
-export async function loadAdditionalCitation([, record, locale, style, libraryUrl]: readonly [
-  "citation-style", import("./citation-formats").CitationData, string, import("./citation-formats").CitationStyle, string | undefined,
-]): Promise<import("./citation-formats").FormattedCitation> {
-  const { formatAdditionalCitation } = await import("./citation-formatter");
-  return formatAdditionalCitation(record, locale, style, libraryUrl);
+type StyleRequest = readonly ["citation-style", CitationData, string, CitationStyle, string | undefined];
+
+/** A compact card includes the standard styles. Only its extra styles need the local formatter. */
+export function citationChoice(
+	{ card, record, locale, libraryUrl }: ReturnType<typeof citationRequest>,
+	format: CitationStyle | undefined,
+	response?: CitationResponse,
+) {
+	const available = card ? response?.citations !== null : !!record;
+	if (card && format && format.asset === undefined) {
+		return { available, ready: response?.citations?.[format.id], request: null };
+	}
+	const data = record ?? response?.record;
+	const request: StyleRequest | null = data && format ? ["citation-style", data, locale, format, libraryUrl] : null;
+	return { available, ready: undefined, request };
+}
+
+export function loadSelectedCitation([, record, locale, style, libraryUrl]: StyleRequest) {
+	return formatCitation(record, locale, style, libraryUrl);
 }

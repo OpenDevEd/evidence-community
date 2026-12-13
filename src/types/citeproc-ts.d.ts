@@ -1,5 +1,5 @@
 // citeproc-ts currently publishes JavaScript without declarations.
-declare module "citeproc-ts" {
+declare module "citeproc-ts/core" {
 	export const CSL: {
 		Engine: new (sys: {
 			retrieveItem: (id: string) => Record<string, unknown>;

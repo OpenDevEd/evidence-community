@@ -42,11 +42,9 @@ import { TruncatedText } from "@/components/nextui/TruncatedText";
 import { RuntimeAsset } from "@/components/library/RuntimeAsset";
 import { tonesFrom } from "./home-tones";
 
-// Below the fold and heavy: the citation formatter with its styles. It loads when the reader nears it (see WhenNear),
-// not with the page.
+// Load the code on an idle turn. Format the citation when the reader gets near it.
 const loadCitationPanel = () => import("@/components/features/items/CitationControl");
-// The panel formats the library's citation as it mounts, with the formatter it loads on first use: both come early.
-const preloadCitations = () => Promise.all([loadCitationPanel(), import("@/lib/citation-formatter")]);
+const preloadCitations = () => Promise.all([loadCitationPanel(), import("@/lib/citation-csl")]);
 const CitationPanel = dynamic(() => loadCitationPanel().then((module) => module.CitationPanel), { ssr: false });
 // The listing's result card, in its own file: the explorer's first cards are in the server's page, and the browser
 // loads the card's code alongside it.
@@ -332,7 +330,8 @@ function CiteSlip({ name, url, today }: { name: string; url: string; today: stri
 	const library: CitationItem = { key: "library", title: name, itemType: "Webpage", url, accessDate: today };
 	// The block a publication page shows, so citing the library looks like citing anything else in it.
 	return (
-		<WhenNear placeholder={<div className="min-h-[9rem]" />}>
+		// Reserve the controls and one line (two on phones) until the panel has mounted, including while its script loads.
+		<WhenNear className="empty:h-[calc(3rem+2lh)] empty:text-base empty:leading-relaxed md:empty:h-[calc(3rem+1lh)]">
 			<CitationPanel item={library} showHeading completeRecord link={url} />
 		</WhenNear>
 	);
@@ -915,12 +914,12 @@ function Band({ tone, previous, inverse = false, sections = false, children }: {
 	);
 }
 
-/** Renders its children once they come within about a screen of the viewport; until then the placeholder holds their room. */
-function WhenNear({ children, placeholder }: { children: React.ReactNode; placeholder: React.ReactNode }) {
+/** Render the children once they come within about a screen of the viewport. */
+function WhenNear({ children, className }: { children: React.ReactNode; className?: string }) {
 	const ref = useRef<HTMLDivElement>(null);
 	// Anything above the screen counts as near, so jumping past a section still draws it.
 	const near = useInView(ref, { once: true, margin: "100000px 0px 800px 0px" });
-	return <div ref={ref}>{near ? children : placeholder}</div>;
+	return <div ref={ref} className={className}>{near && children}</div>;
 }
 
 /**
@@ -1262,7 +1261,7 @@ function ExplorerPanel({ view, data, surface }: { view: View; data: HomeData; su
 				<p className={`mt-8 pt-4 text-sm ${rule} ${muted}`}>{tLabels("countedFromTheLibraryOn", { dateFormat: format.dateTime(data.updated, SHORT_DATE) })}</p>
 			</div>
 			{row.filter && <RowExamples row={row} filter={row.filter} fallback={data.examples[examplesKey(row.filter)]} />}
-			<WhenNear placeholder={null}><WarmRows rows={view.rows} from={view.initial ?? 0} examples={data.examples} /></WhenNear>
+			<WhenNear><WarmRows rows={view.rows} from={view.initial ?? 0} examples={data.examples} /></WhenNear>
 		</>
 	);
 }
