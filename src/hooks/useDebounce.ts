@@ -1,17 +1,17 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 /**
- * Runs `fn` once the calls stop coming. The second value is the timer itself for older callers, the third cancels a
- * call that is still waiting, and the fourth runs it now: for a search the reader acts on before its wait is over.
+ * Runs `fn` once the calls stop coming. Pause keeps the pending arguments for an explicit flush.
+ * Cancel also forgets them.
  */
 export function useDebounce(
 	fn: (...args: any[]) => void,
 	delay: number,
 ): [
-	(...args: any[]) => void,
-	React.MutableRefObject<NodeJS.Timeout | null>,
-	() => void,
-	() => void,
+	run: (...args: any[]) => void,
+	pause: () => void,
+	cancel: () => void,
+	flush: () => void,
 ] {
 	const timeoutRef = useRef<NodeJS.Timeout | null>(null);
 	const waiting = useRef<any[] | null>(null);
@@ -34,12 +34,15 @@ export function useDebounce(
 		[delay],
 	);
 
-	// Reads its own timer, so callers never touch a ref themselves.
-	const cancel = useCallback(() => {
+	const pause = useCallback(() => {
 		if (timeoutRef.current) clearTimeout(timeoutRef.current);
 		timeoutRef.current = null;
-		waiting.current = null;
 	}, []);
+
+	const cancel = useCallback(() => {
+		pause();
+		waiting.current = null;
+	}, [pause]);
 
 	const flush = useCallback(() => {
 		const args = waiting.current;
@@ -47,7 +50,7 @@ export function useDebounce(
 		if (args) fnRef.current(...args);
 	}, [cancel]);
 
-	return [run, timeoutRef, cancel, flush];
+	return [run, pause, cancel, flush];
 }
 
 /** The value as it was once it stopped changing for `delay` ms: a search box's text, sent once typing pauses. */

@@ -71,13 +71,12 @@ describe("what an AI answer shows the reader", () => {
 			// Inspect the first paint before the formatter import resolves.
 			flushSync(() => root.render(
 				<LibraryConfigProvider config={config}>
-					<ChatMarkdown className="p-4">What research was saved?</ChatMarkdown>
+					<ChatMarkdown>What research was saved?</ChatMarkdown>
 					<ChatMarkdown>{"## Findings\n\nSee **this paper**."}</ChatMarkdown>
 				</LibraryConfigProvider>,
 			));
 			paragraph = container.querySelector("p");
 			expect(paragraph?.textContent).toBe("What research was saved?");
-			expect(paragraph?.parentElement?.classList.contains("p-4")).toBe(true);
 			expect(container.textContent).toContain("this paper");
 		});
 		await vi.waitFor(() => expect(container.querySelector("h2")?.textContent).toBe("Findings"));

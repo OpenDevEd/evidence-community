@@ -37,7 +37,7 @@ function useWaitingSearch(
 	setDraft: (update: (draft: Draft) => Draft) => void,
 	onTyped?: (text: string | null) => void,
 ) {
-	const [run, , cancel, now] = useDebounce((text: string) => {
+	const [run, pause, cancel, now] = useDebounce((text: string) => {
 		onTyped?.(null);
 		handleSearchChange(text);
 	}, 300);
@@ -70,7 +70,7 @@ function useWaitingSearch(
 		onTyped?.(text);
 		run(text);
 	};
-	return [take, cancel, now] as const;
+	return { takeTyped: take, pauseSearch: pause, cancelSearch: cancel, searchNow: now };
 }
 
 /** Takes focus when the chat beside the results asks for it, if `enabled`. */
@@ -138,7 +138,7 @@ export function SearchBar({
 		sourceSearch: search,
 		value: search,
 	});
-	const [takeTyped, cancelSearch, searchNow] = useWaitingSearch(
+	const { takeTyped, pauseSearch, cancelSearch, searchNow } = useWaitingSearch(
 		handleSearchChange,
 		setDraft,
 		onTyped,
@@ -167,8 +167,8 @@ export function SearchBar({
 
 	const ask = () => {
 		if (!onAsk) return;
-		// The window can take longer to open than the wait before a search.
-		cancelSearch();
+		// A slow window mustn't run a search. If chat is busy, Enter can still use the text.
+		pauseSearch();
 		const input = baseRef.current?.querySelector("input");
 		onAsk(localValue, () => {
 			// The reader may already have moved on to another search.
