@@ -1,4 +1,5 @@
 import { Modal, ModalProps } from "@nextui-org/react";
+import { DialogLayer } from "./Popover";
 
 export default function FullScreenModal(props: ModalProps) {
 	return (
@@ -15,7 +16,7 @@ export default function FullScreenModal(props: ModalProps) {
 			}}
 			{...props}
 		>
-			{props.children}
+			<DialogLayer>{props.children}</DialogLayer>
 		</Modal>
 	);
 }

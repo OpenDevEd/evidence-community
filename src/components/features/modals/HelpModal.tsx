@@ -3,6 +3,7 @@
 import { HugeiconsIcon } from "@/components/icons/Hugeicon";
 import { Cancel01Icon } from "@hugeicons/core-free-icons";
 import { Modal, ModalContent, ModalHeader, ModalBody, ModalFooter } from "@nextui-org/react";
+import { DialogLayer } from "@/components/nextui/Popover";
 import { SectionTitle } from "../../typography/SectionTitle";
 import { Paragraph } from "../../typography/Paragraph";
 import { Highlight } from "../../typography/Highlight";
@@ -87,79 +88,81 @@ export default function HelpModal({ isOpen, onOpenChange }: { isOpen: boolean, o
     base: "bg-background_light dark:bg-card lg:border border-black/10 dark:border-white/10 mx-0 my-0 rounded-none lg:rounded-large min-h-dvh lg:min-h-0",
   }}
 >
-  <ModalContent>
-    {(onClose) => (
-      <>
-        <ModalHeader className="flex items-center justify-between gap-2">
-          <SectionTitle>{t("helpTitle")}</SectionTitle>
-          <Button
-            onPress={onClose}
-            isIconOnly
-            variant="transparent"
-            className="lg:px-0 px-0 translate-x-2"
-            aria-label={t("closePopupAriaLabel")}
-            startContent={
-              <HugeiconsIcon icon={Cancel01Icon} className="size-6 text-black dark:text-white/80" />
-            }
-          />
-        </ModalHeader>
-        <ModalBody className="h-64">
-          {HELP_CONTENT.map((section, sectionIndex) => (
-            <div key={sectionIndex}>
-              {section.intro && section.intro.map((text, i) => (
-                <Paragraph key={i}>
-                  {text.split('**').map((part, j) => (
-                    j % 2 === 0 ? part : <Highlight key={j}>{part}</Highlight>
-                  ))}
-                </Paragraph>
-              ))}
-              
-              {section.title && (
-                <SectionTitle className="my-2">{section.title}</SectionTitle>
-              )}
-              
-              {section.description && (
-                <Paragraph>{section.description}</Paragraph>
-              )}
-              
-              {section.items && (
-                <ul className="list-disc pl-5">
-                  {section.items.map((item, itemIndex) => (
-                    <ListItem key={itemIndex}>
-                      {typeof item === 'string' ? (
-                        item.split('**').map((part, j) => (
-                          j % 2 === 0 ? part : <Highlight key={j}>{part}</Highlight>
-                        ))
-                      ) : (
-                        <>
-                          {item.text}
-                          {item.subitems && (
-                            <ul className={`pl-5 ${item.listStyle || 'list-disc'}`}>
-                              {item.subitems.map((subitem, subIndex) => (
-                                <ListItem key={subIndex}>
-                                  {subitem.split('**').map((part, j) => (
-                                    j % 2 === 0 ? part : <Highlight key={j}>{part}</Highlight>
-                                  ))}
-                                </ListItem>
-                              ))}
-                            </ul>
-                          )}
-                        </>
-                      )}
-                    </ListItem>
-                  ))}
-                </ul>
-              )}
-            </div>
-          ))}
-        </ModalBody>
-        <ModalFooter>
-          <Button color="accent" fullWidth onPress={onClose}>
-            {t("close")}
-          </Button>
-        </ModalFooter>
-      </>
-    )}
-  </ModalContent>
+  <DialogLayer>
+    <ModalContent>
+      {(onClose) => (
+        <>
+          <ModalHeader className="flex items-center justify-between gap-2">
+            <SectionTitle>{t("helpTitle")}</SectionTitle>
+            <Button
+              onPress={onClose}
+              isIconOnly
+              variant="transparent"
+              className="lg:px-0 px-0 translate-x-2"
+              aria-label={t("closePopupAriaLabel")}
+              startContent={
+                <HugeiconsIcon icon={Cancel01Icon} className="size-6 text-black dark:text-white/80" />
+              }
+            />
+          </ModalHeader>
+          <ModalBody className="h-64">
+            {HELP_CONTENT.map((section, sectionIndex) => (
+              <div key={sectionIndex}>
+                {section.intro && section.intro.map((text, i) => (
+                  <Paragraph key={i}>
+                    {text.split('**').map((part, j) => (
+                      j % 2 === 0 ? part : <Highlight key={j}>{part}</Highlight>
+                    ))}
+                  </Paragraph>
+                ))}
+                
+                {section.title && (
+                  <SectionTitle className="my-2">{section.title}</SectionTitle>
+                )}
+                
+                {section.description && (
+                  <Paragraph>{section.description}</Paragraph>
+                )}
+                
+                {section.items && (
+                  <ul className="list-disc pl-5">
+                    {section.items.map((item, itemIndex) => (
+                      <ListItem key={itemIndex}>
+                        {typeof item === 'string' ? (
+                          item.split('**').map((part, j) => (
+                            j % 2 === 0 ? part : <Highlight key={j}>{part}</Highlight>
+                          ))
+                        ) : (
+                          <>
+                            {item.text}
+                            {item.subitems && (
+                              <ul className={`pl-5 ${item.listStyle || 'list-disc'}`}>
+                                {item.subitems.map((subitem, subIndex) => (
+                                  <ListItem key={subIndex}>
+                                    {subitem.split('**').map((part, j) => (
+                                      j % 2 === 0 ? part : <Highlight key={j}>{part}</Highlight>
+                                    ))}
+                                  </ListItem>
+                                ))}
+                              </ul>
+                            )}
+                          </>
+                        )}
+                      </ListItem>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            ))}
+          </ModalBody>
+          <ModalFooter>
+            <Button color="accent" fullWidth onPress={onClose}>
+              {t("close")}
+            </Button>
+          </ModalFooter>
+        </>
+      )}
+    </ModalContent>
+  </DialogLayer>
 </Modal>
 }
