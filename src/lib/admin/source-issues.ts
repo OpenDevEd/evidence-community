@@ -10,6 +10,7 @@ import { adminItemListProjection } from "@/db/schema/tables/adminItemListProject
 import { item } from "@/db/schema/tables/item";
 import { itemSourceLink, sourceRecordIssue, sourceSnapshot } from "@/db/schema/source";
 import { publicParentVisibility } from "@/lib/public-item-visibility";
+import { DOI_RECORD } from "@/lib/source-ingestion/openscholar/record-keys";
 import { isOpenAlexWorkProvider } from "@/lib/source-providers";
 
 import { adminFieldLabel } from "./errors";
@@ -197,7 +198,7 @@ const ZOTERO_WEB = /^https:\/\/www\.zotero\.org\//u;
  * doesn't have is listed by its DOI, which has no page there.
  */
 function openAlexLinks(recordKey: string): AdminSourceIssueLink[] {
-	if (recordKey.startsWith("doi:")) return [];
+	if (recordKey.startsWith(DOI_RECORD)) return [];
 	return [{ kind: "openalex", href: `https://openalex.org/${encodeURIComponent(recordKey.split(":")[0]!)}` }];
 }
 

@@ -7,12 +7,9 @@ import { inUnchangedSource, withdrawSourceRecords } from "../openalex/reconcilia
 import { openAlexItemKeys } from "../openalex/references";
 import { writeSourceIngestionBatch } from "../transactional-writer";
 import type { OpenscholarReport } from "@/lib/openscholar-service";
-import { PDF_RECORD, SUPPLEMENT_RECORD } from "./report-record";
+import { DOI_RECORD, PDF_RECORD, SUPPLEMENT_RECORD, doiRecordKey } from "./record-keys";
 import type { OpenAlexSourceOptions } from "../openalex/sync";
 import { asRead, heldRecords, keepReports, removeLeftReportFiles, reportPdfItems, reportSupplementItems } from "./report-records";
-
-/** A collection paper's record made from its DOI, under this key, until OpenAlex has its work. */
-const DOI_RECORD = "doi:";
 
 /** DOIs one sync looks up through the DOI lookup at most; others wait for a later sync. */
 const LOOKUPS_PER_SYNC = 50;
@@ -114,7 +111,7 @@ export async function syncDoiRecords(
 	const records = await doiRecordsOf(context);
 	// A withdrawn report has left the collection as far as the library goes: its record is withdrawn with a reason of its own.
 	const inCollection = new Set(dois.filter((doi) => reports.get(doi)?.state !== "withdrawn"));
-	await keepReports(context, [...reports].map(([doi, report]) => ({ recordKey: `${DOI_RECORD}${doi}`, itemKey: records.get(doi), report })), options);
+	await keepReports(context, [...reports].map(([doi, report]) => ({ recordKey: doiRecordKey(doi), itemKey: records.get(doi), report })), options);
 	for (const [doi, report] of reports) if (report.state === "withdrawn") records.delete(doi);
 	const repeats = await linkResolved(context, records, works);
 	const left = [...records].filter(([doi]) => !inCollection.has(doi) && !works.has(doi));
@@ -138,7 +135,7 @@ export async function syncDoiRecords(
 			mappingProfileVersion: "doi-v1",
 			sourceSyncRunId: context.run?.id,
 			fetchedAt: new Date(),
-			items: looked.map(({ doi, payload }) => ({ operation: "upsert" as const, sourceRecordKey: `${DOI_RECORD}${doi}`, raw: payload, metadata: payload })),
+			items: looked.map(({ doi, payload }) => ({ operation: "upsert" as const, sourceRecordKey: doiRecordKey(doi), raw: payload, metadata: payload })),
 			collections: [],
 		});
 	}
