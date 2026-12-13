@@ -26,8 +26,8 @@ import {
 	type SourceWritebackConsumerOptions,
 } from "../src/lib/source-writeback/consumer";
 import {
-	enqueueCollectionWritebackJob,
-	markCollectionWritebackDirty,
+	enqueueWritebackJobs,
+	markWritebackChanges,
 } from "../src/lib/source-writeback/queue";
 
 const databaseUrl = process.env.DATABASE_URL_POST;
@@ -152,20 +152,24 @@ async function verify() {
 			},
 		]);
 		await database.transaction(async (transaction) => {
-			await enqueueCollectionWritebackJob(transaction, {
-				canonicalRevision: 1,
-				collectionKey: parentKey,
-				dirtyFields: ["name"],
-				operation: "upsert",
-				sourceConnectionKey: connectionKey,
-			});
-			await enqueueCollectionWritebackJob(transaction, {
-				canonicalRevision: 1,
-				collectionKey: childKey,
-				dirtyFields: ["name", "parentCollection"],
-				operation: "upsert",
-				sourceConnectionKey: connectionKey,
-			});
+			await enqueueWritebackJobs(transaction, [
+				{
+					canonicalRevision: 1,
+					entity: "collection",
+					entityKey: parentKey,
+					dirtyFields: ["name"],
+					operation: "upsert",
+					sourceConnectionKey: connectionKey,
+				},
+				{
+					canonicalRevision: 1,
+					entity: "collection",
+					entityKey: childKey,
+					dirtyFields: ["name", "parentCollection"],
+					operation: "upsert",
+					sourceConnectionKey: connectionKey,
+				},
+			]);
 		});
 		const [parentJob] = await database
 			.select({ id: sourceWritebackJob.id })
@@ -223,12 +227,11 @@ async function verify() {
 				.where(eq(collection.key, childKey))
 				.returning({ revision: collection.revision });
 			assert(renamed, "Child collection disappeared during rename");
-			await markCollectionWritebackDirty(transaction, {
-				canonicalRevision: renamed.revision,
-				collectionKey: childKey,
+			await markWritebackChanges(transaction, "collection", [{
+				key: childKey,
+				revision: renamed.revision,
 				dirtyFields: ["name", "parentCollection"],
-				updatedAt: new Date(),
-			});
+			}], "upsert", new Date());
 		});
 		const renamed = await processNextSourceWritebackJob(options);
 		const renameCall = calls.at(-1);
@@ -246,13 +249,14 @@ async function verify() {
 				.update(collection)
 				.set({ deleted: 1, deletedAt: new Date(), revision: 3 })
 				.where(eq(collection.key, childKey));
-			await enqueueCollectionWritebackJob(transaction, {
+			await enqueueWritebackJobs(transaction, [{
 				canonicalRevision: 3,
-				collectionKey: childKey,
+				entity: "collection",
+				entityKey: childKey,
 				dirtyFields: ["deleted"],
 				operation: "delete",
 				sourceConnectionKey: connectionKey,
-			});
+			}]);
 		});
 		const deleted = await processNextSourceWritebackJob(options);
 		const [deletedSnapshot] = await database
@@ -281,13 +285,14 @@ async function verify() {
 				.update(collection)
 				.set({ deleted: 0, deletedAt: null, revision: 4 })
 				.where(eq(collection.key, childKey));
-			await enqueueCollectionWritebackJob(transaction, {
+			await enqueueWritebackJobs(transaction, [{
 				canonicalRevision: 4,
-				collectionKey: childKey,
+				entity: "collection",
+				entityKey: childKey,
 				dirtyFields: ["deleted"],
 				operation: "upsert",
 				sourceConnectionKey: connectionKey,
-			});
+			}]);
 		});
 		const restored = await processNextSourceWritebackJob(options);
 		const [restoredLink] = await database

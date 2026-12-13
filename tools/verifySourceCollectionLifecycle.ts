@@ -3,6 +3,7 @@ import { deepStrictEqual, rejects } from "node:assert/strict";
 import {
 	collectionIdentity,
 	collectionSourceLink,
+	itemDraft,
 	itemIdentity,
 	itemSourceLink,
 	outbox,
@@ -23,11 +24,13 @@ import {
 	renameAdminCollection,
 	restoreAdminCollection,
 } from "../src/lib/admin/collection-mutation-service";
+import { advanceOpenItemDraftBaseRevisions } from "../src/lib/admin/draft-revision";
 import {
 	createNativeItemDraft,
 	publishItemDraft,
 } from "../src/lib/admin/native-item-service";
 import { writeSourceIngestionBatch } from "../src/lib/source-ingestion/transactional-writer";
+import { markWritebackChanges } from "../src/lib/source-writeback/queue";
 
 const databaseUrl = process.env.DATABASE_URL_POST;
 if (!databaseUrl) throw new Error("DATABASE_URL_POST is required");
@@ -45,9 +48,9 @@ async function removeFixture(
 	database: ReturnType<typeof createPostgresDatabaseResource>["database"],
 	connectionKey: string,
 	createdKeys: string[],
-	memberItemKey: string | null,
+	memberKeys: string[],
 ) {
-	if (memberItemKey) {
+	for (const memberItemKey of memberKeys) {
 		await database
 			.delete(outbox)
 			.where(eq(outbox.entityKey, memberItemKey));
@@ -87,7 +90,7 @@ async function verify() {
 	};
 	const disabledOptions = { writebackConfig: { sources: [] } };
 	const createdKeys: string[] = [];
-	let memberItemKey: string | null = null;
+	const memberKeys: string[] = [];
 	let cursor: Record<string, unknown> = {};
 
 	const ingest = async (
@@ -192,27 +195,31 @@ async function verify() {
 			},
 			enabledOptions,
 		);
-		const memberDraft = await createNativeItemDraft(database, {
-			itemType: "Report",
-			title: "Collection restore multi-source member",
-		});
-		memberItemKey = memberDraft.itemKey;
-		await publishItemDraft(database, memberItemKey);
-		await database.insert(itemSourceLink).values({
-			itemKey: memberItemKey,
-			remoteVersion: "1",
-			sourceConnectionKey: connectionKey,
-			sourceRecordKey: "MEMB2345",
-			writebackEnabled: true,
-		});
-		await database.insert(itemToCollection).values({
-			collectionKey: child.key,
-			itemKey: memberItemKey,
-		});
-		const [memberBeforeDelete] = await database
-			.select({ revision: item.revision })
-			.from(item)
-			.where(eq(item.key, memberItemKey));
+		// Only the first member has writeback enabled. Both retain their edits,
+		// but only a draft based on the current revision can move forward.
+		async function addMember(writebackEnabled: boolean, recordKey: string) {
+			const { itemKey } = await createNativeItemDraft(database, {
+				itemType: "Report",
+				title: "Collection restore multi-source member",
+			});
+			memberKeys.push(itemKey);
+			await publishItemDraft(database, itemKey);
+			const [current] = await database.select({ revision: item.revision }).from(item).where(eq(item.key, itemKey));
+			const baseRevision = writebackEnabled ? current!.revision : current!.revision - 1;
+			await database.insert(itemDraft).values({ itemKey, baseRevision, patch: { title: "Pending" } });
+			await database.insert(itemSourceLink).values({
+				itemKey,
+				remoteVersion: "1",
+				sourceConnectionKey: connectionKey,
+				sourceRecordKey: recordKey,
+				writebackEnabled,
+				dirtyFields: ["title"],
+			});
+			await database.insert(itemToCollection).values({ collectionKey: child.key, itemKey });
+			return { key: itemKey, revision: current!.revision + 1, draftBase: writebackEnabled ? current!.revision + 1 : baseRevision };
+		}
+		const active = await addMember(true, "MEMB2345");
+		const disabled = await addMember(false, "MEMB2346");
 		const [currentParent] = await database
 			.select()
 			.from(collection)
@@ -276,6 +283,18 @@ async function verify() {
 			);
 			deepStrictEqual(await branchState(), before, "A locked child must prevent the whole branch change");
 		}
+		await database.transaction(async transaction => {
+			const change = { key: parent.key, revision: currentDeletedParent.revision, dirtyFields: ["name"] };
+			await rejects(
+				markWritebackChanges(transaction, "collection", [change, change], "upsert", new Date()),
+				/keys must be unique/,
+			);
+			const draft = { key: memberKeys[0]!, previousRevision: 1, revision: 2 };
+			await rejects(
+				advanceOpenItemDraftBaseRevisions(transaction, [draft, { ...draft, previousRevision: 2, revision: 3 }]),
+				/keys must be unique/,
+			);
+		});
 		await checkLockedChild(restoreAdminCollection, currentDeletedParent.revision);
 		await setChildWriteback(true);
 		const restored = await restoreAdminCollection(
@@ -285,35 +304,35 @@ async function verify() {
 			enabledOptions,
 		);
 		deepStrictEqual(restored.collections.map(row => row.deleted), [0, 0], "Restore must include the delete cohort");
-		const [[memberAfterRestore], [memberLinkAfterRestore], memberJobs] =
-			await Promise.all([
-				database
-					.select({ revision: item.revision })
-					.from(item)
-					.where(eq(item.key, memberItemKey)),
-				database
-					.select()
-					.from(itemSourceLink)
-					.where(
-						and(
-							eq(itemSourceLink.itemKey, memberItemKey),
-							eq(
-								itemSourceLink.sourceConnectionKey,
-								connectionKey,
-							),
-						),
-					),
-				database
-					.select()
-					.from(sourceWritebackJob)
-					.where(eq(sourceWritebackJob.itemKey, memberItemKey)),
-			]);
-		assert(memberAfterRestore?.revision === memberBeforeDelete!.revision + 1, "Member revision did not advance");
-		assert(memberLinkAfterRestore?.dirtyFields.includes("collections"), "Restored membership was not marked dirty");
-		assert(
-			memberJobs.some((job) => job.dirtyFields.includes("collections")),
-			"Restoring a source collection did not queue membership recreation for its items",
-		);
+		deepStrictEqual(restored.indexingItems.length, 2);
+		for (const { key, revision, draftBase } of [active, disabled]) {
+			const [member] = await database
+				.select({
+					revision: item.revision,
+					base: itemDraft.baseRevision,
+					patch: itemDraft.patch,
+					fields: itemSourceLink.dirtyFields,
+				})
+				.from(item)
+				.innerJoin(itemDraft, eq(itemDraft.itemKey, item.key))
+				.innerJoin(itemSourceLink, eq(itemSourceLink.itemKey, item.key))
+				.where(and(eq(item.key, key), eq(itemSourceLink.sourceConnectionKey, connectionKey)));
+			deepStrictEqual(member, {
+				revision, base: draftBase, patch: { title: "Pending" }, fields: ["collections", "title"],
+			});
+			assert(restored.indexingItems.some(row => row.key === key && row.revision === revision), "Missing indexing receipt");
+		}
+		const memberJobs = await database
+			.select({
+				key: sourceWritebackJob.itemKey,
+				revision: sourceWritebackJob.canonicalRevision,
+				fields: sourceWritebackJob.dirtyFields,
+			})
+			.from(sourceWritebackJob)
+			.where(inArray(sourceWritebackJob.itemKey, memberKeys));
+		deepStrictEqual(memberJobs, [{
+			key: active.key, revision: active.revision, fields: ["collections", "title"],
+		}], "Only the enabled link should get a membership job");
 
 		await ingest(
 			restored.collections.map((row) => ({
@@ -371,7 +390,7 @@ async function verify() {
 		);
 	} finally {
 		try {
-			await removeFixture(database, connectionKey, createdKeys, memberItemKey);
+			await removeFixture(database, connectionKey, createdKeys, memberKeys);
 		} finally {
 			await resource.dispose();
 		}

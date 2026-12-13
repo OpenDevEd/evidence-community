@@ -1,10 +1,9 @@
 import {
 	collectionSourceLink,
 	itemSourceLink,
-	outbox,
 	sourceConnection,
 } from "@opendeved/evidence-library-core";
-import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 
 import {
@@ -14,25 +13,22 @@ import {
 } from "@/db/canonical-mutation-lock";
 import type { Database } from "@/db/database-schema";
 import { reserveCollectionIdentity } from "@/db/record-identity";
+import { matchesItemKeys } from "@/db/record-queries";
 import { collection } from "@/db/schema/tables/collection";
 import { item } from "@/db/schema/tables/item";
 import { itemToCollection } from "@/db/schema/tables/itemToCollection";
 import { collectionBranchKeys } from "@/lib/collections";
 import {
+	collectionWritebackPolicies,
 	evaluateSourceWritebackPolicy,
-	resolveCollectionWritebackPolicy,
 	type SourceWritebackConfiguration,
 	type SourceWritebackReason,
 } from "@/lib/source-writeback/policy";
-import {
-	markCollectionWritebackDeleted,
-	markCollectionWritebackDirty,
-	markItemWritebackDirty,
-} from "@/lib/source-writeback/queue";
+import { markWritebackChanges } from "@/lib/source-writeback/queue";
 
-import { changeCollectionBranch, collectionRestoreCohortKeys, emitCollectionEvents, restoredParent } from "./collection-branches";
+import { changeCollectionBranch, collectionRestoreCohortKeys, emitBranchEvents, restoredParent } from "./collection-branches";
 import { NATIVE_SOURCE_CONNECTION_KEY } from "./constants";
-import { advanceOpenItemDraftBaseRevision } from "./native-item-service";
+import { advanceOpenItemDraftBaseRevisions } from "./draft-revision";
 import {
 	assertExpectedNativeCollectionRevision,
 	assertValidCollectionParent,
@@ -97,21 +93,15 @@ async function lockSourceCollectionMutations(
 
 async function requireSourceWriteback(
 	transaction: Transaction,
-	collectionKey: string,
+	keys: readonly string[],
 	options: CollectionMutationOptions,
 ) {
-	const policy = await resolveCollectionWritebackPolicy(
-		transaction,
-		collectionKey,
-		options.writebackConfig,
-	);
-	if (!policy.effective) {
-		throw new CollectionWritebackUnavailableError(
-			collectionKey,
-			policy.reason,
-		);
+	const policies = await collectionWritebackPolicies(transaction, keys, options.writebackConfig);
+	for (const [index, policy] of policies.entries()) {
+		if (!policy.effective) {
+			throw new CollectionWritebackUnavailableError(keys[index]!, policy.reason);
+		}
 	}
-	return policy;
 }
 
 async function requireSourceTarget(
@@ -213,13 +203,10 @@ export async function createAdminCollection(
 			sourceRecordKey: key,
 			writebackEnabled: true,
 		});
-		await markCollectionWritebackDirty(transaction, {
-			canonicalRevision: created!.revision,
-			collectionKey: key,
-			dirtyFields: ["name", "parentCollection"],
-			updatedAt: now,
-		});
-		await emitCollectionEvents(transaction, [created!], "upsert");
+		await markWritebackChanges(transaction, "collection", [{
+			key, revision: created!.revision, dirtyFields: ["name", "parentCollection"],
+		}], "upsert", now);
+		await emitBranchEvents(transaction, "collection", [created!], "upsert");
 		return created!;
 	});
 }
@@ -259,7 +246,7 @@ async function lockBranch(
 	// and order after locking, before marking any change for writeback.
 	const initial = keysOf(await readBranch());
 	await lockCollectionMutations(transaction, initial);
-	await requireSourceWriteback(transaction, collectionKey, options);
+	await requireSourceWriteback(transaction, [collectionKey], options);
 	const branch = await readBranch();
 	assertExpectedNativeCollectionRevision(branch.current, expectedRevision);
 	if (action === "restore" && !restorableDeletion(branch.current)) {
@@ -271,7 +258,7 @@ async function lockBranch(
 			"The collection hierarchy changed. Reload and try again.",
 		);
 	}
-	for (const key of keys) await requireSourceWriteback(transaction, key, options);
+	await requireSourceWriteback(transaction, keys, options);
 	return { ...branch, keys };
 }
 
@@ -290,7 +277,7 @@ export async function renameAdminCollection(
 	return database.transaction(async (transaction) => {
 		await lockSourceCollectionMutations(transaction, sourceConnectionKey);
 		await lockCollectionMutation(transaction, collectionKey);
-		await requireSourceWriteback(transaction, collectionKey, options);
+		await requireSourceWriteback(transaction, [collectionKey], options);
 		const [current] = await transaction
 			.select()
 			.from(collection)
@@ -320,13 +307,10 @@ export async function renameAdminCollection(
 			})
 			.where(eq(collection.key, collectionKey))
 			.returning();
-		await markCollectionWritebackDirty(transaction, {
-			canonicalRevision: updated!.revision,
-			collectionKey,
-			dirtyFields: ["name"],
-			updatedAt: now,
-		});
-		await emitCollectionEvents(transaction, [updated!], "upsert");
+		await markWritebackChanges(transaction, "collection", [{
+			key: collectionKey, revision: updated!.revision, dirtyFields: ["name"],
+		}], "upsert", now);
+		await emitBranchEvents(transaction, "collection", [updated!], "upsert");
 		return updated!;
 	});
 }
@@ -352,7 +336,7 @@ export async function moveAdminCollection(
 			collectionKey,
 			...(targetKey ? [targetKey] : []),
 		]);
-		await requireSourceWriteback(transaction, collectionKey, options);
+		await requireSourceWriteback(transaction, [collectionKey], options);
 		const rows = targetKey
 			? await sourceCollectionRows(transaction, sourceConnectionKey)
 			: initialRows;
@@ -412,13 +396,10 @@ export async function moveAdminCollection(
 			})
 			.where(eq(collection.key, collectionKey))
 			.returning();
-		await markCollectionWritebackDirty(transaction, {
-			canonicalRevision: updated!.revision,
-			collectionKey,
-			dirtyFields: ["parentCollection"],
-			updatedAt: now,
-		});
-		await emitCollectionEvents(transaction, [updated!], "upsert");
+		await markWritebackChanges(transaction, "collection", [{
+			key: collectionKey, revision: updated!.revision, dirtyFields: ["parentCollection"],
+		}], "upsert", now);
+		await emitBranchEvents(transaction, "collection", [updated!], "upsert");
 		return {
 			collection: updated!,
 			collections: [updated!],
@@ -445,14 +426,10 @@ export async function deleteAdminCollection(
 		);
 		const now = new Date();
 		const updated = await changeCollectionBranch(transaction, sourceConnectionKey, keys, "delete", now);
-		for (const row of updated) {
-			await markCollectionWritebackDeleted(transaction, {
-				canonicalRevision: row.revision,
-				collectionKey: row.key,
-				updatedAt: now,
-			});
-		}
-		await emitCollectionEvents(transaction, updated, "delete");
+		await markWritebackChanges(transaction, "collection", updated.map(({ key, revision }) => ({
+			key, revision, dirtyFields: ["deleted"],
+		})), "delete", now);
+		await emitBranchEvents(transaction, "collection", updated, "delete");
 		return updated;
 	});
 }
@@ -496,20 +473,13 @@ export async function restoreAdminCollection(
 			);
 			restored[rootIndex] = restoredRoot!;
 		}
-		for (const row of restored) {
-			await markCollectionWritebackDirty(transaction, {
-				canonicalRevision: row.revision,
-				collectionKey: row.key,
-				dirtyFields: [
-					"deleted",
-					...(row.key === collectionKey &&
-					row.parentCollection !== current.parentCollection
-						? ["parentCollection"]
-						: []),
-				],
-				updatedAt: now,
-			});
-		}
+		await markWritebackChanges(transaction, "collection", restored.map(row => ({
+			key: row.key,
+			revision: row.revision,
+			dirtyFields: row.key === collectionKey && row.parentCollection !== current.parentCollection
+				? ["deleted", "parentCollection"]
+				: ["deleted"],
+		})), "upsert", now);
 		const memberCandidates = await transaction
 			.selectDistinct({ key: item.key })
 			.from(itemToCollection)
@@ -523,70 +493,33 @@ export async function restoreAdminCollection(
 			)
 			.where(
 				and(
-					inArray(itemToCollection.collectionKey, cohortKeys),
+					matchesItemKeys(itemToCollection.collectionKey, cohortKeys),
 					eq(item.deleted, 0),
 				),
 			)
 			.orderBy(item.key);
 		const memberKeys = memberCandidates.map(({ key }) => key);
 		await lockItemMutations(transaction, memberKeys);
-		const lockedMembers =
-			memberKeys.length === 0
-				? []
-				: await transaction
-						.select()
-						.from(item)
-						.where(
-							and(
-								inArray(item.key, memberKeys),
-								eq(item.deleted, 0),
-							),
-						)
-						.orderBy(item.key)
-						.for("update");
-		const lockedMemberKeys = lockedMembers.map(({ key }) => key);
-		const indexingItems =
-			lockedMemberKeys.length === 0
-				? []
-				: await transaction
-						.update(item)
-						.set({
-							revision: sql`${item.revision} + 1`,
-							updatedAt: now,
-						})
-						.where(inArray(item.key, lockedMemberKeys))
-						.returning();
-		for (const member of indexingItems) {
-			const previous = lockedMembers.find(
-				({ key }) => key === member.key,
-			)!;
-			await advanceOpenItemDraftBaseRevision(
-				transaction,
-				member.key,
-				previous.revision,
-				member.revision,
-			);
-			await markItemWritebackDirty(transaction, {
-				canonicalRevision: member.revision,
-				dirtyFields: [],
-				dirtyFieldsBySource: {
-					[sourceConnectionKey]: ["collections"],
-				},
-				itemKey: member.key,
-				updatedAt: now,
-			});
-		}
-		if (indexingItems.length > 0) {
-			await transaction.insert(outbox).values(
-				indexingItems.map((member) => ({
-					entityKey: member.key,
-					entityType: "item" as const,
-					operation: "upsert" as const,
-					revision: member.revision,
-				})),
-			);
-		}
-		await emitCollectionEvents(transaction, restored, "upsert");
+		const lockedMembers = memberKeys.length === 0 ? [] : await transaction
+			.select({ key: item.key, revision: item.revision })
+			.from(item)
+			.where(and(matchesItemKeys(item.key, memberKeys), eq(item.deleted, 0)))
+			.orderBy(item.key)
+			.for("update");
+		const previous = new Map(lockedMembers.map(row => [row.key, row.revision]));
+		const indexingItems = !previous.size ? [] : await transaction
+			.update(item)
+			.set({ revision: sql`${item.revision} + 1`, updatedAt: now })
+			.where(matchesItemKeys(item.key, [...previous.keys()]))
+			.returning({ key: item.key, revision: item.revision });
+		await advanceOpenItemDraftBaseRevisions(transaction, indexingItems.map(row => ({
+			...row, previousRevision: previous.get(row.key)!,
+		})));
+		await markWritebackChanges(transaction, "item", indexingItems.map(row => ({
+			...row, dirtyFields: [], dirtyFieldsBySource: { [sourceConnectionKey]: ["collections"] },
+		})), "upsert", now);
+		await emitBranchEvents(transaction, "item", indexingItems, "upsert");
+		await emitBranchEvents(transaction, "collection", restored, "upsert");
 		return {
 			collection: restoredRoot!,
 			collections: restored,

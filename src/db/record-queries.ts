@@ -1,5 +1,13 @@
 import { sql, type AnyColumn } from "drizzle-orm";
 
+/** UPDATE ... FROM must never have two competing changes for the same row. */
+export function uniqueRecordKeys(keys: string[]) {
+	if (keys.length > 1 && new Set(keys).size !== keys.length) {
+		throw new Error("Record keys must be unique within a batch");
+	}
+	return keys;
+}
+
 /** Send any number of local keys or source record keys as one query parameter. */
 export function recordKeyArray(keys: readonly string[]) {
 	return sql`${sql.param(keys)}::varchar[]`;

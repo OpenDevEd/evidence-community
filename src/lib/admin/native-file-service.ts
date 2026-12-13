@@ -39,7 +39,8 @@ import { buildPublicationFileManifest } from "@/lib/publication/record-adapter";
 import { reviewFileSchema, type ReviewFile } from "./review-contract";
 import { removeUnreferencedPrivateFiles } from "./file-retention";
 import type { EvidenceFileStorage } from "./file-storage";
-import { advanceOpenItemDraftBaseRevision as advanceOpenNativeDraftBaseRevision, isNativeOrOpenAlex } from "./native-item-service";
+import { advanceOpenItemDraftBaseRevisions } from "./draft-revision";
+import { isNativeOrOpenAlex } from "./native-item-service";
 import { coverContentType, processPdf } from "./pdf-processing";
 import type { PdfProperties } from "./pdf-record-mapping";
 import { NATIVE_SOURCE_CONNECTION_KEY as NATIVE_CONNECTION_KEY } from "./constants";
@@ -995,18 +996,10 @@ export async function prepareNativePdfPublication(
 				})
 				.where(eq(item.key, parent.key));
 			await replacePublicationTags(transaction, itemKey, previousPublication?.publicationTags ?? [], normalizedPublicationTags);
-			await advanceOpenNativeDraftBaseRevision(
-				transaction,
-				attachment.key,
-				attachment.revision,
-				nextRevision,
-			);
-			await advanceOpenNativeDraftBaseRevision(
-				transaction,
-				parent.key,
-				parent.revision,
-				parentNextRevision,
-			);
+			await advanceOpenItemDraftBaseRevisions(transaction, [
+				{ key: attachment.key, previousRevision: attachment.revision, revision: nextRevision },
+				{ key: parent.key, previousRevision: parent.revision, revision: parentNextRevision },
+			]);
 
 			const publicationValues = {
 				itemKey,
@@ -1373,18 +1366,10 @@ export async function unpublishNativePdfInTransaction(
 						inArray(itemToTag.tagName, publication.publicationTags),
 					),
 				);
-		await advanceOpenNativeDraftBaseRevision(
-			transaction,
-			attachment.key,
-			attachment.revision,
-			attachmentRevision,
-		);
-		await advanceOpenNativeDraftBaseRevision(
-			transaction,
-			parent.key,
-			parent.revision,
-			parentRevision,
-		);
+		await advanceOpenItemDraftBaseRevisions(transaction, [
+			{ key: attachment.key, previousRevision: attachment.revision, revision: attachmentRevision },
+			{ key: parent.key, previousRevision: parent.revision, revision: parentRevision },
+		]);
 		await transaction
 			.delete(itemFilePublication)
 			.where(eq(itemFilePublication.itemKey, itemKey));

@@ -14,7 +14,7 @@ import {
 	publicationTarget,
 } from "@/db/schema/publication";
 import { item } from "@/db/schema/tables/item";
-import { advanceOpenItemDraftBaseRevision } from "@/lib/admin/native-item-service";
+import { advanceOpenItemDraftBaseRevision } from "@/lib/admin/draft-revision";
 import { markItemWritebackDirty } from "@/lib/source-writeback/queue";
 
 import {

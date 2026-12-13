@@ -293,7 +293,8 @@ async function verify() {
 			{
 				itemKey: draft.itemKey,
 				provider: "zenodo",
-				environment: "sandbox",
+				// The unpublish check below needs a real DOI target. Test DOIs can be removed.
+				environment: "production",
 				identifierPolicy: "mint-zenodo",
 				requestedBy: "native-lifecycle-test",
 				activatedAt: new Date(),
@@ -503,7 +504,7 @@ async function verify() {
 		}
 		assert(
 			activePublicationBlocked,
-			"An active DOI publication did not block record unpublishing",
+			"An active production DOI did not block record unpublishing",
 		);
 		const [stillPublished] = await db
 			.select({ deleted: item.deleted, revision: item.revision })

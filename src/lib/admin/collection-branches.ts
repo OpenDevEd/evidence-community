@@ -2,7 +2,7 @@ import { outbox } from "@opendeved/evidence-library-core";
 import { and, eq, sql } from "drizzle-orm";
 
 import type { DatabaseTransaction } from "@/db/database-schema";
-import { matchesItemKeys } from "@/db/record-queries";
+import { matchesItemKeys, recordKeyArray } from "@/db/record-queries";
 import { collection } from "@/db/schema/tables/collection";
 import { chunkValues } from "@/lib/chunk-values";
 import { collectionBranchKeys } from "@/lib/collections";
@@ -62,19 +62,20 @@ export function changeCollectionBranch(
 		.returning();
 }
 
-export async function emitCollectionEvents(
+export async function emitBranchEvents(
 	transaction: DatabaseTransaction,
+	entityType: "item" | "collection",
 	rows: Array<{ key: string; revision: number }>,
 	operation: "delete" | "upsert",
 ) {
 	for (const batch of chunkValues(rows, 1_000)) {
-		await transaction.insert(outbox).values(
-			batch.map(row => ({
-				entityKey: row.key,
-				entityType: "collection" as const,
-				operation,
-				revision: row.revision,
-			})),
-		);
+		await transaction.execute(sql`
+			insert into ${outbox} ("entityType", "entityKey", "operation", "revision")
+			select ${entityType}, key, ${operation}, revision
+			from unnest(
+				${recordKeyArray(batch.map(row => row.key))},
+				${sql.param(batch.map(row => row.revision))}::bigint[]
+			) as changed(key, revision)
+		`);
 	}
 }
