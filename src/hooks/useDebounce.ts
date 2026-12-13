@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 /**
- * Runs `fn` once the calls stop coming. Pause keeps the pending arguments for an explicit flush.
- * Cancel also forgets them.
+ * Runs `fn` once the calls stop coming. Pause keeps the pending arguments for an explicit flush, which says whether
+ * there were any. Cancel also forgets them.
  */
 export function useDebounce(
 	fn: (...args: any[]) => void,
@@ -11,7 +11,7 @@ export function useDebounce(
 	run: (...args: any[]) => void,
 	pause: () => void,
 	cancel: () => void,
-	flush: () => void,
+	flush: () => boolean,
 ] {
 	const timeoutRef = useRef<NodeJS.Timeout | null>(null);
 	const waiting = useRef<any[] | null>(null);
@@ -48,6 +48,7 @@ export function useDebounce(
 		const args = waiting.current;
 		cancel();
 		if (args) fnRef.current(...args);
+		return Boolean(args);
 	}, [cancel]);
 
 	return [run, pause, cancel, flush];

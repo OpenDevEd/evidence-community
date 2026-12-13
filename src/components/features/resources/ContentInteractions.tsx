@@ -97,6 +97,7 @@ function LibraryFilters({
 		>
 			<SearchBar
 				handleSearchChange={itemsContext.handleSearchChange}
+				onSearchAgain={() => void itemsContext.revalidateResults()}
 				onTyped={itemsContext.noteTypedSearch}
 				search={itemsContext.queryParams.search}
 				focusOnRequest
