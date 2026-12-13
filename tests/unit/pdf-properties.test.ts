@@ -1,3 +1,4 @@
+import { setImmediate } from "node:timers/promises";
 import { PDFDocument, PDFName, PDFString } from "pdf-lib";
 import { describe, expect, it } from "vitest";
 
@@ -55,6 +56,18 @@ async function archivalPdf() {
 	document.catalog.set(PDFName.of("Metadata"), document.context.register(document.context.stream(XMP, { Type: "Metadata", Subtype: "XML" })));
 	return document.save();
 }
+
+// One content stream followed by groups of page dictionaries used to skip every yield in pdf-lib.
+it("lets other requests run while saving a long PDF with a single printed page", async () => {
+	const document = await PDFDocument.create();
+	document.addPage().drawText("Cover");
+	for (let page = 1; page < 250; page++) document.addPage();
+	const turn = setImmediate("next turn");
+	const saved = document.save();
+	expect(await Promise.race([turn, saved.then(() => "saved")])).toBe("next turn");
+	const reopened = await PDFDocument.load(await saved);
+	expect(reopened.getPageCount()).toBe(250);
+});
 
 describe("writing a record into a PDF", () => {
 	it("keeps what the file says about itself and replaces only the record's properties", async () => {

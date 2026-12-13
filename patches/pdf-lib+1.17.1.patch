@@ -1,0 +1,92 @@
+diff --git a/node_modules/pdf-lib/cjs/core/objects/PDFStream.js b/node_modules/pdf-lib/cjs/core/objects/PDFStream.js
+index ad86809..9ca48ca 100644
+--- a/node_modules/pdf-lib/cjs/core/objects/PDFStream.js
++++ b/node_modules/pdf-lib/cjs/core/objects/PDFStream.js
+@@ -54,9 +54,8 @@ var PDFStream = /** @class */ (function (_super) {
+         buffer[offset++] = CharCodes_1.default.m;
+         buffer[offset++] = CharCodes_1.default.Newline;
+         var contents = this.getContents();
+-        for (var idx = 0, len = contents.length; idx < len; idx++) {
+-            buffer[offset++] = contents[idx];
+-        }
++        buffer.set(contents, offset);
++        offset += contents.length;
+         buffer[offset++] = CharCodes_1.default.Newline;
+         buffer[offset++] = CharCodes_1.default.e;
+         buffer[offset++] = CharCodes_1.default.n;
+diff --git a/node_modules/pdf-lib/cjs/core/writers/PDFWriter.js b/node_modules/pdf-lib/cjs/core/writers/PDFWriter.js
+index 3d6b656..c759905 100644
+--- a/node_modules/pdf-lib/cjs/core/writers/PDFWriter.js
++++ b/node_modules/pdf-lib/cjs/core/writers/PDFWriter.js
+@@ -14,7 +14,9 @@ var PDFWriter = /** @class */ (function () {
+         this.parsedObjects = 0;
+         this.shouldWaitForTick = function (n) {
+             _this.parsedObjects += n;
+-            return _this.parsedObjects % _this.objectsPerTick === 0;
++            if (_this.parsedObjects < _this.objectsPerTick) return false;
++            _this.parsedObjects %= _this.objectsPerTick;
++            return true;
+         };
+         this.context = context;
+         this.objectsPerTick = objectsPerTick;
+diff --git a/node_modules/pdf-lib/cjs/utils/async.js b/node_modules/pdf-lib/cjs/utils/async.js
+index c0e696f..67eaa3c 100644
+--- a/node_modules/pdf-lib/cjs/utils/async.js
++++ b/node_modules/pdf-lib/cjs/utils/async.js
+@@ -7,7 +7,8 @@ exports.waitForTick = void 0;
+  */
+ exports.waitForTick = function () {
+     return new Promise(function (resolve) {
+-        setTimeout(function () { return resolve(); }, 0);
++        if (typeof globalThis.setImmediate === "function") globalThis.setImmediate(resolve);
++        else setTimeout(function () { return resolve(); }, 0);
+     });
+ };
+ //# sourceMappingURL=async.js.map
+\ No newline at end of file
+diff --git a/node_modules/pdf-lib/es/core/objects/PDFStream.js b/node_modules/pdf-lib/es/core/objects/PDFStream.js
+index 2f406d7..0e90609 100644
+--- a/node_modules/pdf-lib/es/core/objects/PDFStream.js
++++ b/node_modules/pdf-lib/es/core/objects/PDFStream.js
+@@ -52,9 +52,8 @@ var PDFStream = /** @class */ (function (_super) {
+         buffer[offset++] = CharCodes.m;
+         buffer[offset++] = CharCodes.Newline;
+         var contents = this.getContents();
+-        for (var idx = 0, len = contents.length; idx < len; idx++) {
+-            buffer[offset++] = contents[idx];
+-        }
++        buffer.set(contents, offset);
++        offset += contents.length;
+         buffer[offset++] = CharCodes.Newline;
+         buffer[offset++] = CharCodes.e;
+         buffer[offset++] = CharCodes.n;
+diff --git a/node_modules/pdf-lib/es/core/writers/PDFWriter.js b/node_modules/pdf-lib/es/core/writers/PDFWriter.js
+index 8639f65..12c83ad 100644
+--- a/node_modules/pdf-lib/es/core/writers/PDFWriter.js
++++ b/node_modules/pdf-lib/es/core/writers/PDFWriter.js
+@@ -12,7 +12,9 @@ var PDFWriter = /** @class */ (function () {
+         this.parsedObjects = 0;
+         this.shouldWaitForTick = function (n) {
+             _this.parsedObjects += n;
+-            return _this.parsedObjects % _this.objectsPerTick === 0;
++            if (_this.parsedObjects < _this.objectsPerTick) return false;
++            _this.parsedObjects %= _this.objectsPerTick;
++            return true;
+         };
+         this.context = context;
+         this.objectsPerTick = objectsPerTick;
+diff --git a/node_modules/pdf-lib/es/utils/async.js b/node_modules/pdf-lib/es/utils/async.js
+index 58c813c..04e5845 100644
+--- a/node_modules/pdf-lib/es/utils/async.js
++++ b/node_modules/pdf-lib/es/utils/async.js
+@@ -4,7 +4,8 @@
+  */
+ export var waitForTick = function () {
+     return new Promise(function (resolve) {
+-        setTimeout(function () { return resolve(); }, 0);
++        if (typeof globalThis.setImmediate === "function") globalThis.setImmediate(resolve);
++        else setTimeout(function () { return resolve(); }, 0);
+     });
+ };
+ //# sourceMappingURL=async.js.map
+\ No newline at end of file
