@@ -103,6 +103,7 @@ const expectedTermsLink =
 const expectedInstitutionFilterLabel =
 	process.env.PLAYWRIGHT_EXPECTED_INSTITUTION_FILTER_LABEL ?? "Institutions";
 const expectedCitationsEnabled = process.env.PLAYWRIGHT_EXPECTED_CITATIONS_ENABLED !== "false";
+const expectedDownloadsEnabled = process.env.PLAYWRIGHT_EXPECTED_DOWNLOADS !== "false";
 const expectedCitationUrl =
 	process.env.PLAYWRIGHT_EXPECTED_CITATION_URL !== "false";
 const expectedEmbeddings =
@@ -832,7 +833,10 @@ for (const profileAvailable of [true, false]) {
 }
 
 test("the Download dialog's citation styles reach assistive technology", { tag: "@smoke" }, async ({ page }) => {
-	test.skip(!expectedSearchItemKey, "Requires a public record in this runtime.");
+	test.skip(
+		!expectedSearchItemKey || !expectedDownloadsEnabled || !expectedCitationsEnabled,
+		"Requires a public record, with downloads and citations on.",
+	);
 	await page.goto(`/en-GB/lib/${expectedSearchItemKey}`);
 	await dismissConsent(page);
 	await page.getByRole("button", { name: "Download publication" }).first().click();
