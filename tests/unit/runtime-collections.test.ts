@@ -3,6 +3,9 @@ import { describe, expect, it } from "vitest";
 import type { Collection } from "@/app/api/collections/types";
 import {
 	applyRuntimeCollectionConfiguration,
+	buildHierarchy,
+	collectionBranchKeys,
+	collectionSections,
 	RuntimeCollectionConfigurationError,
 } from "@/lib/collections";
 
@@ -106,6 +109,50 @@ describe("runtime collection configuration", () => {
 		);
 
 		expect(result.map(({ key }) => key)).toEqual(["root-a", "child-b"]);
+	});
+
+	it("starts a nested section at its chosen root and gives overlaps to the first section", () => {
+		const rows = [
+			collection("leaf", "child"), collection("child", "sub"),
+			collection("sub", "root"), collection("other", "root"), collection("root"),
+		];
+		const sections = [
+			{ id: "sub", enabled: true, title: "Course" },
+			{ id: "root", enabled: true },
+		];
+		const flat = applyRuntimeCollectionConfiguration(rows, sections);
+		expect(flat.map(row => [row.key, row.parentCollection, row.title, row.ancestry, row.originalFacet])).toEqual([
+			["sub", null, "Course", [], undefined],
+			["child", "sub", "Course", [], "sub"],
+			["leaf", "child", "Course", ["child"], "sub"],
+			["root", null, "root", [], undefined],
+			["other", "root", "root", [], "root"],
+		]);
+		const tree = buildHierarchy(flat);
+		expect(collectionSections(flat, tree, { leaf: 2, other: 0, root: 8, foreign: 5 })).toEqual({
+			displayedCollections: [tree[0]],
+			counts: { leaf: 2, other: 0, root: 8 },
+		});
+		const nested = applyRuntimeCollectionConfiguration(rows, sections.toReversed());
+		expect(nested.map(row => row.key)).toEqual(["root", "sub", "child", "leaf", "other"]);
+		expect(nested[3]).toMatchObject({ title: "root", originalFacet: "root", ancestry: ["sub", "child"] });
+	});
+
+	it("keeps disabled ancestors closed even when a descendant is configured separately", () => {
+		expect(applyRuntimeCollectionConfiguration(
+			[collection("leaf", "child"), collection("child", "root"), collection("root")],
+			[{ id: "leaf", enabled: true }, { id: "root", enabled: false }],
+		)).toEqual([]);
+	});
+
+	it("visits the selected branches once, including overlapping roots and cycles", () => {
+		const rows = [
+			collection("one", "root"), collection("two", "root"), collection("other"),
+			collection("leaf", "two"), collection("first", "second"), collection("second", "first"),
+		];
+		expect([...collectionBranchKeys(rows, ["first", "leaf", "root"])]).toEqual([
+			"root", "two", "leaf", "one", "first", "second",
+		]);
 	});
 
 	it("resolves duplicate explicit order values by collection ID", () => {

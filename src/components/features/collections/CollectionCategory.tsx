@@ -10,7 +10,7 @@ import { AnimatePresence } from "framer-motion";
 import { Collection } from "@/app/api/collections/types";
 import { MAX_COLLAPSED_HEIGHT } from "@/constants/collections";
 import CollectionHierarchy from "./CollectionHierarchy";
-import type { FacetDistribution } from "@/lib/search-engine";
+import type { collectionSelection } from "@/lib/collections";
 import { useTranslations } from "next-intl";
 import { CacheContext } from "@/context/Providers";
 
@@ -45,17 +45,15 @@ function useListOverflow(ref: React.RefObject<HTMLDivElement | null>, key: strin
 
 export default function CollectionCategory({
 	collection,
-	hierarchy,
-	selectedCollections,
+	selection,
 	handleCheckboxChange,
-	facetDistribution,
+	counts,
 	total,
 }: {
 	collection: Collection;
-	hierarchy: Collection[];
-	selectedCollections: string[];
+	selection: ReturnType<typeof collectionSelection>;
 	handleCheckboxChange: (key: string) => void;
-	facetDistribution: FacetDistribution | undefined;
+	counts: Record<string, number>;
 	total?: number;
 }) {
 	const t = useTranslations("ui");
@@ -79,10 +77,9 @@ export default function CollectionCategory({
 			>
 				<CollectionHierarchy
 					collectionData={collection}
-					collections={hierarchy}
-					selectedCollections={selectedCollections}
+					selection={selection}
 					onCheckboxChange={handleCheckboxChange}
-					facetDistribution={facetDistribution}
+					counts={counts}
 					total={total}
 				/>
 			</div>

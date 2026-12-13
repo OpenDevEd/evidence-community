@@ -1,101 +1,48 @@
 import { HugeiconsIcon } from "@/components/icons/Hugeicon";
 import { ArrowDown01Icon } from "@hugeicons/core-free-icons";
-import { Collection } from "@/app/api/collections/types";
+import type { Collection } from "@/app/api/collections/types";
 import { Checkbox } from "@/components/nextui/Checkbox";
-import type { FacetDistribution } from "@/lib/search-engine";
+import type { collectionSelection } from "@/lib/collections";
 import { useMemo, memo } from "react";
 import { useFormatter } from "next-intl";
 import { shareOf } from "./ResultsOverview";
 import { barWidth } from "./SidebarCard";
 interface CollectionHierarchyProps {
 	collectionData: Collection;
-	collections: Collection[];
-	selectedCollections: string[];
+	selection: ReturnType<typeof collectionSelection>;
 	onCheckboxChange: (key: string) => void;
-	facetDistribution: FacetDistribution | undefined;
+	counts: Record<string, number>;
 	/** How many results there are, for each row's share of them. */
 	total?: number;
 	/** The largest count among this row and its siblings, which its bar is measured against. */
 	largest?: number;
 }
 
-function hasSelectedDescendant(
-	collection: Collection,
-	selectedCollections: ReadonlySet<string>,
-): boolean {
-	return (
-		selectedCollections.has(collection.key) ||
-		(collection.children ?? []).some((child) =>
-			hasSelectedDescendant(child, selectedCollections),
-		)
-	);
-}
-
 function CollectionHierarchy({
 	collectionData,
-	collections,
-	selectedCollections,
+	selection,
 	onCheckboxChange,
-	facetDistribution,
+	counts,
 	total,
 	largest = 1,
 }: CollectionHierarchyProps) {
 	const format = useFormatter();
-	const level = collectionData.level || 0;
-	const isSelected = selectedCollections.includes(collectionData.key);
-	
-	// Memoize the show logic (keep original logic)
-	const show = useMemo(() => {
-		return isSelected ||
-			(collectionData.level !== 0 &&
-				facetDistribution?.collectionsAncestry[collectionData.key] &&
-				facetDistribution?.collectionsAncestry[collectionData.key] > 0);
-	}, [isSelected, collectionData.level, collectionData.key, facetDistribution?.collectionsAncestry]);
-
-	// Memoize sorted children
+	const level = collectionData.level ?? 0;
+	const isSelected = selection.selected.has(collectionData.key);
+	const count = counts[collectionData.key] || 0;
+	const show = isSelected || (level !== 0 && count > 0);
+	const hasChildren = Boolean(collectionData.children?.length);
+	const showChildren = level === 0 || selection.open.has(collectionData.key);
 	const children = useMemo(() => {
-		const childrenUnsorted = collectionData.children || [];
-		if (childrenUnsorted.length === 0) return [];
-		
-		const newArray = [...childrenUnsorted];
-		return newArray.sort((a: Collection, b: Collection) =>
-			(a.name || "").localeCompare(b.name || "")
-		);
-	}, [collectionData.children]);
+		if (!showChildren || !collectionData.children) return [];
+		return [...collectionData.children].sort((a, b) => (a.name || "").localeCompare(b.name || ""));
+	}, [showChildren, collectionData.children]);
+	const childLargest = children.reduce((max, child) => Math.max(max, counts[child.key] || 0), 1);
 
-	const hasChildren = children.length > 0;
-	const countOf = (key: string) => facetDistribution?.collectionsAncestry[key] || 0;
-	const childLargest = Math.max(1, ...children.map((child) => countOf(child.key)));
-
-	// Memoize the descendant selection check
-	const isDescendantSelected = useMemo(() => {
-		// Early return for performance - if no children, no descendants can be selected
-		if (!hasChildren) return false;
-		return hasSelectedDescendant(
-			collectionData,
-			new Set(selectedCollections),
-		);
-	}, [collectionData, hasChildren, selectedCollections]);
-
-	// Each level below the first starts further in and gives up that much width, so its figures stay inside the card.
-	// A chosen top-level collection shows as a row too, level with the first.
-	const checkboxStyle = useMemo(() => {
-		const indent = `${Math.max(0, level - 1) * 16}px`;
-		return { marginInlineStart: indent, width: `calc(100% - ${indent})` };
-	}, [level]);
-
-	// Memoize the size prop
-	const checkboxSize = useMemo(() => 
-		collectionData.parentCollection === collectionData.originalFacet ? "lg" : undefined,
-		[collectionData.parentCollection, collectionData.originalFacet]
-	);
-
-	// Memoize the count for display (keep original logic)
-	const count = useMemo(() => {
-		return facetDistribution?.collectionsAncestry[collectionData.key] || 0;
-	}, [facetDistribution?.collectionsAncestry, collectionData.key]);
-
-
+	// The first level and a chosen root sit flush. Each deeper row gives up its indent in width.
+	const indent = `${Math.max(0, level - 1) * 16}px`;
+	const checkboxStyle = { marginInlineStart: indent, width: `calc(100% - ${indent})` };
+	const checkboxSize = collectionData.parentCollection === collectionData.originalFacet ? "lg" : undefined;
 
 	return (
 		<>
@@ -130,22 +77,19 @@ function CollectionHierarchy({
 					</span>
 				</Checkbox>
 			)}
-			{(isSelected || isDescendantSelected || level === 0) &&
-				children.map((child) => (
-					<CollectionHierarchy
-						key={child.key}
-						collectionData={child}
-						collections={collections}
-						selectedCollections={selectedCollections}
-						onCheckboxChange={onCheckboxChange}
-						facetDistribution={facetDistribution}
-						total={total}
-						largest={childLargest}
-					/>
-				))}
+			{children.map((child) => (
+				<CollectionHierarchy
+					key={child.key}
+					collectionData={child}
+					selection={selection}
+					onCheckboxChange={onCheckboxChange}
+					counts={counts}
+					total={total}
+					largest={childLargest}
+				/>
+			))}
 		</>
 	);
 }
 
-// Memoize the component to prevent unnecessary re-renders
 export default memo(CollectionHierarchy);

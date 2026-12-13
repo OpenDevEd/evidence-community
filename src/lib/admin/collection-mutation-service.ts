@@ -17,6 +17,7 @@ import { reserveCollectionIdentity } from "@/db/record-identity";
 import { collection } from "@/db/schema/tables/collection";
 import { item } from "@/db/schema/tables/item";
 import { itemToCollection } from "@/db/schema/tables/itemToCollection";
+import { collectionBranchKeys } from "@/lib/collections";
 import {
 	evaluateSourceWritebackPolicy,
 	resolveCollectionWritebackPolicy,
@@ -29,7 +30,7 @@ import {
 	markItemWritebackDirty,
 } from "@/lib/source-writeback/queue";
 
-import { collectionDescendantKeys } from "./collection-hierarchy";
+import { changeCollectionBranch, collectionRestoreCohortKeys, emitCollectionEvents, restoredParent } from "./collection-branches";
 import { NATIVE_SOURCE_CONNECTION_KEY } from "./constants";
 import { advanceOpenItemDraftBaseRevision } from "./native-item-service";
 import {
@@ -40,11 +41,12 @@ import {
 	createNativeCollection,
 	deleteNativeCollection,
 	moveNativeCollection,
-	nativeCollectionRestoreCohortKeys,
 	normalizeNativeCollectionMoveInput,
 	normalizeNativeCollectionRenameInput,
 	normalizeNativeCollectionRevisionInput,
 	renameNativeCollection,
+	requireCollectionRow,
+	restorableDeletion,
 	restoreNativeCollection,
 } from "./native-collection-service";
 
@@ -155,22 +157,6 @@ async function sourceCollectionRows(
 		.orderBy(asc(collection.key));
 }
 
-async function emitCollectionEvents(
-	transaction: Transaction,
-	rows: Array<{ key: string; revision: number }>,
-	operation: "delete" | "upsert",
-) {
-	if (rows.length === 0) return;
-	await transaction.insert(outbox).values(
-		rows.map((row) => ({
-			entityKey: row.key,
-			entityType: "collection" as const,
-			operation,
-			revision: row.revision,
-		})),
-	);
-}
-
 export async function createAdminCollection(
 	database: Database,
 	input: unknown,
@@ -238,6 +224,57 @@ export async function createAdminCollection(
 	});
 }
 
+async function collectionSourceKey(database: Database, collectionKey: string) {
+	const [identity] = await database
+		.select({ sourceConnectionKey: collection.sourceConnectionKey })
+		.from(collection)
+		.where(eq(collection.key, collectionKey))
+		.limit(1);
+	if (!identity) throw new CollectionNotFoundError(collectionKey);
+	return identity.sourceConnectionKey;
+}
+
+async function lockBranch(
+	transaction: Transaction,
+	sourceConnectionKey: string,
+	collectionKey: string,
+	action: "delete" | "restore",
+	expectedRevision: number,
+	options: CollectionMutationOptions,
+) {
+	await lockSourceCollectionMutations(transaction, sourceConnectionKey);
+	async function readBranch() {
+		const rows = await sourceCollectionRows(transaction, sourceConnectionKey);
+		const current = requireCollectionRow(rows, collectionKey);
+		return { rows, current };
+	}
+	function keysOf({ rows, current }: Awaited<ReturnType<typeof readBranch>>) {
+		if (action === "delete") return [...collectionBranchKeys(rows, [collectionKey])];
+		return current.deletedAt
+			? collectionRestoreCohortKeys(rows, collectionKey, current.deletedAt)
+			: [collectionKey];
+	}
+
+	// A restore includes only the rows deleted together. Confirm the same set
+	// and order after locking, before marking any change for writeback.
+	const initial = keysOf(await readBranch());
+	await lockCollectionMutations(transaction, initial);
+	await requireSourceWriteback(transaction, collectionKey, options);
+	const branch = await readBranch();
+	assertExpectedNativeCollectionRevision(branch.current, expectedRevision);
+	if (action === "restore" && !restorableDeletion(branch.current)) {
+		return { ...branch, keys: [] };
+	}
+	const keys = keysOf(branch);
+	if (keys.length !== initial.length || keys.some((key, index) => key !== initial[index])) {
+		throw new CollectionValidationError(
+			"The collection hierarchy changed. Reload and try again.",
+		);
+	}
+	for (const key of keys) await requireSourceWriteback(transaction, key, options);
+	return { ...branch, keys };
+}
+
 export async function renameAdminCollection(
 	database: Database,
 	collectionKey: string,
@@ -245,21 +282,13 @@ export async function renameAdminCollection(
 	options: CollectionMutationOptions,
 ) {
 	const values = normalizeNativeCollectionRenameInput(input);
-	const [identity] = await database
-		.select({ sourceConnectionKey: collection.sourceConnectionKey })
-		.from(collection)
-		.where(eq(collection.key, collectionKey))
-		.limit(1);
-	if (!identity) throw new CollectionNotFoundError(collectionKey);
-	if (identity.sourceConnectionKey === NATIVE_SOURCE_CONNECTION_KEY) {
+	const sourceConnectionKey = await collectionSourceKey(database, collectionKey);
+	if (sourceConnectionKey === NATIVE_SOURCE_CONNECTION_KEY) {
 		return renameNativeCollection(database, collectionKey, values);
 	}
 
 	return database.transaction(async (transaction) => {
-		await lockSourceCollectionMutations(
-			transaction,
-			identity.sourceConnectionKey,
-		);
+		await lockSourceCollectionMutations(transaction, sourceConnectionKey);
 		await lockCollectionMutation(transaction, collectionKey);
 		await requireSourceWriteback(transaction, collectionKey, options);
 		const [current] = await transaction
@@ -309,25 +338,14 @@ export async function moveAdminCollection(
 	options: CollectionMutationOptions,
 ) {
 	const values = normalizeNativeCollectionMoveInput(input);
-	const [identity] = await database
-		.select({ sourceConnectionKey: collection.sourceConnectionKey })
-		.from(collection)
-		.where(eq(collection.key, collectionKey))
-		.limit(1);
-	if (!identity) throw new CollectionNotFoundError(collectionKey);
-	if (identity.sourceConnectionKey === NATIVE_SOURCE_CONNECTION_KEY) {
+	const sourceConnectionKey = await collectionSourceKey(database, collectionKey);
+	if (sourceConnectionKey === NATIVE_SOURCE_CONNECTION_KEY) {
 		return moveNativeCollection(database, collectionKey, values);
 	}
 
 	return database.transaction(async (transaction) => {
-		await lockSourceCollectionMutations(
-			transaction,
-			identity.sourceConnectionKey,
-		);
-		const initialRows = await sourceCollectionRows(
-			transaction,
-			identity.sourceConnectionKey,
-		);
+		await lockSourceCollectionMutations(transaction, sourceConnectionKey);
+		const initialRows = await sourceCollectionRows(transaction, sourceConnectionKey);
 		const targetKey =
 			values.position === "root" ? null : values.targetCollection;
 		await lockCollectionMutations(transaction, [
@@ -336,13 +354,9 @@ export async function moveAdminCollection(
 		]);
 		await requireSourceWriteback(transaction, collectionKey, options);
 		const rows = targetKey
-			? await sourceCollectionRows(
-					transaction,
-					identity.sourceConnectionKey,
-				)
+			? await sourceCollectionRows(transaction, sourceConnectionKey)
 			: initialRows;
-		const current = rows.find(({ key }) => key === collectionKey);
-		if (!current) throw new CollectionNotFoundError(collectionKey);
+		const current = requireCollectionRow(rows, collectionKey);
 		if (current.deleted === 1) {
 			throw new CollectionValidationError(
 				"Restore this collection before moving it.",
@@ -375,7 +389,7 @@ export async function moveAdminCollection(
 		}
 		assertValidCollectionParent(
 			rows,
-			identity.sourceConnectionKey,
+			sourceConnectionKey,
 			collectionKey,
 			parentCollection,
 			"Choose an active collection from the same source.",
@@ -420,80 +434,17 @@ export async function deleteAdminCollection(
 	options: CollectionMutationOptions,
 ) {
 	const values = normalizeNativeCollectionRevisionInput(input);
-	const [identity] = await database
-		.select({ sourceConnectionKey: collection.sourceConnectionKey })
-		.from(collection)
-		.where(eq(collection.key, collectionKey))
-		.limit(1);
-	if (!identity) throw new CollectionNotFoundError(collectionKey);
-	if (identity.sourceConnectionKey === NATIVE_SOURCE_CONNECTION_KEY) {
+	const sourceConnectionKey = await collectionSourceKey(database, collectionKey);
+	if (sourceConnectionKey === NATIVE_SOURCE_CONNECTION_KEY) {
 		return deleteNativeCollection(database, collectionKey, values);
 	}
 
 	return database.transaction(async (transaction) => {
-		await lockSourceCollectionMutations(
-			transaction,
-			identity.sourceConnectionKey,
+		const { keys } = await lockBranch(
+			transaction, sourceConnectionKey, collectionKey, "delete", values.expectedRevision, options,
 		);
-		const initialRows = await sourceCollectionRows(
-			transaction,
-			identity.sourceConnectionKey,
-		);
-		const initialCurrent = initialRows.find(
-			({ key }) => key === collectionKey,
-		);
-		if (!initialCurrent) throw new CollectionNotFoundError(collectionKey);
-		const initialKeys = [
-			collectionKey,
-			...collectionDescendantKeys(initialRows, collectionKey),
-		];
-		await lockCollectionMutations(transaction, initialKeys);
-		await requireSourceWriteback(transaction, collectionKey, options);
-		const rows = await sourceCollectionRows(
-			transaction,
-			identity.sourceConnectionKey,
-		);
-		const current = rows.find(({ key }) => key === collectionKey);
-		if (!current) throw new CollectionNotFoundError(collectionKey);
-		assertExpectedNativeCollectionRevision(
-			current,
-			values.expectedRevision,
-		);
-		const keys = [
-			collectionKey,
-			...collectionDescendantKeys(rows, collectionKey),
-		];
-		if (
-			keys.length !== initialKeys.length ||
-			keys.some((key, index) => key !== initialKeys[index])
-		) {
-			throw new CollectionValidationError(
-				"The collection hierarchy changed. Reload and try again.",
-			);
-		}
-		for (const key of keys) {
-			await requireSourceWriteback(transaction, key, options);
-		}
 		const now = new Date();
-		const updated = await transaction
-			.update(collection)
-			.set({
-				deleted: 1,
-				deletedAt: now,
-				revision: sql`${collection.revision} + 1`,
-				updatedAt: now,
-			})
-			.where(
-				and(
-					inArray(collection.key, keys),
-					eq(
-						collection.sourceConnectionKey,
-						identity.sourceConnectionKey,
-					),
-					eq(collection.deleted, 0),
-				),
-			)
-			.returning();
+		const updated = await changeCollectionBranch(transaction, sourceConnectionKey, keys, "delete", now);
 		for (const row of updated) {
 			await markCollectionWritebackDeleted(transaction, {
 				canonicalRevision: row.revision,
@@ -513,13 +464,8 @@ export async function restoreAdminCollection(
 	options: CollectionMutationOptions,
 ) {
 	const values = normalizeNativeCollectionRevisionInput(input);
-	const [identity] = await database
-		.select({ sourceConnectionKey: collection.sourceConnectionKey })
-		.from(collection)
-		.where(eq(collection.key, collectionKey))
-		.limit(1);
-	if (!identity) throw new CollectionNotFoundError(collectionKey);
-	if (identity.sourceConnectionKey === NATIVE_SOURCE_CONNECTION_KEY) {
+	const sourceConnectionKey = await collectionSourceKey(database, collectionKey);
+	if (sourceConnectionKey === NATIVE_SOURCE_CONNECTION_KEY) {
 		const result = await restoreNativeCollection(
 			database,
 			collectionKey,
@@ -529,88 +475,15 @@ export async function restoreAdminCollection(
 	}
 
 	return database.transaction(async (transaction) => {
-		await lockSourceCollectionMutations(
-			transaction,
-			identity.sourceConnectionKey,
+		const { current, rows, keys: cohortKeys } = await lockBranch(
+			transaction, sourceConnectionKey, collectionKey, "restore", values.expectedRevision, options,
 		);
-		const initialRows = await sourceCollectionRows(
-			transaction,
-			identity.sourceConnectionKey,
-		);
-		const initialCurrent = initialRows.find(
-			({ key }) => key === collectionKey,
-		);
-		if (!initialCurrent) throw new CollectionNotFoundError(collectionKey);
-		const initialCohortKeys = initialCurrent.deletedAt
-			? nativeCollectionRestoreCohortKeys(
-					initialRows,
-					collectionKey,
-					initialCurrent.deletedAt,
-				)
-			: [collectionKey];
-		await lockCollectionMutations(transaction, initialCohortKeys);
-		await requireSourceWriteback(transaction, collectionKey, options);
-		const rows = await sourceCollectionRows(
-			transaction,
-			identity.sourceConnectionKey,
-		);
-		const current = rows.find(({ key }) => key === collectionKey);
-		if (!current) throw new CollectionNotFoundError(collectionKey);
-		assertExpectedNativeCollectionRevision(
-			current,
-			values.expectedRevision,
-		);
-		if (current.deleted !== 1) {
+		if (cohortKeys.length === 0) {
 			return { collection: current, collections: [], indexingItems: [] };
 		}
-		if (!current.deletedAt) {
-			throw new CollectionValidationError(
-				"This collection could not be restored.",
-				{
-					_form: "Reload the page and try again. If the problem continues, contact support.",
-				},
-			);
-		}
-		const parent = current.parentCollection
-			? rows.find(({ key }) => key === current.parentCollection)
-			: null;
-		const parentCollection =
-			parent && parent.deleted !== 1 ? parent.key : null;
-		const cohortKeys = nativeCollectionRestoreCohortKeys(
-			rows,
-			collectionKey,
-			current.deletedAt,
-		);
-		if (
-			cohortKeys.length !== initialCohortKeys.length ||
-			cohortKeys.some((key, index) => key !== initialCohortKeys[index])
-		) {
-			throw new CollectionValidationError(
-				"The collection hierarchy changed. Reload and try again.",
-			);
-		}
-		for (const key of cohortKeys) {
-			await requireSourceWriteback(transaction, key, options);
-		}
+		const parentCollection = restoredParent(rows, current.parentCollection);
 		const now = new Date();
-		const restored = await transaction
-			.update(collection)
-			.set({
-				deleted: 0,
-				deletedAt: null,
-				revision: sql`${collection.revision} + 1`,
-				updatedAt: now,
-			})
-			.where(
-				and(
-					inArray(collection.key, cohortKeys),
-					eq(
-						collection.sourceConnectionKey,
-						identity.sourceConnectionKey,
-					),
-				),
-			)
-			.returning();
+		const restored = await changeCollectionBranch(transaction, sourceConnectionKey, cohortKeys, "restore", now);
 		let restoredRoot = restored.find(({ key }) => key === collectionKey)!;
 		if (restoredRoot.parentCollection !== parentCollection) {
 			[restoredRoot] = await transaction
@@ -645,10 +518,7 @@ export async function restoreAdminCollection(
 				itemSourceLink,
 				and(
 					eq(itemSourceLink.itemKey, item.key),
-					eq(
-						itemSourceLink.sourceConnectionKey,
-						identity.sourceConnectionKey,
-					),
+					eq(itemSourceLink.sourceConnectionKey, sourceConnectionKey),
 				),
 			)
 			.where(
@@ -700,7 +570,7 @@ export async function restoreAdminCollection(
 				canonicalRevision: member.revision,
 				dirtyFields: [],
 				dirtyFieldsBySource: {
-					[identity.sourceConnectionKey]: ["collections"],
+					[sourceConnectionKey]: ["collections"],
 				},
 				itemKey: member.key,
 				updatedAt: now,
