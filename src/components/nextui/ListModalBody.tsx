@@ -1,6 +1,7 @@
 import { HugeiconsIcon } from "@/components/icons/Hugeicon";
 import { Tick01Icon } from "@hugeicons/core-free-icons";
-import { ModalBody, ModalBodyProps, Listbox, ListboxItem, Spinner } from "@nextui-org/react";
+import { ModalBody, ModalBodyProps, Listbox, ListboxItem } from "@nextui-org/react";
+import { Spinner } from "./Spinner";
 import { Key } from "react";
 
 export type ListModalBodyItem = {
@@ -21,7 +22,7 @@ export function ListModalBody({ description, onAction, highlightedIndexes, child
     <ModalBody className="p-0 overflow-hidden" {...props}>
       <div className="flex flex-col pt-0 relative overflow-hidden">
         {isLoading && <div className="flex items-center justify-center absolute inset-0 ">
-          <Spinner />
+          <Spinner color="primary" />
         </div>}
         <p className="text-base text-black/80 dark:text-white/80 font-medium p-4 text-center dark:bg-secondary bg-white">
           {description}

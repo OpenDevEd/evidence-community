@@ -72,10 +72,8 @@ import {
 	ModalContent,
 	ModalFooter,
 	ModalHeader,
-	Popover,
-	PopoverContent,
-	PopoverTrigger,
 } from "@nextui-org/react";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/nextui/Popover";
 import { Spinner } from "@/components/nextui/Spinner";
 import { type ReactNode, type SetStateAction, memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";

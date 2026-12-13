@@ -1,7 +1,7 @@
 "use client";
 
 import { GlobalIcon, GlobalRefreshIcon } from "@hugeicons/core-free-icons";
-import { Popover, PopoverContent, PopoverTrigger } from "@nextui-org/react";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/nextui/Popover";
 import { useState } from "react";
 import { toast } from "sonner";
 

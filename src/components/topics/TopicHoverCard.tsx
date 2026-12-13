@@ -3,7 +3,8 @@
 import { useTranslations, useLocale } from "next-intl";
 import { useId, useRef, useState } from "react";
 import useSWR from "swr";
-import { FreeSoloPopover, Spinner } from "@nextui-org/react";
+import { FreeSoloPopover } from "@nextui-org/react";
+import { Spinner } from "@/components/nextui/Spinner";
 import { HOVER_CARD_CLOSE_DELAY, HOVER_CARD_DELAY, Tooltip } from "@/components/nextui/Tooltip";
 import { AnimatePresence, useReducedMotion } from "framer-motion";
 import { ArrowUpRight01Icon, TagsIcon } from "@hugeicons/core-free-icons";
@@ -161,7 +162,7 @@ export function TopicHoverCard({
 					</div>
 				) : (
 					<div className="flex min-h-24 items-center justify-center">
-						<Spinner size="sm" aria-label={t("loadingTopicDetails")} />
+						<Spinner color="primary" size="sm" aria-label={t("loadingTopicDetails")} />
 					</div>
 				)}
 			</div>

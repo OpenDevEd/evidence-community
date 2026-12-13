@@ -18,7 +18,7 @@ import { Tabs, Tab } from "@/components/nextui/Tabs";
 import { Pagination } from "@/components/nextui/Pagination";
 import { Select } from "@/components/nextui/Select";
 import { SelectItem } from "@/components/nextui/SelectItem";
-import { Spinner } from "@nextui-org/react";
+import { Spinner } from "@/components/nextui/Spinner";
 import { twMerge } from "@/lib/tw-merge";
 import { planRelationTabs, type RelationTabKey } from "./relation-tabs";
 
@@ -34,7 +34,7 @@ function RelationTabTitle({ tab }: { tab: { label: string; count: number; isLoad
 function CountBadge({ count, isLoading, className = "" }: { count: number; isLoading: boolean; className?: string }) {
 	return (
 		<span className={twMerge("inline-flex items-center justify-center gap-1 min-w-[1.5rem] h-5 px-1.5 text-xs font-medium rounded-full bg-black/10 dark:bg-white/10 text-black/60 dark:text-white/60 transition-size", className)}>
-			{isLoading && <Spinner size="sm" classNames={{
+			{isLoading && <Spinner color="primary" size="sm" classNames={{
 				base: "scale-50"
 			}} />}
 			{!isLoading && count}

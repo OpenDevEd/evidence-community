@@ -1,6 +1,7 @@
 import type { ComponentProps } from "react";
 import { extendVariants } from "@nextui-org/react";
 import { Dropdown as NextUIDropdown } from "@nextui-org/react";
+import { TOP_LAYER } from "./Popover";
 
 const StyledDropdown = extendVariants(NextUIDropdown, {
 	variants: {
@@ -36,11 +37,7 @@ const StyledDropdown = extendVariants(NextUIDropdown, {
 	},
 });
 
-/**
- * An open dialog hides from screen readers everything added to the page outside it, and NextUI never takes that back
- * from a menu opened inside the dialog, so its choices were unreadable. A top layer, as React Aria marks its own, is
- * left visible.
- */
+/** A menu stays readable inside a dialog, as a popover does (`TOP_LAYER`). */
 export function Dropdown(props: ComponentProps<typeof StyledDropdown>) {
-	return <StyledDropdown data-react-aria-top-layer="true" motionProps={{ className: "max-h-[inherit]" }} {...props} />;
+	return <StyledDropdown {...TOP_LAYER} motionProps={{ className: "max-h-[inherit]" }} {...props} />;
 }

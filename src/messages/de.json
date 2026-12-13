@@ -519,6 +519,7 @@
     "barChart": "Balkendiagramm",
     "clearFilters": "Filter löschen",
     "loadingData": "Daten werden geladen",
+    "spinnerLabel": "Wird geladen",
     "filter": "Filter",
     "filters": "Filter",
     "filterByInstitution": "Nach Institution filtern",

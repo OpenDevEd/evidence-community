@@ -519,6 +519,7 @@
     "barChart": "Gráfico de barras",
     "clearFilters": "Borrar filtros",
     "loadingData": "Cargando datos",
+    "spinnerLabel": "Cargando",
     "filter": "Filtrar",
     "filters": "Filtros",
     "filterByInstitution": "Filtrar por institución",

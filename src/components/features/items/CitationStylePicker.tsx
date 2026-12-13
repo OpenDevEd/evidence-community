@@ -4,7 +4,8 @@ import { useId, useMemo, useRef, useState } from "react";
 import useSWR from "swr";
 import { useTranslations } from "next-intl";
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
-import { Popover, PopoverContent, PopoverTrigger, type InputProps } from "@nextui-org/react";
+import type { InputProps } from "@nextui-org/react";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/nextui/Popover";
 import {
 	ArrowDown01Icon,
 	Search01Icon,

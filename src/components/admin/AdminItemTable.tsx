@@ -10,11 +10,7 @@ import { editableCollectionSourceKeys } from "@/lib/admin/item-collection-policy
 import { HugeiconsIcon, type IconSvgElement } from "@/components/icons/Hugeicon";
 import { AlertCircleIcon, ArrowDown01Icon, ArrowUp01Icon, ArrowUpDownIcon, Calendar01Icon, DatabaseIcon, DragDropVerticalIcon, FileAttachmentIcon, Folder01Icon, LayoutThreeColumnIcon, LayoutThreeRowIcon, SquareLock01Icon, Undo02Icon, Tag01Icon, Tick01Icon, UserCircleIcon } from "@hugeicons/core-free-icons";
 import { useDraggable } from "@dnd-kit/react";
-import {
-	Popover,
-	PopoverContent,
-	PopoverTrigger,
-} from "@nextui-org/react";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/nextui/Popover";
 import { Spinner } from "@/components/nextui/Spinner";
 import {
 	getCoreRowModel,

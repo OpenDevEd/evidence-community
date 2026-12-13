@@ -8,7 +8,8 @@ import { Button } from "@/components/nextui/Button";
 import ExploreModal from "@/components/features/collections/ExploreModal";
 import { Card } from "@/components/nextui/Card";
 import { Switch } from "@/components/nextui/Switch";
-import { Spinner, useDisclosure } from "@nextui-org/react";
+import { useDisclosure } from "@nextui-org/react";
+import { Spinner } from "@/components/nextui/Spinner";
 import { Tooltip } from "@/components/nextui/Tooltip";
 import { type ComponentProps, type ReactNode, use } from "react";
 import { Skeleton } from "@/components/nextui/Skeleton";
@@ -60,6 +61,7 @@ function ResultsCount({ countLabel }: { countLabel: ReactNode }) {
 					{itemsContext.isItemsFetching && (
 						<div className="flex items-center !size-0 absolute ltr:-right-4 rtl:-left-4 translate-x-full">
 							<Spinner
+								color="primary"
 								size="sm"
 								className="opacity-60 absolute"
 							/>
