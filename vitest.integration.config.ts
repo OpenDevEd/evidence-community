@@ -11,6 +11,7 @@ export default defineConfig({
 		environment: "node",
 		include: [
 			"tests/integration/admin-live.test.ts",
+			"tests/integration/admin-item-projection.test.ts",
 			"tests/integration/computed-cache.test.ts",
 			"tests/integration/item-redirects.test.ts",
 			"tests/integration/library-search-provisioning.test.ts",
