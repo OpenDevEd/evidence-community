@@ -1,4 +1,4 @@
-import { itemSourceLink, outbox } from "@opendeved/evidence-library-core";
+import { itemSourceLink } from "@opendeved/evidence-library-core";
 import { and, eq, inArray, sql } from "drizzle-orm";
 
 import { lockItemMutations } from "@/db/canonical-mutation-lock";
@@ -7,6 +7,7 @@ import { itemFilePublication } from "@/db/schema/source";
 import { item } from "@/db/schema/tables/item";
 import { MAX_SOURCE_FULL_TEXT_BYTES, truncateUtf8 } from "@/lib/source-ingestion/attachment-storage";
 
+import { emitRecordEvents } from "./record-changes";
 import type { EvidenceFileStorage } from "./file-storage";
 import { processPdfInWorkers } from "./pdf-pool";
 import { downloadPublished } from "./withdrawn-path";
@@ -80,9 +81,7 @@ async function saveText(database: Database, row: { key: string; parent: string |
 			.set({ revision: sql`${item.revision} + 1` })
 			.where(inArray(item.key, keys))
 			.returning({ key: item.key, revision: item.revision });
-		await transaction.insert(outbox).values(
-			bumped.map((entry) => ({ entityType: "item" as const, entityKey: entry.key, operation: "upsert" as const, revision: entry.revision })),
-		);
+		await emitRecordEvents(transaction, "item", bumped, "upsert");
 		return true;
 	});
 }

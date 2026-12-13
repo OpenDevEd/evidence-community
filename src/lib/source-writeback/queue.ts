@@ -358,15 +358,17 @@ async function applyItemWritebackLinkPlan(
 
 async function lockedItemWritebackLinks(
 	transaction: Transaction,
-	itemKey: string,
+	keys: readonly string[],
 ) {
 	return transaction
 		.select({
+			itemKey: itemSourceLink.itemKey,
 			sourceConnectionKey: itemSourceLink.sourceConnectionKey,
 			writebackEnabled: itemSourceLink.writebackEnabled,
 		})
 		.from(itemSourceLink)
-		.where(eq(itemSourceLink.itemKey, itemKey))
+		.where(matchesItemKeys(itemSourceLink.itemKey, keys))
+		.orderBy(itemSourceLink.itemKey, itemSourceLink.sourceConnectionKey)
 		.for("update");
 }
 
@@ -392,7 +394,7 @@ export async function ensureItemWritebackLinks(
 ) {
 	const [allowed, existingLinks] = await Promise.all([
 		allowedWritebackSourceKeys(transaction, configuration),
-		lockedItemWritebackLinks(transaction, itemKey),
+		lockedItemWritebackLinks(transaction, [itemKey]),
 	]);
 	return applyItemWritebackLinkPlan(
 		transaction,
@@ -405,28 +407,35 @@ export async function ensureItemWritebackLinks(
 	);
 }
 
-/**
- * Copies the parent's enabled sources onto one child record (an attachment
- * or note). The parent's selection was validated when it was set, so no
- * config check is needed here.
- */
+/** A parent has already passed the source checks. Read its selection once and
+ * lock every child's links in the same order before changing any of them. */
+async function inheritWritebackLinks(transaction: Transaction, parentItemKey: string, keys: string[]) {
+	const [sourceKeys, links] = await Promise.all([
+		resolveChildWritebackSourceKeys(transaction, parentItemKey),
+		lockedItemWritebackLinks(transaction, keys),
+	]);
+	const allowedSourceKeys = new Set(sourceKeys);
+	const byChild = Map.groupBy(links, link => link.itemKey);
+	const changed: { itemKey: string; newlyEnabled: string[] }[] = [];
+	for (const itemKey of keys) {
+		const plan = planItemWritebackLinkChanges({
+			allowedSourceKeys,
+			existingLinks: byChild.get(itemKey) ?? [],
+			sourceKeys,
+		});
+		const { newlyEnabled } = await applyItemWritebackLinkPlan(transaction, itemKey, plan);
+		if (newlyEnabled.length) changed.push({ itemKey, newlyEnabled });
+	}
+	return { enabled: sourceKeys, changed };
+}
+
+/** A single attachment or note follows its parent on publication. */
 export async function applyParentWritebackLinks(
 	transaction: Transaction,
 	{ itemKey, parentItemKey }: { itemKey: string; parentItemKey: string },
 ) {
-	const [sourceKeys, existingLinks] = await Promise.all([
-		resolveChildWritebackSourceKeys(transaction, parentItemKey),
-		lockedItemWritebackLinks(transaction, itemKey),
-	]);
-	return applyItemWritebackLinkPlan(
-		transaction,
-		itemKey,
-		planItemWritebackLinkChanges({
-			allowedSourceKeys: new Set(sourceKeys),
-			existingLinks,
-			sourceKeys,
-		}),
-	);
+	const { enabled, changed } = await inheritWritebackLinks(transaction, parentItemKey, [itemKey]);
+	return { enabled, newlyEnabled: changed[0]?.newlyEnabled ?? [] };
 }
 
 /**
@@ -527,7 +536,7 @@ export async function resolveChildWritebackSourceKeys(
 	return links.map((link) => link.sourceConnectionKey);
 }
 
-/** The keys of a record's attachments and notes. */
+/** Keep sibling jobs in key order across edits, independent of physical row order. */
 export async function childItemKeys(
 	executor: Database | Transaction,
 	parentItemKey: string,
@@ -535,7 +544,8 @@ export async function childItemKeys(
 	const children = await executor
 		.select({ key: item.key })
 		.from(item)
-		.where(eq(item.parentItem, parentItemKey));
+		.where(eq(item.parentItem, parentItemKey))
+		.orderBy(item.key);
 	return children.map((child) => child.key);
 }
 
@@ -553,19 +563,7 @@ export async function cascadeChildWritebackLinks(
 	transaction: Transaction,
 	parentItemKey: string,
 ) {
-	const children = await transaction
-		.select({ key: item.key })
-		.from(item)
-		.where(eq(item.parentItem, parentItemKey));
-	const changed: { itemKey: string; newlyEnabled: string[] }[] = [];
-	for (const child of children) {
-		const result = await applyParentWritebackLinks(transaction, {
-			itemKey: child.key,
-			parentItemKey,
-		});
-		if (result.newlyEnabled.length > 0) {
-			changed.push({ itemKey: child.key, newlyEnabled: result.newlyEnabled });
-		}
-	}
-	return changed;
+	const keys = await childItemKeys(transaction, parentItemKey);
+	if (!keys.length) return [];
+	return (await inheritWritebackLinks(transaction, parentItemKey, keys)).changed;
 }

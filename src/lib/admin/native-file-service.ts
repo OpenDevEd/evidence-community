@@ -7,7 +7,6 @@ import path from "node:path";
 import {
 	itemDraft,
 	itemFileDraft,
-	outbox,
 } from "@opendeved/evidence-library-core";
 import {
 	buildPublicationFileManifestHash,
@@ -34,12 +33,14 @@ import {
 	markItemWritebackDirty,
 } from "@/lib/source-writeback/queue";
 import { enqueuePublicationJobsForItem } from "@/lib/publication/queue";
-import { buildPublicationFileManifest } from "@/lib/publication/record-adapter";
+import { buildPublicationFileManifest, type EvidenceLibraryPublishedFile } from "@/lib/publication/record-adapter";
 
 import { reviewFileSchema, type ReviewFile } from "./review-contract";
 import { removeUnreferencedPrivateFiles } from "./file-retention";
 import type { EvidenceFileStorage } from "./file-storage";
 import { advanceOpenItemDraftBaseRevisions } from "./draft-revision";
+import { itemMetadataColumns } from "@/db/item-columns";
+import { emitRecordEvents, lockItemDrafts, lockItemsForEdit } from "./record-changes";
 import { isNativeOrOpenAlex } from "./native-item-service";
 import { coverContentType, processPdf } from "./pdf-processing";
 import type { PdfProperties } from "./pdf-record-mapping";
@@ -125,9 +126,27 @@ export function zenodoPdfCorrectionIdentifier(
 	return null;
 }
 
-function publicationFileManifestHash(
-	files: readonly (typeof itemFilePublication.$inferSelect)[],
+/** Only a deposited record needs its other files. Check a proposed replacement
+ * before upload, then check the actual files again under the publication lock. */
+async function publicationFileManifestHash(
+	database: Database | DatabaseTransaction,
+	parentItemKey: string,
+	proposed?: EvidenceLibraryPublishedFile,
 ) {
+	const files = await database.select({
+		itemKey: itemFilePublication.itemKey,
+		revision: itemFilePublication.revision,
+		filename: itemFilePublication.filename,
+		contentType: itemFilePublication.contentType,
+		sizeBytes: itemFilePublication.sizeBytes,
+		sha256: itemFilePublication.sha256,
+		md5: itemFilePublication.md5,
+	}).from(itemFilePublication).where(eq(itemFilePublication.parentItemKey, parentItemKey));
+	if (proposed) {
+		const at = files.findIndex(file => file.itemKey === proposed.itemKey);
+		if (at === -1) files.push(proposed);
+		else files[at] = proposed;
+	}
 	try {
 		return buildPublicationFileManifestHash(
 			buildPublicationFileManifest(files),
@@ -145,50 +164,30 @@ function publicationFileManifestHash(
 	}
 }
 
-async function zenodoPdfCorrectionRequirement(
-	database: Database | DatabaseTransaction,
-	config: PublicationConfig,
-	input: {
-		fileManifestHash: () => string;
-		now: Date;
-		parentItemKey: string;
-	},
-): Promise<PdfCorrectionRequirement | null> {
-	const [target] = await database
-		.select({ identifierPolicy: publicationTarget.identifierPolicy })
-		.from(publicationTarget)
-		.where(
-			and(
-				eq(publicationTarget.itemKey, input.parentItemKey),
-				eq(publicationTarget.provider, "zenodo"),
-				eq(publicationTarget.environment, config.zenodo.environment),
-				isNull(publicationTarget.deactivatedAt),
-                    isNotNull(publicationTarget.activatedAt),
-			),
-		)
-		.limit(1);
-	const identifierLookup = zenodoPdfCorrectionIdentifier(
-		target?.identifierPolicy ?? null,
-		config,
-	);
-	if (!identifierLookup) return null;
-
+async function zenodoPdfDeposit(database: Database | DatabaseTransaction, config: PublicationConfig, parentItemKey: string) {
 	const [state] = await database
 		.select({
+			identifierPolicy: publicationTarget.identifierPolicy,
 			firstPublishedAt: publicationSyncState.zenodoFirstPublishedAt,
 			lastFileManifestHash: publicationSyncState.lastFileManifestHash,
 			recordId: publicationSyncState.zenodoRecordId,
 		})
-		.from(publicationSyncState)
-		.where(
-			and(
-				eq(publicationSyncState.itemKey, input.parentItemKey),
-				eq(publicationSyncState.provider, "zenodo"),
-				eq(publicationSyncState.environment, config.zenodo.environment),
-			),
-		)
-		.limit(1);
+		.from(publicationTarget)
+		.innerJoin(publicationSyncState, and(
+			eq(publicationSyncState.itemKey, publicationTarget.itemKey),
+			eq(publicationSyncState.provider, publicationTarget.provider),
+			eq(publicationSyncState.environment, publicationTarget.environment),
+		))
+		.where(and(
+			eq(publicationTarget.itemKey, parentItemKey),
+			eq(publicationTarget.provider, "zenodo"),
+			eq(publicationTarget.environment, config.zenodo.environment),
+			isNull(publicationTarget.deactivatedAt),
+			isNotNull(publicationTarget.activatedAt),
+		));
 	if (!state?.recordId) return null;
+	const identifier = zenodoPdfCorrectionIdentifier(state.identifierPolicy, config);
+	if (!identifier) return null;
 	if (!state.lastFileManifestHash || !state.firstPublishedAt) {
 		throw new NativeFileValidationError(
 			"Zenodo's saved PDF state is incomplete.",
@@ -197,7 +196,23 @@ async function zenodoPdfCorrectionRequirement(
 			},
 		);
 	}
-	const fileManifestHash = input.fileManifestHash();
+	return { firstPublishedAt: state.firstPublishedAt, lastFileManifestHash: state.lastFileManifestHash, identifier };
+}
+
+async function checkZenodoPdfCorrection(
+	database: Database | DatabaseTransaction,
+	config: PublicationConfig,
+	input: {
+		proposed?: EvidenceLibraryPublishedFile;
+		zenodoFileChange?: "minor_correction";
+		now: Date;
+		parentItemKey: string;
+	},
+): Promise<PdfCorrectionRequirement | null> {
+	const state = await zenodoPdfDeposit(database, config, input.parentItemKey);
+	if (!state) return null;
+	const identifierLookup = state.identifier;
+	const fileManifestHash = await publicationFileManifestHash(database, input.parentItemKey, input.proposed);
 	if (state.lastFileManifestHash === fileManifestHash) return null;
 
 	const approveBy = zenodoFileCorrectionStartDeadline(
@@ -236,6 +251,7 @@ async function zenodoPdfCorrectionRequirement(
 			{ file: "Retry the publication sync before replacing this PDF." },
 		);
 	}
+	if (input.zenodoFileChange !== "minor_correction") throw new ZenodoPdfCorrectionConfirmationRequiredError(approveBy);
 	return {
 		environment: config.zenodo.environment,
 		doi: identifier.doi,
@@ -268,6 +284,36 @@ async function saveZenodoPdfCorrectionApproval(
 		createdAt: input.now,
 		updatedAt: input.now,
 	});
+}
+
+/** Publishing and removing a file both revise the attachment and its parent. */
+async function recordPdfChange(
+	transaction: DatabaseTransaction,
+	config: PublicationConfig,
+	attachment: { key: string; revision: number },
+	parent: { key: string; revision: number },
+	now: Date,
+	zenodoFileChange?: "minor_correction",
+) {
+	const correction = await checkZenodoPdfCorrection(transaction, config, {
+		now, parentItemKey: parent.key, zenodoFileChange,
+	});
+	if (correction) {
+		await saveZenodoPdfCorrectionApproval(transaction, { itemKey: parent.key, ...correction, now });
+	}
+	const indexingRecords = [attachment, parent];
+	await emitRecordEvents(transaction, "item", indexingRecords, "upsert");
+	await applyParentWritebackLinks(transaction, { itemKey: attachment.key, parentItemKey: parent.key });
+	await markItemWritebackDirty(transaction, {
+		canonicalRevision: attachment.revision,
+		dirtyFields: ["tags", "url"],
+		itemKey: attachment.key,
+		updatedAt: now,
+	});
+	await enqueuePublicationJobsForItem(transaction, {
+		itemKey: parent.key, canonicalRevision: parent.revision, reason: "file_changed", now,
+	});
+	return indexingRecords;
 }
 
 type StageNativePdfInput = {
@@ -759,6 +805,12 @@ function assertLockedFileDraft(
 	}
 }
 
+function lockPdfItems(transaction: DatabaseTransaction, itemKey: string, parentKey: string) {
+	return lockItemsForEdit(transaction, [itemKey, parentKey], {
+		filter: isNativeOrOpenAlex(transaction, item.sourceConnectionKey),
+	});
+}
+
 async function lockFilePublicationRecords(
 	transaction: DatabaseTransaction,
 	itemKey: string,
@@ -778,23 +830,9 @@ async function lockFilePublicationRecords(
 	const lockedDraft = reviewFile ? draft : currentFileDraft;
 	assertLockedFileDraft(itemKey, lockedDraft, draft);
 
-	const lockedItems = await transaction
-		.select()
-		.from(item)
-		.where(
-			and(
-				inArray(item.key, [itemKey, lockedDraft.parentItemKey]),
-				isNativeOrOpenAlex(transaction, item.sourceConnectionKey),
-			),
-		)
-		.orderBy(item.key)
-		.for("update");
-	const attachment = lockedItems.find(
-		(candidate) => candidate.key === itemKey,
-	);
-	const parent = lockedItems.find(
-		(candidate) => candidate.key === lockedDraft.parentItemKey,
-	);
+	const lockedItems = await lockPdfItems(transaction, itemKey, lockedDraft.parentItemKey);
+	const attachment = lockedItems.get(itemKey);
+	const parent = lockedItems.get(lockedDraft.parentItemKey);
 	if (
 		!attachment ||
 		attachment.itemType !== "Attachment" ||
@@ -861,30 +899,11 @@ export async function prepareNativePdfPublication(
 ) {
 	const normalizedPublicationTags = normalizePublicationTags(publicationTags);
 	const draft = await loadPublicationFile(db, itemKey, expectedUploadRevision, reviewFile);
-	const [attachmentBeforePublish, previousPublication, currentFiles] =
-		await Promise.all([
-			db
-				.select({ revision: item.revision })
-				.from(item)
-				.where(eq(item.key, itemKey))
-				.limit(1)
-				.then((rows) => rows[0]),
-			db
-				.select()
-				.from(itemFilePublication)
-				.where(eq(itemFilePublication.itemKey, itemKey))
-				.limit(1)
-				.then((rows) => rows[0]),
-			db
-				.select()
-				.from(itemFilePublication)
-				.where(
-					eq(
-						itemFilePublication.parentItemKey,
-						draft.parentItemKey,
-					),
-				),
-		]);
+	const [attachmentBeforePublish] = await db
+		.select({ revision: item.revision })
+		.from(item)
+		.where(eq(item.key, itemKey))
+		.limit(1);
 	const [stagedBytes, coverBytes] = await Promise.all([
 		storage.downloadPrivate(draft.objectPath),
 		storage.downloadPrivate(draft.coverObjectPath),
@@ -905,33 +924,22 @@ export async function prepareNativePdfPublication(
 	const pdfBytes = await withRecordProperties(stagedBytes, properties);
 	const publishedSha256 = sha256(pdfBytes);
 
+	const md5 = createHash("md5").update(pdfBytes).digest("hex");
 	if (attachmentBeforePublish) {
-		const prospectiveFile = {
-			...(previousPublication ?? {}),
-			itemKey,
-			contentType: PDF_CONTENT_TYPE,
-			filename: draft.filename,
-			md5: previousPublication?.md5 ?? "",
-			revision: attachmentBeforePublish.revision + 1,
-			sha256: publishedSha256,
-			sizeBytes: pdfBytes.byteLength,
-		};
-		const prospectiveFiles = previousPublication
-			? currentFiles.map((file) =>
-					file.itemKey === itemKey ? prospectiveFile : file,
-				)
-			: [...currentFiles, prospectiveFile];
-		const requirement = await zenodoPdfCorrectionRequirement(db, config, {
-			fileManifestHash: () =>
-				publicationFileManifestHash(prospectiveFiles),
+		await checkZenodoPdfCorrection(db, config, {
+			proposed: {
+				itemKey,
+				contentType: PDF_CONTENT_TYPE,
+				filename: draft.filename,
+				md5,
+				revision: attachmentBeforePublish.revision + 1,
+				sha256: publishedSha256,
+				sizeBytes: pdfBytes.byteLength,
+			},
 			now: new Date(),
 			parentItemKey: draft.parentItemKey,
+			zenodoFileChange,
 		});
-		if (requirement && zenodoFileChange !== "minor_correction") {
-			throw new ZenodoPdfCorrectionConfirmationRequiredError(
-				requirement.approveBy,
-			);
-		}
 	}
 
 	const publicPaths = publishedPaths(itemKey, publishedSha256, draft.coverObjectPath);
@@ -948,7 +956,6 @@ export async function prepareNativePdfPublication(
 	}
 	const publicUrl = storage.publicUrl(publicPaths.pdf);
 	const coverPublicUrl = storage.publicUrl(publicPaths.cover);
-	const md5 = createHash("md5").update(pdfBytes).digest("hex");
 
 	const commitPublication = async (transaction: DatabaseTransaction) => {
 			const { lockedDraft, attachment, parent } = await lockFilePublicationRecords(
@@ -963,12 +970,7 @@ export async function prepareNativePdfPublication(
 				.where(eq(itemFilePublication.itemKey, itemKey))
 				.for("update")
 				.limit(1);
-			await transaction
-				.select({ itemKey: itemDraft.itemKey })
-				.from(itemDraft)
-				.where(inArray(itemDraft.itemKey, [attachment.key, parent.key]))
-				.orderBy(itemDraft.itemKey)
-				.for("update");
+			await lockItemDrafts(transaction, [attachment.key, parent.key]);
 			const [publishedItem] = await transaction
 				.update(item)
 				.set({
@@ -987,7 +989,7 @@ export async function prepareNativePdfPublication(
 					url: publicUrl,
 				})
 				.where(eq(item.key, itemKey))
-				.returning();
+				.returning(itemMetadataColumns);
 			await transaction
 				.update(item)
 				.set({
@@ -1033,75 +1035,21 @@ export async function prepareNativePdfPublication(
 					set: publicationValues,
 				})
 				.returning();
-			const parentFiles = await transaction
-				.select()
-				.from(itemFilePublication)
-				.where(
-					eq(itemFilePublication.parentItemKey, parent.key),
-				);
-			const correctionRequirement =
-				await zenodoPdfCorrectionRequirement(transaction, config, {
-					fileManifestHash: () =>
-						publicationFileManifestHash(parentFiles),
-					now,
-					parentItemKey: parent.key,
-				});
-			if (
-				correctionRequirement &&
-				zenodoFileChange !== "minor_correction"
-			) {
-				throw new ZenodoPdfCorrectionConfirmationRequiredError(
-					correctionRequirement.approveBy,
-				);
-			}
-			if (correctionRequirement) {
-				await saveZenodoPdfCorrectionApproval(transaction, {
-					itemKey: parent.key,
-					...correctionRequirement,
-					now,
-				});
-			}
-			await transaction.insert(outbox).values([
-				{
-					entityType: "item",
-					entityKey: itemKey,
-					operation: "upsert",
-					revision: nextRevision,
-				},
-				{
-					entityType: "item",
-					entityKey: parent.key,
-					operation: "upsert",
-					revision: parentNextRevision,
-				},
-			]);
-			await applyParentWritebackLinks(transaction, {
-				itemKey,
-				parentItemKey: parent.key,
-			});
-			await markItemWritebackDirty(transaction, {
-				canonicalRevision: nextRevision,
-				dirtyFields: ["tags", "url"],
-				itemKey,
-				updatedAt: now,
-			});
-			await enqueuePublicationJobsForItem(transaction, {
-				itemKey: parent.key,
-				canonicalRevision: parentNextRevision,
-				reason: "file_changed",
-				now,
-			});
+			const indexingRecords = await recordPdfChange(
+				transaction, config,
+				{ key: itemKey, revision: nextRevision },
+				{ key: parent.key, revision: parentNextRevision },
+				now, zenodoFileChange,
+			);
 			await transaction
 				.delete(itemFileDraft)
 				.where(and(eq(itemFileDraft.itemKey, itemKey), eq(itemFileDraft.objectPath, draft.objectPath)));
 
 			return {
 				file: savedPublication!,
-				indexingRecords: [
-					{ key: itemKey, revision: nextRevision },
-					{ key: parent.key, revision: parentNextRevision },
-				],
-				item: publishedItem!,
+				indexingRecords,
+				// The text just written is already here. Keep it in the returned record.
+				item: { ...publishedItem!, fullTextPDF: lockedDraft.extractedText },
 				previousPrivatePaths: previousPublication
 					? [
 							previousPublication.sourceObjectPath,
@@ -1275,20 +1223,7 @@ export async function unpublishNativePdfInTransaction(
 			initialPublication.parentItemKey,
 		]);
 
-		const lockedItems = await transaction
-			.select()
-			.from(item)
-			.where(
-				and(
-					inArray(item.key, [
-						itemKey,
-						initialPublication.parentItemKey,
-					]),
-					isNativeOrOpenAlex(transaction, item.sourceConnectionKey),
-				),
-			)
-			.orderBy(item.key)
-			.for("update");
+		const lockedItems = await lockPdfItems(transaction, itemKey, initialPublication.parentItemKey);
 		const [publication] = await transaction
 			.select()
 			.from(itemFilePublication)
@@ -1307,12 +1242,8 @@ export async function unpublishNativePdfInTransaction(
 		if (publication.parentItemKey !== initialPublication.parentItemKey) {
 			throw new NativeFileConflictError(itemKey);
 		}
-		const attachment = lockedItems.find(
-			(candidate) => candidate.key === itemKey,
-		);
-		const parent = lockedItems.find(
-			(candidate) => candidate.key === publication.parentItemKey,
-		);
+		const attachment = lockedItems.get(itemKey);
+		const parent = lockedItems.get(publication.parentItemKey);
 		if (!attachment || !parent) {
 			throw new NativeFileValidationError(
 				"The published PDF could not be changed.",
@@ -1321,12 +1252,7 @@ export async function unpublishNativePdfInTransaction(
 				},
 			);
 		}
-		await transaction
-			.select({ itemKey: itemDraft.itemKey })
-			.from(itemDraft)
-			.where(inArray(itemDraft.itemKey, [attachment.key, parent.key]))
-			.orderBy(itemDraft.itemKey)
-			.for("update");
+		await lockItemDrafts(transaction, [attachment.key, parent.key]);
 
 		const now = new Date();
 		const attachmentRevision = attachment.revision + 1;
@@ -1373,68 +1299,15 @@ export async function unpublishNativePdfInTransaction(
 		await transaction
 			.delete(itemFilePublication)
 			.where(eq(itemFilePublication.itemKey, itemKey));
-		const remainingFiles = await transaction
-			.select()
-			.from(itemFilePublication)
-			.where(eq(itemFilePublication.parentItemKey, parent.key));
-		const correctionRequirement =
-			await zenodoPdfCorrectionRequirement(transaction, config, {
-				fileManifestHash: () =>
-					publicationFileManifestHash(remainingFiles),
-				now,
-				parentItemKey: parent.key,
-			});
-		if (
-			correctionRequirement &&
-			zenodoFileChange !== "minor_correction"
-		) {
-			throw new ZenodoPdfCorrectionConfirmationRequiredError(
-				correctionRequirement.approveBy,
-			);
-		}
-		if (correctionRequirement) {
-			await saveZenodoPdfCorrectionApproval(transaction, {
-				itemKey: parent.key,
-				...correctionRequirement,
-				now,
-			});
-		}
-		await transaction.insert(outbox).values([
-			{
-				entityType: "item",
-				entityKey: itemKey,
-				operation: "upsert",
-				revision: attachmentRevision,
-			},
-			{
-				entityType: "item",
-				entityKey: parent.key,
-				operation: "upsert",
-				revision: parentRevision,
-			},
-		]);
-		await applyParentWritebackLinks(transaction, {
-			itemKey,
-			parentItemKey: parent.key,
-		});
-		await markItemWritebackDirty(transaction, {
-			canonicalRevision: attachmentRevision,
-			dirtyFields: ["tags", "url"],
-			itemKey,
-			updatedAt: now,
-		});
-		await enqueuePublicationJobsForItem(transaction, {
-			itemKey: parent.key,
-			canonicalRevision: parentRevision,
-			reason: "file_changed",
-			now,
-		});
+		const indexingRecords = await recordPdfChange(
+			transaction, config,
+			{ key: itemKey, revision: attachmentRevision },
+			{ key: parent.key, revision: parentRevision },
+			now, zenodoFileChange,
+		);
 
 		return {
-			indexingRecords: [
-				{ key: itemKey, revision: attachmentRevision },
-				{ key: parent.key, revision: parentRevision },
-			],
+			indexingRecords,
 			item: updatedItem!,
 			privatePaths: [
 				publication.sourceObjectPath,

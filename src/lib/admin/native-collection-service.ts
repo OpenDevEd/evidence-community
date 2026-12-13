@@ -7,7 +7,8 @@ import { reserveCollectionIdentity } from "@/db/record-identity";
 import { collection } from "@/db/schema/tables/collection";
 import { collectionBranchKeys } from "@/lib/collections";
 
-import { changeCollectionBranch, collectionRestoreCohortKeys, emitBranchEvents, restoredParent } from "./collection-branches";
+import { emitRecordEvents } from "./record-changes";
+import { changeCollectionBranch, collectionRestoreCohortKeys, restoredParent } from "./collection-branches";
 import { NATIVE_SOURCE_CONNECTION_KEY as NATIVE_CONNECTION_KEY } from "./constants";
 import { AdminValidationError, type AdminFieldErrors } from "./errors";
 export const NATIVE_COLLECTION_SORT_ORDER_STEP = 1024;
@@ -421,7 +422,7 @@ export async function createNativeCollection(db: Database, input: unknown) {
 				updatedAt: now,
 			})
 			.returning();
-		await emitBranchEvents(transaction, "collection", [created!], "upsert");
+		await emitRecordEvents(transaction, "collection", [created!], "upsert");
 		return created!;
 	});
 }
@@ -476,7 +477,7 @@ export async function renameNativeCollection(
 				),
 			)
 			.returning();
-		await emitBranchEvents(transaction, "collection", [updated!], "upsert");
+		await emitRecordEvents(transaction, "collection", [updated!], "upsert");
 		return updated!;
 	});
 }
@@ -539,7 +540,7 @@ export async function moveNativeCollection(
 		const projectionChanged =
 			current.parentCollection !== move.parentCollection;
 		if (projectionChanged) {
-			await emitBranchEvents(transaction, "collection", [moved], "upsert");
+			await emitRecordEvents(transaction, "collection", [moved], "upsert");
 		}
 		return {
 			collection: moved,
@@ -603,7 +604,7 @@ export async function deleteNativeCollection(
 		assertExpectedNativeCollectionRevision(current, values.expectedRevision);
 		const keys = [...collectionBranchKeys(rows, [collectionKey])];
 		const updated = await changeCollectionBranch(transaction, NATIVE_CONNECTION_KEY, keys, "delete", new Date());
-		await emitBranchEvents(transaction, "collection", updated, "delete");
+		await emitRecordEvents(transaction, "collection", updated, "delete");
 		return updated;
 	});
 }
@@ -658,7 +659,7 @@ export async function restoreNativeCollection(
 			);
 			restored[restoredIndex] = restoredRoot!;
 		}
-		await emitBranchEvents(transaction, "collection", restored, "upsert");
+		await emitRecordEvents(transaction, "collection", restored, "upsert");
 		return { collection: restoredRoot!, collections: restored };
 	});
 }

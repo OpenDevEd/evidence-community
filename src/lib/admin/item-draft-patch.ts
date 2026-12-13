@@ -1,4 +1,4 @@
-import { getTableColumns } from "drizzle-orm";
+import { itemColumns } from "@/db/item-columns";
 
 import { isTopLevelAdminItemType } from "./item-fields";
 import { item } from "@/db/schema/tables/item";
@@ -36,9 +36,7 @@ const systemManagedItemFields = new Set([
 	"withdrawnAt",
 ]);
 
-export const editableItemDatabaseFields = Object.keys(
-	getTableColumns(item),
-).filter((field) => !systemManagedItemFields.has(field));
+export const editableItemDatabaseFields = Object.keys(itemColumns).filter((field) => !systemManagedItemFields.has(field));
 
 export function publishedAdminItemPayload(
 	published: typeof item.$inferSelect | null | undefined,

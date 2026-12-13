@@ -1,10 +1,8 @@
-import { outbox } from "@opendeved/evidence-library-core";
 import { and, eq, sql } from "drizzle-orm";
 
 import type { DatabaseTransaction } from "@/db/database-schema";
-import { matchesItemKeys, recordKeyArray } from "@/db/record-queries";
+import { matchesItemKeys } from "@/db/record-queries";
 import { collection } from "@/db/schema/tables/collection";
-import { chunkValues } from "@/lib/chunk-values";
 import { collectionBranchKeys } from "@/lib/collections";
 
 /** A folder already deleted before its parent stays deleted when the parent returns. */
@@ -60,22 +58,4 @@ export function changeCollectionBranch(
 			deleting ? eq(collection.deleted, 0) : undefined,
 		))
 		.returning();
-}
-
-export async function emitBranchEvents(
-	transaction: DatabaseTransaction,
-	entityType: "item" | "collection",
-	rows: Array<{ key: string; revision: number }>,
-	operation: "delete" | "upsert",
-) {
-	for (const batch of chunkValues(rows, 1_000)) {
-		await transaction.execute(sql`
-			insert into ${outbox} ("entityType", "entityKey", "operation", "revision")
-			select ${entityType}, key, ${operation}, revision
-			from unnest(
-				${recordKeyArray(batch.map(row => row.key))},
-				${sql.param(batch.map(row => row.revision))}::bigint[]
-			) as changed(key, revision)
-		`);
-	}
 }

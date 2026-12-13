@@ -26,9 +26,9 @@ import {
 } from "@/lib/source-writeback/policy";
 import { markWritebackChanges } from "@/lib/source-writeback/queue";
 
-import { changeCollectionBranch, collectionRestoreCohortKeys, emitBranchEvents, restoredParent } from "./collection-branches";
+import { changeCollectionBranch, collectionRestoreCohortKeys, restoredParent } from "./collection-branches";
 import { NATIVE_SOURCE_CONNECTION_KEY } from "./constants";
-import { advanceOpenItemDraftBaseRevisions } from "./draft-revision";
+import { emitRecordEvents, reviseLockedItems } from "./record-changes";
 import {
 	assertExpectedNativeCollectionRevision,
 	assertValidCollectionParent,
@@ -206,7 +206,7 @@ export async function createAdminCollection(
 		await markWritebackChanges(transaction, "collection", [{
 			key, revision: created!.revision, dirtyFields: ["name", "parentCollection"],
 		}], "upsert", now);
-		await emitBranchEvents(transaction, "collection", [created!], "upsert");
+		await emitRecordEvents(transaction, "collection", [created!], "upsert");
 		return created!;
 	});
 }
@@ -310,7 +310,7 @@ export async function renameAdminCollection(
 		await markWritebackChanges(transaction, "collection", [{
 			key: collectionKey, revision: updated!.revision, dirtyFields: ["name"],
 		}], "upsert", now);
-		await emitBranchEvents(transaction, "collection", [updated!], "upsert");
+		await emitRecordEvents(transaction, "collection", [updated!], "upsert");
 		return updated!;
 	});
 }
@@ -399,7 +399,7 @@ export async function moveAdminCollection(
 		await markWritebackChanges(transaction, "collection", [{
 			key: collectionKey, revision: updated!.revision, dirtyFields: ["parentCollection"],
 		}], "upsert", now);
-		await emitBranchEvents(transaction, "collection", [updated!], "upsert");
+		await emitRecordEvents(transaction, "collection", [updated!], "upsert");
 		return {
 			collection: updated!,
 			collections: [updated!],
@@ -429,7 +429,7 @@ export async function deleteAdminCollection(
 		await markWritebackChanges(transaction, "collection", updated.map(({ key, revision }) => ({
 			key, revision, dirtyFields: ["deleted"],
 		})), "delete", now);
-		await emitBranchEvents(transaction, "collection", updated, "delete");
+		await emitRecordEvents(transaction, "collection", updated, "delete");
 		return updated;
 	});
 }
@@ -506,20 +506,11 @@ export async function restoreAdminCollection(
 			.where(and(matchesItemKeys(item.key, memberKeys), eq(item.deleted, 0)))
 			.orderBy(item.key)
 			.for("update");
-		const previous = new Map(lockedMembers.map(row => [row.key, row.revision]));
-		const indexingItems = !previous.size ? [] : await transaction
-			.update(item)
-			.set({ revision: sql`${item.revision} + 1`, updatedAt: now })
-			.where(matchesItemKeys(item.key, [...previous.keys()]))
-			.returning({ key: item.key, revision: item.revision });
-		await advanceOpenItemDraftBaseRevisions(transaction, indexingItems.map(row => ({
-			...row, previousRevision: previous.get(row.key)!,
-		})));
+		const indexingItems = await reviseLockedItems(transaction, lockedMembers, now);
 		await markWritebackChanges(transaction, "item", indexingItems.map(row => ({
 			...row, dirtyFields: [], dirtyFieldsBySource: { [sourceConnectionKey]: ["collections"] },
 		})), "upsert", now);
-		await emitBranchEvents(transaction, "item", indexingItems, "upsert");
-		await emitBranchEvents(transaction, "collection", restored, "upsert");
+		await emitRecordEvents(transaction, "collection", restored, "upsert");
 		return {
 			collection: restoredRoot!,
 			collections: restored,

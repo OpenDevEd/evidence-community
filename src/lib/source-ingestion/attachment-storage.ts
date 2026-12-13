@@ -11,6 +11,7 @@ import {
 import { item } from "@/db/schema/tables/item";
 import type { EvidenceFileStorage } from "@/lib/admin/file-storage";
 import type { SourceItemUpsert } from "./batch-schema";
+import { queueSourceFileCleanup } from "./file-cleanup";
 import { isOpenAlexWorkProvider, OPENALEX_WORK_PROVIDERS } from "@/lib/source-providers";
 
 export const MAX_SOURCE_FULL_TEXT_BYTES = 1_500_000;
@@ -175,29 +176,10 @@ export async function uploadSourcePublication(options: {
 }) {
 	const { database, storage, sourceConnectionKey, paths, bytes, cover } =
 		options;
-	const stagedPaths = [paths.pdf, paths.cover].map((objectPath) => ({
+	await queueSourceFileCleanup(database, [paths.pdf, paths.cover].map(objectPath => ({
 		sourceConnectionKey,
 		objectPath,
-		attempts: 0,
-		lastError: null,
-		deadLetteredAt: null,
-		updatedAt: new Date(),
-	}));
-	await database
-		.insert(sourceFileCleanup)
-		.values(stagedPaths)
-		.onConflictDoUpdate({
-			target: [
-				sourceFileCleanup.sourceConnectionKey,
-				sourceFileCleanup.objectPath,
-			],
-			set: {
-				attempts: 0,
-				lastError: null,
-				deadLetteredAt: null,
-				updatedAt: new Date(),
-			},
-		});
+	})), new Date());
 	// Both uploads must finish before a caller can clean up a failed publication.
 	const results = await Promise.allSettled([
 		storage.uploadPublic(paths.pdf, bytes, "application/pdf"),

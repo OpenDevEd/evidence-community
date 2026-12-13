@@ -1,3 +1,4 @@
+import { queueSourceFileCleanup } from "./file-cleanup";
 import { updateOpenAlexReferences } from "./openalex/references";
 import { readOpenAccess } from "@/lib/search-index/open-access";
 import { isOpenAlexWorkProvider, OPENALEX_WORK_PROVIDERS } from "@/lib/source-providers";
@@ -22,7 +23,6 @@ import {
 import {
 	and,
 	eq,
-	getTableColumns,
 	inArray,
 	isNotNull,
 	isNull,
@@ -48,6 +48,7 @@ import {
 } from "@/db/schema/source";
 import { collection } from "@/db/schema/tables/collection";
 import { item } from "@/db/schema/tables/item";
+import { itemColumns } from "@/db/item-columns";
 import { itemToCollection } from "@/db/schema/tables/itemToCollection";
 import { itemCitationMetric } from "@/db/schema/tables/itemCitationMetric";
 import { itemToTag } from "@/db/schema/tables/itemToTag";
@@ -192,7 +193,6 @@ async function publicationTargetedKeys(transaction: Transaction, keys: string[])
 }
 const COLLECTION_UPSERT_CHUNK_SIZE = 1_000;
 
-const itemColumns = getTableColumns(item);
 const sourceWritableItemFields = Object.keys(itemColumns).filter(
 	(field) =>
 		(!LIBRARY_OWNED_PAYLOAD_FIELDS.has(field) || field === "topics") && !new Set([
@@ -2031,30 +2031,10 @@ export async function writeSourceIngestionBatch(db: Database, input: unknown) {
 						},
 					}),
 		);
-		await insertInChunks(
-			stalePublicationPaths.map((objectPath) => ({
-				sourceConnectionKey: batch.sourceConnectionKey,
-				objectPath,
-				updatedAt: now,
-			})),
-			RELATION_CHUNK_SIZE,
-			(rowChunk) =>
-				transaction
-					.insert(sourceFileCleanup)
-					.values(rowChunk)
-					.onConflictDoUpdate({
-						target: [
-							sourceFileCleanup.sourceConnectionKey,
-							sourceFileCleanup.objectPath,
-						],
-						set: {
-							attempts: 0,
-							deadLetteredAt: null,
-							lastError: null,
-							updatedAt: now,
-						},
-					}),
-		);
+		await queueSourceFileCleanup(transaction, stalePublicationPaths.map(objectPath => ({
+			sourceConnectionKey: batch.sourceConnectionKey,
+			objectPath,
+		})), now);
 
 		const changedItemKeys = changedItemUpserts.map((record) =>
 			itemKeys.get(record.sourceRecordKey)!,
