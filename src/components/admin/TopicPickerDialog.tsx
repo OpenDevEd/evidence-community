@@ -6,8 +6,8 @@ import {
 	ModalContent,
 	ModalFooter,
 	ModalHeader,
-	Spinner,
 } from "@nextui-org/react";
+import { Spinner } from "@/components/nextui/Spinner";
 import {
 	ArrowRight01Icon,
 	Cancel01Icon,
@@ -274,6 +274,7 @@ function TopicResults({
 		return (
 			<div className="flex h-full items-center justify-center">
 				<Spinner
+					color="primary"
 					size="sm"
 					aria-label="Loading topics"
 				/>

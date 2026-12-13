@@ -37,6 +37,7 @@ export default function ZoteroDropdown({ item }: { item: Item | undefined }) {
 			<DropdownTrigger>
 				<Button
 					size="sm"
+					aria-label={t("itemZoteroOptionsAriaLabel")}
 					startContent={<BrandIcon icon={siZotero} className="size-4" aria-hidden />}
 					endContent={<HugeiconsIcon icon={ArrowDown01Icon} className="size-4" />}
 				>

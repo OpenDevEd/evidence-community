@@ -10,7 +10,7 @@ import { Textarea } from "@/components/nextui/Textarea";
 import { useModalError } from "@/hooks/useModalError";
 import { AnimatePresence, motion } from "framer-motion";
 import { areLinksValid } from "@/lib/actions";
-import { Spinner } from "@nextui-org/react";
+import { Spinner } from "@/components/nextui/Spinner";
 import { parseRequestLinks } from "@/lib/utils";
 import { contactRequestSchema, takedownRequestSchema } from "@/lib/request-validation";
 import { useTranslations } from "next-intl";
@@ -88,7 +88,7 @@ function FieldInfo({ field }: { field: AnyFieldApi }) {
 								exit={{ opacity: 0 }}
 							>
 								<Card className="p-4 flex items-center flex-row gap-2">
-									<Spinner size="sm" />
+									<Spinner color="primary" size="sm" />
 									<p className="text-sm">{t("validating")}</p>
 								</Card>
 							</motion.div>
@@ -406,7 +406,7 @@ export default function EmailForm({ fields, header, subtitle, footer, onSubmit }
 							className="mt-4 w-full max-w-xs font-semibold"
 							endContent={
 								isSubmitting ? (
-									<Spinner size="sm" />
+									<Spinner color="primary" size="sm" />
 								) : (
 									<HugeiconsIcon icon={SentIcon} className="text-lg" />
 								)

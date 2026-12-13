@@ -519,6 +519,7 @@
     "barChart": "बार चार्ट",
     "clearFilters": "फ़िल्टर साफ़ करें",
     "loadingData": "डेटा लोड हो रहा है",
+    "spinnerLabel": "लोड हो रहा है",
     "filter": "फ़िल्टर",
     "filters": "फ़िल्टर",
     "filterByInstitution": "संस्थान के अनुसार फ़िल्टर करें",

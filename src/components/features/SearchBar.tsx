@@ -2,7 +2,7 @@
 
 import { HugeiconsIcon } from "@/components/icons/Hugeicon";
 import { Search01Icon } from "@hugeicons/core-free-icons";
-import { type ReactNode, type RefObject, useCallback, useEffect, useRef, useState } from "react";
+import { type KeyboardEvent, type ReactNode, type RefObject, useCallback, useEffect, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import { twMerge } from "@/lib/tw-merge";
 import { PropsOf } from "@nextui-org/react";
@@ -36,6 +36,7 @@ function useWaitingSearch(
 	handleSearchChange: (search: string) => void,
 	setDraft: (update: (draft: Draft) => Draft) => void,
 	onTyped?: (text: string | null) => void,
+	onSearchAgain?: () => void,
 ) {
 	const [run, pause, cancel, now] = useDebounce((text: string) => {
 		onTyped?.(null);
@@ -70,7 +71,24 @@ function useWaitingSearch(
 		onTyped?.(text);
 		run(text);
 	};
-	return { takeTyped: take, pauseSearch: pause, cancelSearch: cancel, searchNow: now };
+	// Run now: what was typed, or with nothing waiting, the search shown again.
+	const searchNow = () => {
+		if (!now()) onSearchAgain?.();
+	};
+	return { takeTyped: take, pauseSearch: pause, cancelSearch: cancel, searchNow };
+}
+
+/** Enter searches, and with Ctrl or Cmd asks the assistant instead. */
+function onEnter(event: KeyboardEvent, search: () => void, ask: () => void) {
+	if (event.key !== "Enter") return;
+	if (!(event.metaKey || event.ctrlKey)) {
+		// Searched at once on Enter only. Searching when the box loses focus moved the results under the button
+		// being pressed, and that click was lost. Open in OpenScholar reads what was typed itself (onTyped).
+		search();
+		return;
+	}
+	event.preventDefault();
+	ask();
 }
 
 /** Takes focus when the chat beside the results asks for it, if `enabled`. */
@@ -94,8 +112,17 @@ function useFocusOnRequest(field: RefObject<HTMLElement | null>, enabled?: boole
 	}, [enabled, field, searchFocusRequest]);
 }
 
+/** What the field shows: what was typed, until the search it was typed over changes to another one. */
+function useDraft(search: string) {
+	const [draft, setDraft] = useState<Draft>({ sourceSearch: search, value: search });
+	const value = draft.sourceSearch === search || draft.value === search ? draft.value : search;
+	if (draft.sourceSearch !== search) setDraft({ sourceSearch: search, value });
+	return [value, setDraft] as const;
+}
+
 export function SearchBar({
 	handleSearchChange,
+	onSearchAgain,
 	onTyped,
 	search,
 	classNames,
@@ -105,6 +132,8 @@ export function SearchBar({
 	trailing,
 }: {
 	handleSearchChange: (search: string) => void;
+	/** Enter on the search already shown runs it again, so what was published since it ran shows. */
+	onSearchAgain?: () => void;
 	/** What the field holds while its search waits to run, and null once it has run or been cleared. */
 	onTyped?: (text: string | null) => void;
 	search: string;
@@ -134,27 +163,14 @@ export function SearchBar({
 	// through the wrapper around it.
 	const baseRef = useRef<HTMLDivElement>(null);
 	useFocusOnRequest(baseRef, focusOnRequest);
-	const [draft, setDraft] = useState<Draft>({
-		sourceSearch: search,
-		value: search,
-	});
+	const [localValue, setDraft] = useDraft(search);
 	const { takeTyped, pauseSearch, cancelSearch, searchNow } = useWaitingSearch(
 		handleSearchChange,
 		setDraft,
 		onTyped,
+		onSearchAgain,
 	);
 	const t = useTranslations("ui");
-	const localValue =
-		draft.sourceSearch === search || draft.value === search
-			? draft.value
-			: search;
-
-	if (draft.sourceSearch !== search) {
-		setDraft({
-			sourceSearch: search,
-			value: localValue,
-		});
-	}
 
 	const clear = useCallback(() => {
 		// Drop the search that was still waiting to run: letting it through
@@ -163,7 +179,7 @@ export function SearchBar({
 		onTyped?.(null);
 		setDraft({ sourceSearch: search, value: "" });
 		handleSearchChange("");
-	}, [cancelSearch, handleSearchChange, onTyped, search]);
+	}, [cancelSearch, handleSearchChange, onTyped, search, setDraft]);
 
 	const ask = () => {
 		if (!onAsk) return;
@@ -181,17 +197,7 @@ export function SearchBar({
 		<Input
 			baseRef={baseRef}
 			autoCorrect="off"
-			onKeyDown={(event) => {
-				if (event.key !== "Enter") return;
-				if (!(event.metaKey || event.ctrlKey)) {
-					// Searched at once on Enter only. Searching when the box loses focus moved the results under the button
-					// being pressed, and that click was lost. Open in OpenScholar reads what was typed itself (onTyped).
-					searchNow();
-					return;
-				}
-				event.preventDefault();
-				ask();
-			}}
+			onKeyDown={(event) => onEnter(event, searchNow, ask)}
 			value={localValue}
 			onChange={(e) => takeTyped(e.target.value)}
 			onClear={clear}

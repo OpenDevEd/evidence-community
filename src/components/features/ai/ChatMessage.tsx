@@ -3,7 +3,7 @@
 import { HugeiconsIcon } from "@/components/icons/Hugeicon";
 import { Cancel01Icon, HashtagIcon, TextFontIcon, Tick01Icon, UserIcon } from "@hugeicons/core-free-icons";
 
-import { Spinner } from "@nextui-org/react";
+import { Spinner } from "@/components/nextui/Spinner";
 import { useTranslations } from "next-intl";
 import React, { useMemo } from "react";
 import { twMerge } from "@/lib/tw-merge";
@@ -431,7 +431,7 @@ export function MessageComponent({
 				{visibleParts.length === 0 && !error ? (
 					<div className="flex items-center gap-3 p-4">
 						<div className="flex w-fit items-center justify-center rounded-full bg-black p-2 opacity-60">
-							<Spinner />
+							<Spinner color="primary" />
 						</div>
 					</div>
 				) : (

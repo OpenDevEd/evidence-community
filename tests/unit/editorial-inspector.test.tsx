@@ -3,6 +3,8 @@ import { DraftConflict } from "@/components/admin/DraftConflict";
 import { act, useState, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { NextUIProvider } from "@nextui-org/react";
+import { NextIntlClientProvider } from "next-intl";
+import messages from "@/messages/en-GB.json";
 import { SWRConfig } from "swr";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { EditorialInspector } from "@/components/admin/EditorialInspector";
@@ -186,11 +188,13 @@ function Inspector({ role, overrides, initial = draftPayload }: { role: "editor"
 	return (
 		<SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
 			<NextUIProvider disableAnimation>
-				<LibraryConfigProvider config={config}>
-					<AdminSessionProvider session={{ role, userId: "creator", name: "Creator", image: null, doiProviders: { crossref: true, zenodo: true }, defaultLicence: "cc-by-4.0", defaultFileAccess: null }}>
-						<EditorialInspector {...props} {...overrides} />
-					</AdminSessionProvider>
-				</LibraryConfigProvider>
+				<NextIntlClientProvider locale="en-GB" messages={messages} timeZone="UTC">
+					<LibraryConfigProvider config={config}>
+						<AdminSessionProvider session={{ role, userId: "creator", name: "Creator", image: null, doiProviders: { crossref: true, zenodo: true }, defaultLicence: "cc-by-4.0", defaultFileAccess: null }}>
+							<EditorialInspector {...props} {...overrides} />
+						</AdminSessionProvider>
+					</LibraryConfigProvider>
+				</NextIntlClientProvider>
 			</NextUIProvider>
 		</SWRConfig>
 	);

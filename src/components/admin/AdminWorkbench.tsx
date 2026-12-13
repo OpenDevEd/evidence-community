@@ -14,10 +14,8 @@ import {
 	ModalContent,
 	ModalFooter,
 	ModalHeader,
-	Popover,
-	PopoverContent,
-	PopoverTrigger,
 } from "@nextui-org/react";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/nextui/Popover";
 import {
 	type FormEvent,
 	type SetStateAction,

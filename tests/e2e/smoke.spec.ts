@@ -831,6 +831,20 @@ for (const profileAvailable of [true, false]) {
 	});
 }
 
+test("the Download dialog's citation styles reach assistive technology", { tag: "@smoke" }, async ({ page }) => {
+	test.skip(!expectedSearchItemKey, "Requires a public record in this runtime.");
+	await page.goto(`/en-GB/lib/${expectedSearchItemKey}`);
+	await dismissConsent(page);
+	await page.getByRole("button", { name: "Download publication" }).first().click();
+	const dialog = page.getByRole("dialog");
+	await dialog.getByRole("button", { name: /^Citation style/ }).click();
+	// Accessibility contract: an open dialog hides everything outside it from screen readers, and the style picker is
+	// drawn outside it. Role queries skip what is hidden, so these find the picker only if a screen reader can reach it.
+	await expect(page.getByRole("combobox", { name: /Search styles or journals/ })).toBeFocused();
+	await page.getByRole("option", { name: /^Chicago/ }).first().click();
+	await expect(dialog.getByRole("button", { name: /^Citation style: Chicago/ })).toBeVisible();
+});
+
 test("copies the selected citation style from a result card without opening the item", { tag: "@smoke" }, async ({ page, context }) => {
 	test.skip(!expectedSearchItemKey, "Requires a public record in this runtime.");
 	await context.grantPermissions(["clipboard-read", "clipboard-write"]);

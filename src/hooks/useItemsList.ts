@@ -44,9 +44,12 @@ function useItemsResults(
 		revalidateOnFocus: false,
 		revalidateOnReconnect: false,
 		// A reader's own list changes whenever they bookmark or collect a
-		// record elsewhere, so it reloads each time its page opens; the
-		// library's list keeps what it already loaded.
-		revalidateIfStale: Boolean(userData),
+		// record elsewhere, so it reloads each time its page opens. The
+		// library's list shown again keeps what it loaded for a minute, as the
+		// server's own copy does (cacheLife 60), and is then read again behind
+		// it, so a record published or edited since shows.
+		revalidateIfStale: true,
+		...(userData ? {} : { dedupingInterval: 60_000 }),
 		onSuccess: (data) => {
 			// A list with no results has no pages; its last page is still page 1.
 			const last = Math.max(1, data.totalPages);

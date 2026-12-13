@@ -2,7 +2,7 @@
 
 import { HugeiconsIcon } from "@/components/icons/Hugeicon";
 import { Add01Icon, ArrowDown01Icon, Cancel01Icon, Delete02Icon, FilterIcon } from "@hugeicons/core-free-icons";
-import { Popover, PopoverContent, PopoverTrigger } from "@nextui-org/react";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/nextui/Popover";
 import { useMemo, useState } from "react";
 import { ZodError } from "zod";
 

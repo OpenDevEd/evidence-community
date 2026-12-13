@@ -26,7 +26,8 @@ import { CrossrefIcon } from "@/components/icons/CrossrefIcon";
 import { ZenodoIcon } from "@/components/icons/ZenodoIcon";
 import { useFormatter, useTranslations, useLocale } from "next-intl";
 import { AuthorAvatar } from "@/components/authors/AuthorAvatar";
-import { Divider, Spinner } from "@nextui-org/react";
+import { Divider } from "@nextui-org/react";
+import { Spinner } from "@/components/nextui/Spinner";
 import { Skeleton } from "@/components/nextui/Skeleton";
 import CopyButton from "@/components/features/newlib/CopyButton";
 import { Button } from "@/components/nextui/Button";
@@ -1470,7 +1471,7 @@ export default function ItemPage({
 							<AnimatePresence>
 								{loading ? (
 									<motion.div className="flex justify-center items-center min-h-screen">
-										<Spinner />
+										<Spinner color="primary" />
 									</motion.div>
 								) : (
 									<motion.div
