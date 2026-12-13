@@ -33,11 +33,13 @@ import CopyButton from "@/components/features/newlib/CopyButton";
 import { Button } from "@/components/nextui/Button";
 import { Collection } from "@/app/api/collections/types";
 import type { FacetsGetResponse } from "@/app/api/facets/types";
+import { defaultListingParams } from "@/lib/search-query";
 import { twMerge } from "@/lib/tw-merge";
 import { CountryDisplay } from "@/components/features/newlib/CountryDisplay";
 import Attachment, { HeldPdf } from "@/components/features/items/Attachment";
 import VectorRelations from "@/components/features/newlib/VectorRelations";
 import {
+	buildFacetsQuery,
 	fetcher,
 	getExtraValues,
 	localizeOrUseIfCapitalized,
@@ -1133,21 +1135,21 @@ function ItemCollection({
 export function ItemCollections({ item }: { item: Item | undefined }) {
 	const tLabels = useTranslations("item");
 	const isCollectionsEnabled = useLibraryFeature("collections");
+	const config = useLibraryConfig();
 	const t = useTranslations("ui");
-	// The library-wide counts the sidebar shows: a collection's own records
+	const visibleCollections = isCollectionsEnabled
+		? ((item?.collectionsData as Collection[]) || []).filter((collection) => collection.originalFacet)
+		: [];
+	// The default listing's counts include a collection's own records
 	// plus its subcollections'. Zotero's own count leaves out subcollections,
 	// so a parent folder would read as empty.
 	const { data: facets } = useSWR<FacetsGetResponse>(
-		isCollectionsEnabled ? "/facets" : null,
+		visibleCollections.length ? buildFacetsQuery(defaultListingParams(config)) : null,
 		fetcher,
 		{ revalidateOnFocus: false },
 	);
 
-	if (!isCollectionsEnabled) return null;
-
-	const visibleCollections = (
-		(item?.collectionsData as Collection[]) || []
-	).filter((collection) => collection.originalFacet);
+	if (!visibleCollections.length) return null;
 
 	const groupedCollections = visibleCollections.reduce(
 		(acc, collection) => {
@@ -1160,8 +1162,6 @@ export function ItemCollections({ item }: { item: Item | undefined }) {
 		},
 		{} as Record<string, Collection[]>,
 	);
-
-	if (!Object.keys(groupedCollections).length) return null;
 
 	return (
 		<ItemPropertyRowWrapper title={t("itemTopicsCollectionsTitle")}>

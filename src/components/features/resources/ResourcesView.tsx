@@ -67,7 +67,9 @@ import { chosenFilterCount } from "@/lib/searchParams";
 export { FilterChips };
 import { countryFacetOptions } from "@/constants/misc";
 import Image from "next/image";
-import { getCountryInfo } from "@/lib/utils";
+import useSWR from "swr";
+import type { CollectionNoteGetResponse } from "@/app/api/collections/[id]/note/types";
+import { fetcher, getCountryInfo } from "@/lib/utils";
 import { Item } from "@/app/api/item/types";
 import { Card } from "@/components/nextui/Card";
 import { Divider } from "@/components/nextui/Divider";
@@ -499,18 +501,24 @@ function removeTrailingEmptyElements(html: string): string {
 	return root.innerHTML.trim();
 }
 
-function NoteView() {
-	const itemsContext = useFiltersContext();
-	const selectedCollection = itemsContext.selectedCollections[0];
-	const collectionData = itemsContext.collectionsData?.collections.find(
-		(c) => c.key === selectedCollection,
+function useCollectionNote() {
+	const { selectedCollections, collectionsData } = useFiltersContext();
+	const enabled = useLibraryFeature("collectionNotes");
+	const key = enabled && selectedCollections.length === 1 ? selectedCollections[0] : null;
+	const { data } = useSWR<CollectionNoteGetResponse>(
+		key ? `/collections/${key}/note` : null,
+		fetcher,
 	);
-	const isCollectionNoteEnabled = useLibraryFeature("collectionNotes");
+	const collection = key ? collectionsData?.collections.find(c => c.key === key) : undefined;
+	return { enabled, collection, note: data?.note };
+}
 
+function NoteView() {
+	const { enabled, collection, note } = useCollectionNote();
 	return (
-		isCollectionNoteEnabled && (
+		enabled && (
 			<AnimatePresence>
-				{itemsContext.noteData?.note && (
+				{note && (
 					<motion.div
 						className="w-full"
 						initial={{ opacity: 0, y: 20, height: 0, scale: 0.75 }}
@@ -528,21 +536,18 @@ function NoteView() {
 										<div className="flex gap-2 items-center">
 											<HugeiconsIcon icon={Folder01Icon} className="size-4 shrink-0" />
 											<span className="text-base text-black/80 dark:text-white/80">
-												{collectionData?.title}
+												{collection?.title}
 											</span>
 										</div>
 										<span className="text-black/40 dark:text-white/40">
-											{collectionData?.name}
+											{collection?.name}
 										</span>
 									</h3>
 									<Divider />
 									<p
 										className="prose max-w-full dark:prose-invert [&_*:last-child]:mb-0 [&_*:first-child]:mt-0 leading-tight"
 										dangerouslySetInnerHTML={{
-											__html: removeTrailingEmptyElements(
-												itemsContext.noteData?.note
-													.note ?? "",
-											),
+											__html: removeTrailingEmptyElements(note.note ?? ""),
 										}}
 									/>
 								</div>

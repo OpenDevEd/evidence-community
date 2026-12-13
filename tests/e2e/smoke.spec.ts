@@ -613,19 +613,33 @@ test("renders navbar features from the runtime manifest", async ({ page }) => {
 	await expect(themeSwitcher).toHaveCount(expectedThemeSwitcher ? 1 : 0);
 });
 
-// Enter pressed while the typed search still waits used to write it into the record page's address under the
-// navigation, which kept the reader on the record.
-test("opens the results for words typed in the navbar on a record page and entered at once", { tag: "@smoke" }, async ({
-	page,
-	request,
-}) => {
+async function openRecordWithNavbarSearch(page: Page) {
 	test.skip(!expectedNavbarSearch, "This library has no navbar search.");
-	const key = (await (await request.get("/api/items")).json()).items?.[0]?.key;
+	const key = (await (await page.request.get("/api/items")).json()).items?.[0]?.key;
 	expect(key).toBeTruthy();
 	await page.setViewportSize({ width: 1600, height: 1000 });
 	await page.goto(`/en-GB/lib/${key}`);
 	await dismissConsent(page);
+}
 
+test("keeps Explore open on a double click and lets the reader dismiss it", { tag: "@smoke" }, async ({ page }) => {
+	await openRecordWithNavbarSearch(page);
+	const explore = page.getByRole("button", { name: "Explore", exact: true });
+	const dialog = page.getByRole("dialog");
+	await explore.dblclick({ delay: 25 });
+	await expect(dialog.locator("#collections > [data-loaded=true]")).toBeVisible();
+	await page.keyboard.press("Escape");
+	await expect(dialog).toBeHidden();
+	await explore.press("Enter");
+	await expect(dialog).toBeVisible();
+	await page.mouse.click(20, 200);
+	await expect(dialog).toBeHidden();
+});
+
+// Enter pressed while the typed search still waits used to write it into the record page's address under the
+// navigation, which kept the reader on the record.
+test("opens the results for words typed in the navbar on a record page and entered at once", { tag: "@smoke" }, async ({ page }) => {
+	await openRecordWithNavbarSearch(page);
 	await page.getByPlaceholder("Search", { exact: true }).click();
 	await page.keyboard.type("evidence");
 	await page.keyboard.press("Enter");

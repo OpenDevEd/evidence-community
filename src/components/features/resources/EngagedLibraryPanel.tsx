@@ -7,7 +7,7 @@ import { type ComponentProps, type ReactNode, use, useState } from "react";
 import { useChat } from "@ai-sdk/react";
 import { motion, useReducedMotion } from "framer-motion";
 import { useFormatter, useTranslations } from "next-intl";
-import { useDisclosure } from "@nextui-org/react";
+import { useExplore } from "@/hooks/useExplore";
 import { twMerge } from "@/lib/tw-merge";
 import { Button } from "@/components/nextui/Button";
 import { Card } from "@/components/nextui/Card";
@@ -176,11 +176,7 @@ export function EngagedLibraryPanel({
 	const bucketEntries = bucketEntriesFromMessages(messages);
 	const publications = useBucketPublications(bucketEntries);
 
-	const {
-		isOpen: isExploreOpen,
-		onOpen: onExploreOpen,
-		onOpenChange: onExploreOpenChange,
-	} = useDisclosure();
+	const { openExplore, exploreProps } = useExplore();
 	const totalItems = itemsContext.itemsData?.totalItems ?? 0;
 
 	const segments: EngagedSegment[] = [
@@ -221,18 +217,14 @@ export function EngagedLibraryPanel({
 								}
 								aria-label={t("explore")}
 								className="h-11 min-w-11 shrink-0 lg:px-0 lg:@[34rem]:px-4"
-								onPress={onExploreOpen}
+								onPress={openExplore}
 							>
 								<span className="lg:hidden lg:@[34rem]:inline">
 									{t("explore")}
 								</span>
 							</Button>
 						</Tooltip>
-						<ExploreModal
-							variant="sheet"
-							isOpen={isExploreOpen}
-							onOpenChange={onExploreOpenChange}
-						/>
+						<ExploreModal variant="sheet" {...exploreProps} />
 					</div>
 				)}
 			</div>

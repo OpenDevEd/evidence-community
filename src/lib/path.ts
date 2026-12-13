@@ -20,6 +20,12 @@ export function isLibraryListPath(pathname: string) {
 	return /^(?:\/[a-z]{2}(?:-[A-Z]{2})?)?\/lib\/?$/.test(pathname);
 }
 
+/** Pages with their own public library filters, independent of the navbar. */
+export function hasPublicFilters(pathname: string) {
+	const path = normalizePathname(pathname);
+	return isLibraryListPath(path) || path.startsWith("/map") || path.startsWith("/evidence");
+}
+
 export function isAdminPath(pathname: string, locale: string): boolean {
 	const segments = normalizePathname(pathname).split("/").filter(Boolean);
 	return (

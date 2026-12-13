@@ -6,6 +6,7 @@ import { SkipLink } from "@/components/layout/SkipLink";
 
 import { Button } from "@/components/nextui/Button";
 import ExploreModal from "@/components/features/collections/ExploreModal";
+import { useExplore } from "@/hooks/useExplore";
 import { Card } from "@/components/nextui/Card";
 import { Switch } from "@/components/nextui/Switch";
 import { useDisclosure } from "@nextui-org/react";
@@ -147,11 +148,7 @@ export function ContentInteractions({
 	const itemsContext = use(ItemsContext);
 	const t = useTranslations("ui");
 
-	const {
-		isOpen: isExploreOpen,
-		onOpen: onExploreOpen,
-		onOpenChange: onExploreOpenChange,
-	} = useDisclosure();
+	const { openExplore, exploreProps } = useExplore();
 	const {
 		isOpen: isHelpOpen,
 		onOpen: onHelpOpen,
@@ -179,14 +176,11 @@ export function ContentInteractions({
 										<HugeiconsIcon icon={CompassIcon} className="size-6 shrink-0" />
 									}
 									className="lg:hidden shrink-0 ml-auto rtl:ml-0 rtl:mr-auto h-10"
-									onPress={onExploreOpen}
+									onPress={openExplore}
 								>
 									{t("explore")}
 								</Button>
-								<ExploreModal
-									isOpen={isExploreOpen}
-									onOpenChange={onExploreOpenChange}
-								/>
+								<ExploreModal {...exploreProps} />
 							</>
 						)}
 					</div>

@@ -9,6 +9,10 @@ import { formatCitation } from "@/lib/citation-formatter";
 import { loadCitationStyles } from "@/lib/citation-styles";
 import type { FormattedCitation } from "@/lib/citation-formats";
 import type { Item } from "@/app/api/item/types";
+import { libraryConfigSchema } from "@/config/library-config/schema";
+import { minimalLibraryConfig } from "../fixtures/library-config";
+
+const { filters } = libraryConfigSchema.parse(minimalLibraryConfig);
 
 const testState = vi.hoisted(() => ({
 	citationsEnabled: true,
@@ -33,7 +37,9 @@ vi.mock("@/lib/citation-formatter", () => ({ formatCitation: vi.fn() }));
 
 vi.mock("@/context/LibraryConfigProvider", () => ({
 	useLibraryConfig: () => ({
+		filters,
 		identity: { baseUrl: "https://library.example.org" },
+		search: { scopes: ["title", "everywhere"], defaultScope: "everywhere" },
 		localization: {
 			locales: ["en-GB"],
 			localePriority: ["en-GB"],
@@ -194,8 +200,10 @@ describe("public item empty sections", () => {
 		expect(container.textContent).toContain("The Nature citation.");
 	});
 
-	it("does not show Collections when none can be displayed", async () => {
+	it("does not load counts or show Collections when none can be displayed", async () => {
 		testState.collectionsEnabled = true;
+		const fetchCounts = vi.fn();
+		vi.stubGlobal("fetch", fetchCounts);
 
 		await act(async () => {
 			root.render(
@@ -219,10 +227,13 @@ describe("public item empty sections", () => {
 		expect(container.textContent).not.toContain(
 			"itemTopicsCollectionsTitle",
 		);
+		expect(fetchCounts).not.toHaveBeenCalled();
 	});
 
-	it("shows a public child collection", async () => {
+	it("uses the default listing counts for a public child collection", async () => {
 		testState.collectionsEnabled = true;
+		const fetchCounts = vi.fn(async () => Response.json({ facetDistribution: {}, totals: {} }));
+		vi.stubGlobal("fetch", fetchCounts);
 
 		await act(async () => {
 			root.render(
@@ -246,6 +257,7 @@ describe("public item empty sections", () => {
 
 		expect(container.textContent).toContain("itemTopicsCollectionsTitle");
 		expect(container.textContent).toContain("Public child");
+		expect(fetchCounts).toHaveBeenCalledExactlyOnceWith("/api/facets?scope=everywhere");
 	});
 
 	afterEach(async () => {

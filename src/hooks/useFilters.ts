@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import useSWR from "swr";
 import { useSearchParams } from "next/navigation";
 import { usePathname } from "@/i18n/routing";
@@ -11,18 +11,20 @@ import {
 } from "@/app/api/collections/types";
 import { FacetsGetResponse } from "@/app/api/facets/types";
 import type { SourcesGetResponse } from "@/app/api/sources/types";
-import { CollectionNoteGetResponse } from "@/app/api/collections/[id]/note/types";
+import { mediaQuery, useMedia } from "@/hooks/useMedia";
 import {
 	buildHierarchy,
 	getDescendantKeys,
 	recursiveFind,
 } from "@/lib/collections";
-import { isAdminPath, normalizePathname } from "@/lib/path";
+import { hasPublicFilters, isAdminPath } from "@/lib/path";
+import { showsNavbarSearch } from "@/lib/runtime-routing";
 import { useLibraryConfig } from "@/context/LibraryConfigProvider";
-import { isLibraryFeatureEnabled } from "@/config/library-config/features";
 import { resolveSearchQuery } from "@/lib/search-query";
 import { tagParam, tagSelections } from "@/lib/tag-filters";
-import { collectionNodes, collectionsMatch, deepestTicked, type CollectionsMatch } from "@/lib/collections-match";
+import { collectionsMatch, type CollectionsMatch } from "@/lib/collections-match";
+
+const TOUCH = mediaQuery("(any-pointer: coarse)");
 
 const SWR_OPTIONS = {
 	keepPreviousData: true,
@@ -33,7 +35,7 @@ const SWR_OPTIONS = {
 
 /**
  * The shared "filters" slice of the library state: the nuqs query params, the
- * collections tree + hierarchy, the facet distribution, the collection note,
+ * collections tree + hierarchy, the facet distribution,
  * and every selection handler.
  *
  * It is split out of {@link useItemsList} (which layers the page-specific items
@@ -66,7 +68,7 @@ function returnToListTop() {
 export function useFilters() {
 	const [params, setParams] = useQueryStates(searchParamsLoader);
 	const config = useLibraryConfig();
-	const { features, filters, resultLimit, search } = config;
+	const { filters, resultLimit, search } = config;
 	// What the address says, put right for this library, so the API is only
 	// ever asked for a search it offers.
 	const runtimeParams = useMemo(
@@ -86,26 +88,17 @@ export function useFilters() {
 	);
 
 	const pathname = usePathname();
-	const normalizedPathname = normalizePathname(pathname);
-	const admin = isAdminPath(normalizedPathname, "");
-	// Facets are only meaningful where a filtering surface exists: the library
-	// and map listings, or anywhere the navbar search (with its Explore button)
-	// is shown. Everywhere else we skip the request so lifting this provider to
-	// the whole app doesn't fan facet queries out across every page.
-	const filterSurfaceEnabled =
-		!admin &&
-		(normalizedPathname === "/lib" ||
-			normalizedPathname.startsWith("/map") ||
-			normalizedPathname.startsWith("/evidence") ||
-			isLibraryFeatureEnabled(features, "navbarSearch"));
-
-	const { data: noteData, isLoading: isNoteLoading } =
-		useSWR<CollectionNoteGetResponse>(
-			!admin && runtimeParams.collections.length === 1
-				? `/collections/${runtimeParams.collections[0]}/note`
-				: null,
-			fetcher,
-		);
+	const admin = isAdminPath(pathname, "");
+	// The navbar needs names for selected chips. Load the rest alongside
+	// Explore when the reader approaches it. SWR keeps them across visits.
+	const [exploring, setExploring] = useState<string>();
+	const prepareExplore = useCallback(() => setExploring(pathname), [pathname]);
+	const exploreRequested = exploring === pathname;
+	// A tap gives us no hover time to get the counts before the panel opens.
+	const touch = useMedia(TOUCH);
+	const showFilters = !admin && (hasPublicFilters(pathname) || exploreRequested ||
+		(touch && showsNavbarSearch(pathname, config.features)));
+	const selectedCollections = runtimeParams.collections;
 
 	// A page past the numbered ones comes with the cursor of the page next to it.
 	const handlePageChange = useCallback(
@@ -273,7 +266,7 @@ export function useFilters() {
 	const handleClearFilters = useCallback(() => setParams(NO_FILTERS), [setParams]);
 
 	const { data: facetsData } = useSWR<FacetsGetResponse>(
-		filterSurfaceEnabled ? buildFacetsQuery(runtimeParams) : null,
+		showFilters ? buildFacetsQuery(runtimeParams) : null,
 		fetcher,
 		SWR_OPTIONS,
 	);
@@ -283,18 +276,16 @@ export function useFilters() {
 		error: collectionsError,
 		isLoading: isCollectionsLoading,
 	} = useSWR<CollectionsGetResponse>(
-		admin ? null : "/collections",
+		showFilters || (!admin && selectedCollections.length > 0) ? "/collections" : null,
 		fetcher,
 		SWR_OPTIONS,
 	);
 
 	const { data: sourcesData, error: sourcesError } = useSWR<SourcesGetResponse>(
-		!admin && filters.sources.enabled ? "/sources" : null,
+		filters.sources.enabled && (showFilters || (!admin && runtimeParams.sources.length > 0)) ? "/sources" : null,
 		fetcher,
 		SWR_OPTIONS,
 	);
-
-	const selectedCollections = runtimeParams.collections;
 
 	const hierarchy = useMemo(() => {
 		if (!collectionsData) return [];
@@ -329,6 +320,10 @@ export function useFilters() {
 	);
 
 	return {
+		prepareExplore,
+		exploreRequested,
+		addressParams: params,
+		setParams,
 		queryParams: runtimeParams,
 		searchParams,
 		pathName: pathname,
@@ -356,8 +351,6 @@ export function useFilters() {
 		handleTagReset,
 		collectionMatch,
 		handleCollectionsMatch,
-		// How many branches are ticked: the switch between any and all only means something with two.
-		tickedBranches: deepestTicked(selectedCollections, collectionNodes((collectionsData?.collections ?? []) as Collection[])).length,
 		collectionsData,
 		// Undefined while the names load; a library whose names can't load offers no source filter.
 		sources: sourcesData?.sources ?? (sourcesError ? [] : undefined),
@@ -367,8 +360,6 @@ export function useFilters() {
 		selectedCollections,
 		facetDistribution: facetsData?.facetDistribution,
 		facetTotals: facetsData?.totals,
-		noteData,
-		isNoteLoading,
 	};
 }
 

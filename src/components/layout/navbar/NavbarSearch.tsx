@@ -11,13 +11,14 @@ import {
 	Sorting01Icon,
 } from "@hugeicons/core-free-icons";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useQueryStates } from "nuqs";
+import { useFiltersContext } from "@/context/FiltersProvider";
+import { useExplore } from "@/hooks/useExplore";
 import dynamic from "next/dynamic";
 import { useRouter, Link, usePathname } from "@/i18n/routing";
 import { useFormatter, useTranslations } from "next-intl";
 import { twMerge } from "@/lib/tw-merge";
 import useSWR from "swr";
-import { useDisclosure } from "@nextui-org/react";
+import useSWRImmutable from "swr/immutable";
 import { Spinner } from "@/components/nextui/Spinner";
 import { HOVER_CARD_CLOSE_DELAY, HOVER_CARD_DELAY, Tooltip } from "@/components/nextui/Tooltip";
 import { Button } from "@/components/nextui/Button";
@@ -26,7 +27,7 @@ import { Select } from "@/components/nextui/Select";
 import { SelectItem } from "@/components/nextui/SelectItem";
 import { Pagination } from "@/components/nextui/Pagination";
 import { ItemsGetResponse } from "@/app/api/items/types";
-import { listingParams, searchParamsLoader, serializeSearchParams } from "@/lib/searchParams";
+import { listingParams, serializeSearchParams } from "@/lib/searchParams";
 import { buildItemsQuery, fetcher } from "@/lib/utils";
 import { useDebounce } from "@/hooks/useDebounce";
 import { useEarlyTyping } from "@/hooks/useEarlyTyping";
@@ -40,7 +41,6 @@ import {
 	getRuntimeSearchScopeOptions,
 	resolveRuntimeSearchScope,
 } from "@/config/library-config/search";
-import { resolveSearchQuery } from "@/lib/search-query";
 import {
 	PublicationHoverPreview,
 	PublicationStatusBadges,
@@ -52,9 +52,6 @@ import {
 } from "@/components/features/items/PublicationHoverPreview";
 import { OpenAccessLabel } from "@/components/features/items/OpenAccessLabel";
 
-// Lazily loaded so the heavy collections/filters graph stays out of the
-// always-present navbar bundle until the user opens Explore.
-const NavbarExplore = dynamic(() => import("./NavbarExplore"), { ssr: false });
 // Active-filter chips: lazy, and only mounted when filters actually exist. Until they load, a row of one chip's height
 // holds their place, so the page below doesn't move down when they arrive.
 // ponytail: one line is reserved; chips that wrap onto a second line still push the page down when they load. Server-render
@@ -209,9 +206,7 @@ export default function NavbarSearch() {
 		content,
 		filters,
 		institutions: configuredInstitutions,
-		resultLimit,
 		search,
-		topics,
 	} = useLibraryConfig();
 
 	// The item currently being viewed (when the bar is on an item/citation page),
@@ -222,17 +217,13 @@ export default function NavbarSearch() {
 
 	// Shared URL state — the same nuqs params the /lib page uses. Every control
 	// reads/writes these, and submitting carries them to /lib unchanged.
-	const [params, setParams] = useQueryStates(searchParamsLoader);
+	const { addressParams: params, setParams, queryParams: runtimeParams, prepareExplore, exploreRequested } = useFiltersContext();
 	const scopeOptions = useMemo(
 		() => getRuntimeSearchScopeOptions(search),
 		[search],
 	);
 	const scope = resolveRuntimeSearchScope(params.scope, search);
 	const sort = params.sort;
-	const runtimeParams = useMemo(
-		() => resolveSearchQuery(params, { filters, resultLimit, search, topics }).params,
-		[filters, params, resultLimit, search, topics],
-	);
 
 	// The chips row appears when the library listing's own row would show a chip.
 	const showsChips = showsFilterChips(runtimeParams, filters.tagFilters);
@@ -262,11 +253,14 @@ export default function NavbarSearch() {
 	const barRef = useRef<HTMLDivElement>(null);
 	// The scrollable results list, reset to the top whenever the page changes.
 	const listRef = useRef<HTMLDivElement>(null);
-	const {
-		isOpen: isExploreOpen,
-		onOpen: onExploreOpen,
-		onOpenChange: onExploreOpenChange,
-	} = useDisclosure();
+	const { openExplore, exploreProps } = useExplore(exploreRequested);
+
+	// Load the panel and its counts together. Mounting a lazy dialog on
+	// first press can hold it behind a Suspense fallback even once it's ready.
+	const { data: Explore, error, mutate: retryExplore } = useSWRImmutable(
+		exploreRequested ? "navbar-explore" : null,
+		() => import("@/components/features/collections/ExploreModal").then(module => module.default),
+	);
 
 	// Preview reflects the FULL current query (search + scope + sort + any
 	// filters set via Explore) at the current page. We deliberately page through
@@ -696,7 +690,13 @@ export default function NavbarSearch() {
 						startContent={
 							<HugeiconsIcon icon={CompassIcon} className="size-5 shrink-0" />
 						}
-						onPress={onExploreOpen}
+						onPointerEnter={prepareExplore}
+						onFocus={prepareExplore}
+						onPress={event => {
+							prepareExplore();
+							if (error) void retryExplore();
+							openExplore(event);
+						}}
 						className="h-10 w-full shrink-0 lg:h-12 xl:w-auto"
 					>
 						{t("explore")}
@@ -713,12 +713,7 @@ export default function NavbarSearch() {
 				)}
 			</div>
 
-			{isExploreOpen && (
-				<NavbarExplore
-					isOpen={isExploreOpen}
-					onOpenChange={onExploreOpenChange}
-				/>
-			)}
+			{exploreProps.isOpen && Explore && <Explore {...exploreProps} />}
 		</>
 	);
 }

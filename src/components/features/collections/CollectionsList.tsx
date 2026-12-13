@@ -310,7 +310,7 @@ function SectionTitle({ name, count, total, childCount, childCountKey }: { name:
 /** How a section says how many of its children have results: collections, a topic domain's fields, or sources. */
 type ChildCountKey = "collectionCount" | "fieldCount" | "sourceCount";
 
-export function InnerCollectionList({
+function InnerCollectionList({
 	data,
 	facetDistribution,
 	handleCheckboxChange,
@@ -1153,11 +1153,53 @@ function SidebarCards({ facetDistribution, range, onRangeChange, queryParams, in
 	);
 }
 
-/** The library page's highlights, rendered on the server, under everything else; the Explore sheet keeps the map and statistics buttons off its edges. */
-function HighlightsSlot({ isModal }: { isModal: boolean }) {
+function filterPanelContent(isModal: boolean, ready: boolean, collections: boolean) {
+	if (!isModal) return;
+	// Fill the dialog without laying out each partial result. Its cards
+	// stay mounted so their requests can all start together.
+	if (!ready) return { content: "h-dvh [&>*]:hidden" };
+	if (collections) return { content: "lg:min-h-screen" };
+}
+
+/** In Explore the filter panel scrolls under a fixed header. The library's
+ * highlights follow the filters in the same scroll area. On the library page
+ * they're already on screen while the counts load. */
+function FiltersPanel({ isModal, ready, collections, children }: {
+	isModal: boolean;
+	ready: boolean;
+	collections: boolean;
+	children: ReactNode;
+}) {
+	const t = useTranslations("ui");
 	const highlights = useContext(LibraryHighlightsSlot);
-	if (!highlights) return null;
-	return <div className={twMerge("mt-4", isModal && "pb-6 [&_nav]:px-6")}>{highlights}</div>;
+	const links = highlights && (
+		<div className={twMerge("mt-4", isModal && "pb-6 [&_nav]:px-6")}>{highlights}</div>
+	);
+	return (
+		<aside
+			id="collections"
+			aria-label={t("filtersAndCollectionsAriaLabel")}
+			className={twMerge(
+				"w-full z-20",
+				isModal
+					? "flex min-h-0 flex-col"
+					: "hidden shrink-0 lg:block lg:w-[24rem] xl:w-[28.5rem]",
+			)}
+		>
+			<Skeleton
+				data-collections={collections}
+				className={isModal
+					? "w-full min-h-0 rounded-2xl data-[loaded=true]:overflow-auto"
+					: "w-full data-[collections=true]:lg:min-h-screen rounded-2xl"}
+				isLoaded={ready}
+				classNames={filterPanelContent(isModal, ready, collections)}
+			>
+				{children}
+				{isModal && links}
+			</Skeleton>
+			{!isModal && links}
+		</aside>
+	);
 }
 
 export default function CollectionsList({
@@ -1187,63 +1229,46 @@ export default function CollectionsList({
 	hierarchy: Collection[];
 	queryParams: inferParserType<typeof searchParamsLoader>;
 }) {
-	const t = useTranslations("ui");
 	const isCollectionsEnabled = useLibraryFeature("collections");
 	const { topics } = useLibraryConfig();
 	const sources = useOfferedSources();
 	const slot = treeSlot(isCollectionsEnabled, Boolean(sources?.length), topics.enabled);
+	// Sources decide which tree to show. The Most cited read decides whether its card appears.
 	const citedSettled = useMostCitedSettled(isModal);
+	const ready = !!data && !!facetDistribution && !!sources && citedSettled;
 	return (
-		<aside
-			id="collections"
-			aria-label={t("filtersAndCollectionsAriaLabel")}
-			className={twMerge(
-				"w-full shrink-0 z-20",
-				isModal
-					? "block"
-					: "hidden lg:block lg:w-[24rem] xl:w-[28.5rem]",
-			)}
-		>
-			<Skeleton
-				data-collections={isCollectionsEnabled}
-				className="w-full data-[collections=true]:lg:min-h-screen rounded-2xl"
-				// The sources' names decide what takes the place under the filters, and the Most cited read whether its card shows,
-				// so it waits for them too.
-				isLoaded={!!data && !!facetDistribution && !!sources && citedSettled}
-			>
-				<FeaturedInstitution chosen={queryParams.institution} onSelect={handleInstitutionSelect} isModal={isModal} />
-				<FilterCard
-					facetDistribution={facetDistribution}
-					range={range}
-					onRangeChange={handleRangeChange}
-					queryParams={queryParams}
-					handleCountrySelect={handleCountrySelect}
-					handleInstitutionSelect={handleInstitutionSelect}
-					handleTopicsChange={handleTopicsChange}
-					slot={slot}
-					sources={sources ?? []}
-				/>
-				<SlotTree
-					slot={slot}
-					sources={sources ?? []}
-					data={data}
-					facetDistribution={facetDistribution}
-					handleCheckboxChange={handleCheckboxChange}
-					handleCountrySelect={handleCountrySelect}
-					handleTopicsChange={handleTopicsChange}
-					selectedCollections={selectedCollections}
-					hierarchy={hierarchy}
-					queryParams={queryParams}
-				/>
-				<SidebarCards
-					facetDistribution={facetDistribution}
-					range={range}
-					onRangeChange={handleRangeChange}
-					queryParams={queryParams}
-					inExplore={isModal}
-				/>
-			</Skeleton>
-			<HighlightsSlot isModal={isModal} />
-		</aside>
+		<FiltersPanel isModal={isModal} ready={ready} collections={isCollectionsEnabled}>
+			<FeaturedInstitution chosen={queryParams.institution} onSelect={handleInstitutionSelect} isModal={isModal} />
+			<FilterCard
+				facetDistribution={facetDistribution}
+				range={range}
+				onRangeChange={handleRangeChange}
+				queryParams={queryParams}
+				handleCountrySelect={handleCountrySelect}
+				handleInstitutionSelect={handleInstitutionSelect}
+				handleTopicsChange={handleTopicsChange}
+				slot={slot}
+				sources={sources ?? []}
+			/>
+			<SlotTree
+				slot={slot}
+				sources={sources ?? []}
+				data={data}
+				facetDistribution={facetDistribution}
+				handleCheckboxChange={handleCheckboxChange}
+				handleCountrySelect={handleCountrySelect}
+				handleTopicsChange={handleTopicsChange}
+				selectedCollections={selectedCollections}
+				hierarchy={hierarchy}
+				queryParams={queryParams}
+			/>
+			<SidebarCards
+				facetDistribution={facetDistribution}
+				range={range}
+				onRangeChange={handleRangeChange}
+				queryParams={queryParams}
+				inExplore={isModal}
+			/>
+		</FiltersPanel>
 	);
 }

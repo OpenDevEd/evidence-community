@@ -21,8 +21,7 @@ import {
 } from "@/config/navbar.config";
 import { isLibraryFeatureEnabled } from "@/config/library-config/features";
 import { navbarActionSteps, navbarSettings } from "@/lib/navbar-actions";
-import { normalizePathname } from "@/lib/path";
-import { pageRunsUnderHeader } from "@/lib/runtime-routing";
+import { pageRunsUnderHeader, showsNavbarSearch } from "@/lib/runtime-routing";
 
 import type {
 	NavbarContext as NavbarContextType,
@@ -101,18 +100,6 @@ function headerClassName(styleVariant: NavbarStyleVariant, floatsOverPage: boole
 	);
 }
 
-/**
- * The navbar search routes to the library listing, so it is hidden on pages
- * that already own a search bar (the listing, the map, and a user's profile).
- * It also stays in the page flow, so it cannot follow a header that floats over
- * the page (the home page): there it would sit under the header.
- */
-function showsNavbarSearch(pathname: string, enabled: boolean) {
-	const path = normalizePathname(pathname);
-	const ownsSearch = path === "/lib" || path.startsWith("/map") || path.startsWith("/evidence") || path.startsWith("/profile");
-	return enabled && !ownsSearch && !pageRunsUnderHeader(pathname);
-}
-
 export default function Navbar() {
 	const t = useTranslations("ui");
 	const pathname = usePathname();
@@ -124,10 +111,7 @@ export default function Navbar() {
 
 	const { engaged: chatEngaged } = useInlineChatLayout();
 	const floatsOverPage = pageRunsUnderHeader(pathname);
-	const showNavbarSearch = showsNavbarSearch(
-		pathname,
-		isLibraryFeatureEnabled(libraryConfig.features, "navbarSearch"),
-	);
+	const showNavbarSearch = showsNavbarSearch(pathname, libraryConfig.features);
 
 	// Get enabled elements based on runtime configuration and session.
 	const enabledElements = getEnabledElements(
