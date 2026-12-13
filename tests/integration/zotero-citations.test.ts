@@ -1,7 +1,7 @@
 import { expect, it, vi } from "vitest";
 vi.mock("server-only", () => ({}));
 import { and, eq } from "drizzle-orm";
-import { itemSourceLink, sourceConnection } from "@opendeved/evidence-library-core";
+import { collectionSourceLink, itemSourceLink, sourceConnection } from "@opendeved/evidence-library-core";
 import { itemLink } from "../../src/db/schema/tables/itemLink";
 import { withIsolatedPublicationDatabase } from "../helpers/isolated-publication-database";
 import { writeSourceIngestionBatch } from "../../src/lib/source-ingestion/transactional-writer";
@@ -22,6 +22,27 @@ const note = (key: string, version: number, tags: string[], extra: Record<string
 	record(key, version, { itemType: "Note", note: "<p>Loose note</p>", tags }, extra);
 const citesNote = (key: string, parent: string, version: number, html: string) =>
 	record(key, version, { itemType: "Note", note: html, tags: ["_cites"] }, { parentSourceRecordKey: parent });
+
+it("refreshes the Zotero folder's writeback priority even when the reference and folder are unchanged", async () => {
+	await withIsolatedPublicationDatabase(async (db) => {
+		await db.insert(sourceConnection).values({ key: SOURCE, provider: "zotero", scopeKind: "group", externalScopeKey: "2129771" });
+		const batch = {
+			sourceConnectionKey: SOURCE,
+			mappingProfileVersion: "test",
+			collections: [{ operation: "upsert", sourceRecordKey: "REFSFLDR", remoteVersion: "1", raw: { key: "REFSFLDR" }, data: { name: "✅_References" } }],
+			items: [publication("CITEDBBB", "First reference", ["REFSFLDR"])],
+		};
+		const cursor = { libraryVersion: 1 };
+		await writeSourceIngestionBatch(db, { ...batch, expectedCursor: {}, nextCursor: cursor, fetchedAt: new Date() });
+		const [folder] = await db.select().from(collectionSourceLink);
+		const [reference] = await db.select().from(itemSourceLink);
+		await writeSourceIngestionBatch(db, { ...batch, expectedCursor: cursor, nextCursor: { libraryVersion: 2 }, fetchedAt: new Date() });
+		const [refreshed] = await db.select().from(collectionSourceLink);
+		expect(refreshed!.updatedAt.getTime()).toBeGreaterThan(folder!.updatedAt.getTime());
+		expect(refreshed).toEqual({ ...folder, updatedAt: refreshed!.updatedAt });
+		expect(await db.select().from(itemSourceLink)).toEqual([reference]);
+	});
+}, 120_000);
 
 it("reads Zotero citations from _cites notes and ✅_References folders, and follows changes to either", async () => {
 	await withIsolatedPublicationDatabase(async (db) => {

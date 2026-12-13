@@ -87,14 +87,13 @@ const ITEM_UPSERT_CHUNK_SIZE = 200;
 const RELATION_CHUNK_SIZE = 1_000;
 
 type SourceValueRow = typeof itemSourceValue.$inferInsert;
-type TopicAssignmentRow = typeof sourceTopicAssignment.$inferInsert;
 
 /** A page's source values and topic assignments, in a few statements instead of three per record. */
 async function writeSourceValues(
 	transaction: Transaction,
 	batch: SourceIngestionBatch,
 	records: SourceItemUpsert[],
-	rowsFor: (record: SourceItemUpsert) => { state: SourceValueRow; topics?: TopicAssignmentRow[] },
+	rowsFor: (record: SourceItemUpsert) => { state: SourceValueRow; topics?: ReturnType<typeof importedTopics> },
 ) {
 	const rows = new Map(records.map((record) => {
 		const row = rowsFor(record);
@@ -105,23 +104,45 @@ async function writeSourceValues(
 		await transaction.insert(itemSourceValue).values(chunk).onConflictDoUpdate({
 			target: [itemSourceValue.itemKey, itemSourceValue.sourceConnectionKey],
 			set: {
-				payload: sql`excluded.payload`,
+				// Keep the stored value on an equal refresh. Rewriting a large payload also rewrites its TOAST data.
+				payload: sql`case when ${itemSourceValue.payload} = excluded.payload then ${itemSourceValue.payload} else excluded.payload end`,
 				remoteVersion: sql`excluded."remoteVersion"`,
 				fetchedAt: sql`excluded."fetchedAt"`,
 				importedTopics: sql`excluded."importedTopics"`,
 			},
 		});
 	}
-	const topicKeys = [...rows.values()].flatMap((row) => (row.topics ? [row.state.itemKey] : []));
-	for (const chunk of chunkValues(topicKeys, RELATION_CHUNK_SIZE)) {
-		await transaction.delete(sourceTopicAssignment).where(and(
-			inArray(sourceTopicAssignment.itemKey, chunk),
-			eq(sourceTopicAssignment.sourceConnectionKey, batch.sourceConnectionKey),
-		));
-	}
-	const topics = [...rows.values()].flatMap((row) => row.topics ?? []);
-	for (const chunk of chunkValues(topics, RELATION_CHUNK_SIZE)) {
-		await transaction.insert(sourceTopicAssignment).values(chunk);
+	const replacing = [...rows.values()].filter((row) => row.topics);
+	for (const chunk of chunkValues(replacing, RELATION_CHUNK_SIZE)) {
+		// Keep matching topics in place, including their indexes. A record that brings no topics
+		// still replaces its whole set, while a record without an import leaves that set alone.
+		const keys = chunk.map((row) => row.state.itemKey);
+		const topics = chunk.flatMap(({ state, topics }) =>
+			topics?.map((topic) => ({ ...topic, itemKey: state.itemKey, sourceVersion: state.remoteVersion })) ?? [],
+		);
+		await transaction.execute(sql`
+			with incoming as (
+				select * from unnest(
+					${sql.param(topics.map((t) => t.itemKey))}::varchar[],
+					${sql.param(topics.map((t) => t.topicId))}::text[],
+					${sql.param(topics.map((t) => t.score))}::float8[],
+					${sql.param(topics.map((t) => t.primary))}::boolean[],
+					${sql.param(topics.map((t) => t.sourceVersion))}::text[]
+				) as t("itemKey", "topicId", score, "primary", "sourceVersion")
+			), removed as (
+				delete from ${sourceTopicAssignment} t
+				where t."sourceConnectionKey" = ${batch.sourceConnectionKey}
+					and t."itemKey" = any(${sql.param(keys)}::varchar[])
+					and not exists (
+						select from incoming i where i."itemKey" = t."itemKey" and i."topicId" = t."topicId"
+					)
+			)
+			insert into ${sourceTopicAssignment} ("itemKey", "sourceConnectionKey", "topicId", score, "primary", "sourceVersion", "fetchedAt")
+			select "itemKey", ${batch.sourceConnectionKey}, "topicId", score, "primary", "sourceVersion", ${batch.fetchedAt}
+			from incoming
+			on conflict ("itemKey", "sourceConnectionKey", "topicId") do update
+			set score = excluded.score, "primary" = excluded."primary", "sourceVersion" = excluded."sourceVersion", "fetchedAt" = excluded."fetchedAt"
+		`);
 	}
 }
 
@@ -459,12 +480,12 @@ function effectiveTags(
 
 function sourceSnapshotChanged(
 	snapshot: Pick<typeof sourceSnapshot.$inferSelect, "payloadHash" | "mappingProfileVersion"> | undefined,
-	record: SourceItemUpsert,
+	payloadHash: string,
 	mappingProfileVersion: SourceIngestionBatch["mappingProfileVersion"],
 ) {
 	return (
 		!snapshot ||
-		snapshot.payloadHash !== sourceItemFingerprint(record) ||
+		snapshot.payloadHash !== payloadHash ||
 		snapshot.mappingProfileVersion !== mappingProfileVersion
 	);
 }
@@ -744,43 +765,61 @@ async function updateParents(
 	}
 }
 
-async function updateItemSourceLinkVersions(
+type SourceLinkState = Pick<typeof itemSourceLink.$inferSelect,
+	"remoteDeleted" | "remoteVersion" | "lastAcknowledgedRemoteVersion" | "dirtyFields">;
+
+// A pending local edit still needs its old baseline. Only the owning source can acknowledge a deletion.
+function acknowledgesVersion(link: SourceLinkState | undefined, remoteDeleted: boolean, ownsRecord: boolean) {
+	return !link?.dirtyFields.length && (!remoteDeleted || ownsRecord);
+}
+
+function sameLinkVersion(link: SourceLinkState | undefined, remoteVersion: string | null, remoteDeleted: boolean, acknowledged: boolean) {
+	return link?.remoteDeleted === remoteDeleted && link.remoteVersion === remoteVersion &&
+		(!acknowledged || link.lastAcknowledgedRemoteVersion === remoteVersion);
+}
+
+async function updateSourceLinkVersions(
 	transaction: Transaction,
-	sourceConnectionKey: string,
-	rows: Array<{
-		acknowledged: boolean;
-		itemKey: string;
-		remoteDeleted: boolean;
-		remoteVersion: string | null;
-	}>,
+	batch: SourceIngestionBatch,
 	updatedAt: Date,
+	input: {
+		keys: ReadonlyMap<string, string>;
+		links: ReadonlyMap<string, SourceLinkState>;
+		existing: ReadonlyMap<string, { sourceConnectionKey: string }>;
+	} & ({ kind: "item"; stale: ReadonlySet<string> } | { kind: "collection" }),
 ) {
-	for (const rowChunk of chunkValues(rows, RELATION_CHUNK_SIZE)) {
-		const values = sql.join(
-			rowChunk.map(
-				(row) =>
-					sql`(${row.itemKey}, ${row.remoteVersion}::varchar, ${row.remoteDeleted}::boolean, ${row.acknowledged}::boolean)`,
-			),
-			sql`, `,
-		);
+	const { sourceConnectionKey } = batch;
+	const records = input.kind === "item" ? batch.items : batch.collections;
+	const rows = records.flatMap((record) => {
+		const key = input.keys.get(record.sourceRecordKey);
+		if (!key) return [];
+		const link = input.links.get(key);
+		const remoteDeleted = record.operation === "delete";
+		const acknowledged = acknowledgesVersion(link, remoteDeleted, input.existing.get(key)?.sourceConnectionKey === sourceConnectionKey);
+		const remoteVersion = input.kind === "item" && input.stale.has(key) && link?.remoteVersion
+			? link.remoteVersion : record.remoteVersion;
+		// The locked item link only tracks changes. Its snapshot records each fetch. Collection
+		// links also use the last refresh time to choose a writeback destination.
+		if (input.kind === "item" && sameLinkVersion(link, remoteVersion, remoteDeleted, acknowledged)) return [];
+		return [{ key, remoteVersion, remoteDeleted, acknowledged }];
+	});
+	const table = input.kind === "item" ? itemSourceLink : collectionSourceLink;
+	const column = sql.identifier(input.kind === "item" ? "itemKey" : "collectionKey");
+	for (const chunk of chunkValues(rows, RELATION_CHUNK_SIZE)) {
 		await transaction.execute(sql`
-			UPDATE "itemSourceLink" AS link
-			SET
-				"remoteVersion" = incoming."remoteVersion",
-				"remoteDeleted" = incoming."remoteDeleted",
-				"lastAcknowledgedRemoteVersion" = CASE
-					WHEN incoming."acknowledged" THEN incoming."remoteVersion"
-					ELSE link."lastAcknowledgedRemoteVersion"
-				END,
+			update ${table} as link
+			set "remoteVersion" = incoming.version,
+				"remoteDeleted" = incoming.deleted,
+				"lastAcknowledgedRemoteVersion" = case when incoming.acknowledged
+					then incoming.version else link."lastAcknowledgedRemoteVersion" end,
 				"updatedAt" = ${updatedAt}
-			FROM (VALUES ${values}) AS incoming(
-				"itemKey",
-				"remoteVersion",
-				"remoteDeleted",
-				"acknowledged"
-			)
-			WHERE link."sourceConnectionKey" = ${sourceConnectionKey}
-				AND link."itemKey" = incoming."itemKey"
+			from unnest(
+				${sql.param(chunk.map((row) => row.key))}::varchar[],
+				${sql.param(chunk.map((row) => row.remoteVersion))}::varchar[],
+				${sql.param(chunk.map((row) => row.remoteDeleted))}::boolean[],
+				${sql.param(chunk.map((row) => row.acknowledged))}::boolean[]
+			) as incoming(key, version, deleted, acknowledged)
+			where link."sourceConnectionKey" = ${sourceConnectionKey} and link.${column} = incoming.key
 		`);
 	}
 }
@@ -834,47 +873,6 @@ async function ensureCollectionSourceLinks(
 				),
 			),
 		);
-}
-
-async function updateCollectionSourceLinkVersions(
-	transaction: Transaction,
-	sourceConnectionKey: string,
-	rows: Array<{
-		acknowledged: boolean;
-		collectionKey: string;
-		remoteDeleted: boolean;
-		remoteVersion: string | null;
-	}>,
-	updatedAt: Date,
-) {
-	for (const rowChunk of chunkValues(rows, RELATION_CHUNK_SIZE)) {
-		const values = sql.join(
-			rowChunk.map(
-				(row) =>
-					sql`(${row.collectionKey}, ${row.remoteVersion}::varchar, ${row.remoteDeleted}::boolean, ${row.acknowledged}::boolean)`,
-			),
-			sql`, `,
-		);
-		await transaction.execute(sql`
-			UPDATE "collectionSourceLink" AS link
-			SET
-				"remoteVersion" = incoming."remoteVersion",
-				"remoteDeleted" = incoming."remoteDeleted",
-				"lastAcknowledgedRemoteVersion" = CASE
-					WHEN incoming."acknowledged" THEN incoming."remoteVersion"
-					ELSE link."lastAcknowledgedRemoteVersion"
-				END,
-				"updatedAt" = ${updatedAt}
-			FROM (VALUES ${values}) AS incoming(
-				"collectionKey",
-				"remoteVersion",
-				"remoteDeleted",
-				"acknowledged"
-			)
-			WHERE link."sourceConnectionKey" = ${sourceConnectionKey}
-				AND link."collectionKey" = incoming."collectionKey"
-		`);
-	}
 }
 
 async function assertAcyclicItemParents(
@@ -977,6 +975,15 @@ export async function writeSourceIngestionBatch(db: Database, input: unknown) {
 	const collectionDeletes = batch.collections.filter(
 		(record) => record.operation === "delete",
 	);
+	// Hash each record once, before taking locks. A transaction retry can reuse the same hashes.
+	const itemHashes = new Map(batch.items.map((record) => [
+		record,
+		record.operation === "upsert" ? sourceItemFingerprint(record) : sourcePayloadHash(record.raw),
+	]));
+	const collectionHashes = new Map(batch.collections.map((record) => [
+		record,
+		record.operation === "upsert" ? sourceCollectionFingerprint(record) : sourcePayloadHash(record.raw),
+	]));
 	const normalizedItems = new Map(
 		itemUpserts.map((record) => [
 			record.sourceRecordKey,
@@ -1060,6 +1067,7 @@ export async function writeSourceIngestionBatch(db: Database, input: unknown) {
 			),
 		});
 		const { keys: itemKeys, joined: joinedItemKeys } = await reserveItemSourceLinks(transaction, {
+			openAlexWorks,
 			sourceConnectionKey: batch.sourceConnectionKey,
 			sourceRecordKeys: itemUpserts.map(
 				(record) => record.sourceRecordKey,
@@ -1167,7 +1175,13 @@ export async function writeSourceIngestionBatch(db: Database, input: unknown) {
 			batchItemKeys.length === 0
 				? []
 				: await transaction
-						.select()
+						.select({
+							itemKey: itemSourceLink.itemKey,
+							dirtyFields: itemSourceLink.dirtyFields,
+							remoteDeleted: itemSourceLink.remoteDeleted,
+							remoteVersion: itemSourceLink.remoteVersion,
+							lastAcknowledgedRemoteVersion: itemSourceLink.lastAcknowledgedRemoteVersion,
+						})
 						.from(itemSourceLink)
 						.where(
 							and(
@@ -1233,7 +1247,12 @@ export async function writeSourceIngestionBatch(db: Database, input: unknown) {
 			batchItemKeys.length === 0
 				? []
 				: await transaction
-						.select()
+						.select({
+							itemKey: sourceSnapshot.itemKey,
+							payloadHash: sourceSnapshot.payloadHash,
+							mappingProfileVersion: sourceSnapshot.mappingProfileVersion,
+							remoteVersion: sourceSnapshot.remoteVersion,
+						})
 						.from(sourceSnapshot)
 						.where(
 							and(
@@ -1251,7 +1270,12 @@ export async function writeSourceIngestionBatch(db: Database, input: unknown) {
 			allCollectionKeys.length === 0
 				? []
 				: await transaction
-						.select()
+						.select({
+							collectionKey: collectionSourceSnapshot.collectionKey,
+							payloadHash: collectionSourceSnapshot.payloadHash,
+							mappingProfileVersion: collectionSourceSnapshot.mappingProfileVersion,
+							remoteVersion: collectionSourceSnapshot.remoteVersion,
+						})
 						.from(collectionSourceSnapshot)
 						.where(
 							and(
@@ -1415,12 +1439,11 @@ export async function writeSourceIngestionBatch(db: Database, input: unknown) {
 					.get(key)
 					?.dirtyFields.includes("deleted");
 			}
-			const snapshot = snapshotByCollectionKey.get(key);
-			const sourceChanged =
-				!snapshot ||
-				snapshot.payloadHash !== sourceCollectionFingerprint(record) ||
-				snapshot.mappingProfileVersion !== batch.mappingProfileVersion;
-			if (!sourceChanged) return false;
+			if (!sourceSnapshotChanged(
+				snapshotByCollectionKey.get(key),
+				collectionHashes.get(record)!,
+				batch.mappingProfileVersion,
+			)) return false;
 			const state = effectiveCollectionStateByRecordKey.get(
 				record.sourceRecordKey,
 			)!;
@@ -1573,8 +1596,11 @@ export async function writeSourceIngestionBatch(db: Database, input: unknown) {
 
 		// Editorial overrides and source values exist only for OpenAlex; Zotero edits flow through writeback.
 		const overridesByItem = openAlexWorks ? await sourceOverridesByItem(transaction, batchItemKeys) : new Map<string, Record<string, unknown>>();
-		const previousSourceValues = openAlexWorks && batchItemKeys.length ? await transaction.select().from(itemSourceValue).where(inArray(itemSourceValue.itemKey, batchItemKeys)) : [];
-		const topicImportKeys = new Set(previousSourceValues.filter(row => row.importedTopics).map(row => row.itemKey));
+		const previousImports = openAlexWorks && batchItemKeys.length
+			? await transaction.select({ itemKey: itemSourceValue.itemKey }).from(itemSourceValue)
+				.where(and(inArray(itemSourceValue.itemKey, batchItemKeys), eq(itemSourceValue.importedTopics, true)))
+			: [];
+		const topicImportKeys = new Set(previousImports.map(row => row.itemKey));
 		const importedTopicRows = new Map<string, ReturnType<typeof importedTopics>>();
 		for (const record of itemUpserts) {
 			const key = itemKeys.get(record.sourceRecordKey)!;
@@ -1673,8 +1699,7 @@ export async function writeSourceIngestionBatch(db: Database, input: unknown) {
 					payload: {...sourceItem, tags: normalized.tags, collections: effectiveItemStateByRecordKey.get(record.sourceRecordKey)!.sourceCollections,
 						parentItem: parentItemKeys.get(record.sourceRecordKey) ?? null},
 					remoteVersion: record.remoteVersion, fetchedAt: batch.fetchedAt, importedTopics: topicImportKeys.has(key)},
-				topics: importedTopicRows.get(key)?.map(topic => ({...topic, itemKey: key,
-					sourceConnectionKey: batch.sourceConnectionKey, sourceVersion: record.remoteVersion, fetchedAt: batch.fetchedAt})),
+				topics: importedTopicRows.get(key),
 			};
 		});
 		const unpublished = (key: string) => keptUnpublished(existingItemByKey.get(key), overridesByItem.get(key)?.deleted);
@@ -1690,7 +1715,7 @@ export async function writeSourceIngestionBatch(db: Database, input: unknown) {
 			}
 			const sourceChanged = sourceSnapshotChanged(
 				snapshotByItemKey.get(key),
-				record,
+				itemHashes.get(record)!,
 				batch.mappingProfileVersion,
 			);
 			const publicationChanged = managedPublicationChanged(
@@ -2299,7 +2324,7 @@ export async function writeSourceIngestionBatch(db: Database, input: unknown) {
 		if (aliasRows.length > 0) {
 			const aliasKeys = aliasRows.map((row) => row.aliasKey);
 			const existingAliases = await transaction
-				.select()
+				.select({ aliasKey: sourceRecordAlias.aliasKey, itemKey: sourceRecordAlias.itemKey })
 				.from(sourceRecordAlias)
 				.where(
 					and(
@@ -2313,13 +2338,12 @@ export async function writeSourceIngestionBatch(db: Database, input: unknown) {
 			const expectedByAlias = new Map(
 				aliasRows.map((row) => [row.aliasKey, row.itemKey]),
 			);
-			const conflict = existingAliases.find(
-				(row) => expectedByAlias.get(row.aliasKey) !== row.itemKey,
-			);
-			if (conflict) {
-				throw new SourceAliasConflictError(conflict.aliasKey);
+			for (const row of existingAliases) {
+				if (expectedByAlias.get(row.aliasKey) !== row.itemKey) throw new SourceAliasConflictError(row.aliasKey);
+				expectedByAlias.delete(row.aliasKey);
 			}
-			await insertInChunks(aliasRows, RELATION_CHUNK_SIZE, (rowChunk) =>
+			const newAliases = aliasRows.filter((row) => expectedByAlias.has(row.aliasKey));
+			await insertInChunks(newAliases, RELATION_CHUNK_SIZE, (rowChunk) =>
 				transaction
 					.insert(sourceRecordAlias)
 					.values(rowChunk)
@@ -2330,19 +2354,12 @@ export async function writeSourceIngestionBatch(db: Database, input: unknown) {
 		const collectionSnapshotRows = batch.collections.flatMap((record) => {
 			const collectionKey = collectionKeys.get(record.sourceRecordKey);
 			if (!collectionKey) return [];
-			const expectedHash =
-				record.operation === "upsert"
-					? sourceCollectionFingerprint(record)
-					: sourcePayloadHash(record.raw);
+			const expectedHash = collectionHashes.get(record)!;
 			const existingSnapshot = snapshotByCollectionKey.get(collectionKey);
 			if (
-				existingSnapshot?.payloadHash === expectedHash &&
-				existingSnapshot.remoteVersion === record.remoteVersion &&
-				existingSnapshot.mappingProfileVersion ===
-					batch.mappingProfileVersion
-			) {
-				return [];
-			}
+				existingSnapshot?.remoteVersion === record.remoteVersion &&
+				!sourceSnapshotChanged(existingSnapshot, expectedHash, batch.mappingProfileVersion)
+			) return [];
 			return [
 				{
 					collectionKey,
@@ -2417,19 +2434,12 @@ export async function writeSourceIngestionBatch(db: Database, input: unknown) {
 			const itemKey = itemKeys.get(record.sourceRecordKey);
 			if (!itemKey) return [];
 			if (staleItemKeys.has(itemKey) && snapshotByItemKey.has(itemKey)) return [];
-			const expectedHash =
-				record.operation === "upsert"
-					? sourceItemFingerprint(record)
-					: sourcePayloadHash(record.raw);
+			const expectedHash = itemHashes.get(record)!;
 			const existingSnapshot = snapshotByItemKey.get(itemKey);
 			if (
-				existingSnapshot?.payloadHash === expectedHash &&
-				existingSnapshot.remoteVersion === record.remoteVersion &&
-				existingSnapshot.mappingProfileVersion ===
-					batch.mappingProfileVersion
-			) {
-				return [];
-			}
+				existingSnapshot?.remoteVersion === record.remoteVersion &&
+				!sourceSnapshotChanged(existingSnapshot, expectedHash, batch.mappingProfileVersion)
+			) return [];
 			return [
 				{
 					itemKey,
@@ -2491,31 +2501,9 @@ export async function writeSourceIngestionBatch(db: Database, input: unknown) {
 						),
 					),
 		);
-		await updateItemSourceLinkVersions(
-			transaction,
-			batch.sourceConnectionKey,
-			batch.items.flatMap((record) => {
-				const itemKey = itemKeys.get(record.sourceRecordKey);
-				if (!itemKey) return [];
-				const link = sourceLinkByItemKey.get(itemKey);
-				const existing = existingItemByKey.get(itemKey);
-				const remoteDeleted = record.operation === "delete";
-				const acknowledged =
-					(link?.dirtyFields.length ?? 0) === 0 &&
-					(!remoteDeleted ||
-						existing?.sourceConnectionKey ===
-							batch.sourceConnectionKey);
-				return [
-					{
-						acknowledged,
-						itemKey,
-						remoteDeleted,
-						remoteVersion: staleItemKeys.has(itemKey) && link?.remoteVersion ? link.remoteVersion : record.remoteVersion,
-					},
-				];
-			}),
-			now,
-		);
+		await updateSourceLinkVersions(transaction, batch, now, {
+			kind: "item", keys: itemKeys, links: sourceLinkByItemKey, existing: existingItemByKey, stale: staleItemKeys,
+		});
 		// After the links too: a withdrawn or returning link decides whether its copy counts.
 		const openAccessAfter = await readOpenAccess(transaction, batchItemKeys);
 		const openAccessChangedItemKeys = batchItemKeys.filter(
@@ -2530,38 +2518,9 @@ export async function writeSourceIngestionBatch(db: Database, input: unknown) {
 			const heldBefore = !joinedItemKeys.has(itemKey) && Boolean(link && !link.remoteDeleted);
 			return heldBefore === (record.operation !== "delete") ? [] : [itemKey];
 		});
-		await updateCollectionSourceLinkVersions(
-			transaction,
-			batch.sourceConnectionKey,
-			batch.collections.flatMap((record) => {
-				const collectionKey = collectionKeys.get(
-					record.sourceRecordKey,
-				);
-				const link = collectionKey
-					? sourceLinkByCollectionKey.get(collectionKey)
-					: undefined;
-				const existing = collectionKey
-					? existingCollectionByKey.get(collectionKey)
-					: undefined;
-				const remoteDeleted = record.operation === "delete";
-				const acknowledged =
-					(link?.dirtyFields.length ?? 0) === 0 &&
-					(!remoteDeleted ||
-						existing?.sourceConnectionKey ===
-							batch.sourceConnectionKey);
-				return collectionKey
-					? [
-							{
-								acknowledged,
-								collectionKey,
-								remoteDeleted,
-								remoteVersion: record.remoteVersion,
-							},
-						]
-					: [];
-			}),
-			now,
-		);
+		await updateSourceLinkVersions(transaction, batch, now, {
+			kind: "collection", keys: collectionKeys, links: sourceLinkByCollectionKey, existing: existingCollectionByKey,
+		});
 		// After the source links record what the source deleted. A batch that leaves work pending is not the last one.
 		const pending = (batch.nextCursor as { pending?: unknown }).pending;
 		if (connection.provider === "zotero" && !pending) {
