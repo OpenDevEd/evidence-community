@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getItemRaw } from "../../route";
+import { readPublicDownload } from "@/lib/public-item-files";
 import { PDFDocument } from "pdf-lib";
 import { fetchPublicFile } from "@/lib/public-fetch";
 import { getLibraryConfig } from "@/config/library-config/server";
@@ -32,7 +33,9 @@ export async function GET(
 	const { key: itemKey, attachmentKey } = await props.params;
 
 	const config = await getLibraryConfig();
-	const result = await getItemRaw(itemKey, config);
+	const result = await getItemRaw(itemKey, config, (database) =>
+		readPublicDownload(database, itemKey, attachmentKey, config),
+	);
 
 	if (!result.item) {
 		return NextResponse.json(

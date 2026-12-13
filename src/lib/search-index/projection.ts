@@ -37,7 +37,7 @@ import { readOpenAccess } from "./open-access";
 import { readItemSources } from "./item-sources";
 import { getPublicItemLinksForKeys } from "@/lib/links/item-links";
 import { filterPublicAttachments, filesHiddenFor, heldPdf, ownOpenAccess, shownFile } from "@/lib/attachment-visibility";
-import { hasAnyTag, publicTagRules } from "@/lib/tags";
+import { hasAnyTag, publicRecordTagRules } from "@/lib/tags";
 import { isVisiblePdfAttachment } from "@/lib/attachment-visibility";
 import { PDF_PRESENCE_ATTRIBUTE, SOURCES_FIELD } from "@/lib/search-filter-constants";
 import type { Item } from "@/app/api/item/types";
@@ -669,9 +669,9 @@ export async function projectPublicItems(
 
 /** A search document as readers get it: null when it is hidden, and without attachments they can't see. */
 export function publicItemFrom(document: Pick<ItemSearchDocument, "tags">, config: LibraryServerConfig): Item | null {
-	if (hasAnyTag(document.tags, config.content.tags.hidden)) return null;
+	const rules = publicRecordTagRules(config, document.tags);
+	if (!rules) return null;
 	const result = document as unknown as Item;
-	const rules = publicTagRules(config);
 	// Read before the files readers can't have are taken out.
 	result.heldPdf = heldPdf(result, rules);
 	result.attachmentsData = filterPublicAttachments(result, rules);

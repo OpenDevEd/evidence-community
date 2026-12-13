@@ -1,37 +1,15 @@
 import type { LibraryServerConfig } from "@/config/library-config/schema";
 import { readPublicDois } from "@/lib/publication/public-identifiers";
 import { matchesItemKeys } from "@/db/record-queries";
-import { publicItemVisibility, publicParentVisibility } from "@/lib/public-item-visibility";
-import { and, eq, isNotNull, isNull, sql } from "drizzle-orm";
-import { alias } from "drizzle-orm/pg-core";
+import { cardFiles, type CardFile } from "@/lib/public-item-files";
+import { publicParentVisibility } from "@/lib/public-item-visibility";
+import { and } from "drizzle-orm";
 import type { Database } from "@/db/database-schema";
 import { item } from "@/db/schema/tables/item";
-import { itemTags } from "@/lib/item-tags";
 import { publicFrontPdf } from "@/lib/attachment-visibility";
 import { publicTagRules } from "@/lib/tags";
 
 type Reader = Pick<Database, "select">;
-type CardFile = "cover" | "pdf";
-
-/** Read just the candidate files in the parent's snapshot. Keep the list in key
- * order so the public page and its card choose the same front PDF. */
-function cardFiles(database: Reader, hiddenTags: readonly string[], file: CardFile) {
-	const child = alias(item, "cardFile");
-	const files = database.select({
-		key: child.key, deleted: child.deleted, itemType: child.itemType, contentType: child.contentType,
-		linkMode: child.linkMode, url: child.url, PDFCoverPageImage: child.PDFCoverPageImage,
-		PDFCoverPageWidth: child.PDFCoverPageWidth, PDFCoverPageHeight: child.PDFCoverPageHeight,
-		tags: itemTags(child.key),
-	}).from(child).where(and(
-		eq(child.parentItem, item.key),
-		file === "pdf" ? and(isNull(item.parentItem), eq(sql`lower(${child.contentType})`, "application/pdf")) :
-			and(isNull(item.PDFCoverPageImage), isNotNull(child.PDFCoverPageImage), publicItemVisibility(database, hiddenTags, child)),
-	));
-	return {
-		sourceConnectionKey: item.sourceConnectionKey, licence: item.licence, fileAccess: item.fileAccess,
-		attachmentsData: sql<Awaited<typeof files> | null>`(select json_agg(f order by f."key") from (${files}) f)`,
-	};
-}
 
 /** Home shelves only need a first page. Skip citation data and provider lookups. */
 export async function getPublicItemCovers(database: Reader, keys: readonly string[], config: LibraryServerConfig): Promise<Record<string, string>> {

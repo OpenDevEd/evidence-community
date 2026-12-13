@@ -1,6 +1,6 @@
 import { setTimeout as delay } from "node:timers/promises";
 
-import { and, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 
 import type { LibraryServerConfig } from "@/config/library-config/schema";
 import type { Database } from "@/db/database-schema";
@@ -8,7 +8,7 @@ import { item } from "@/db/schema/tables/item";
 import { itemOpenAccessLookup } from "@/db/schema/tables/itemOpenAccessLookup";
 import { chunkValues } from "@/lib/chunk-values";
 import { matchesItemKeys } from "@/db/record-queries";
-import { publicParentVisibility } from "@/lib/public-item-visibility";
+import { projectedParentVisibility } from "@/lib/public-item-visibility";
 import { readPublicDois } from "@/lib/publication/public-identifiers";
 import { enqueueItemSearchReprojections } from "@/lib/publication/queue";
 import { hasCurrentOpenAlexWork } from "@/lib/search-index/open-access";
@@ -70,7 +70,7 @@ function shownDois(database: Database, keys: string[], config: LibraryServerConf
 	return database.transaction(async tx => {
 		const records = await tx.select({ key: item.key, DOI: item.DOI, extra: item.extra })
 			.from(item)
-			.where(and(matchesItemKeys(item.key, keys), isNull(item.parentItem), publicParentVisibility(tx, hidden)))
+			.where(and(matchesItemKeys(item.key, keys), projectedParentVisibility(tx, hidden)))
 			.prepare(`lookup_dois_${hidden.length}`).execute();
 		return readPublicDois(tx, records, config.services.publication, hidden);
 	}, { isolationLevel: "repeatable read", accessMode: "read only" });
