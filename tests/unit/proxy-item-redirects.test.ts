@@ -34,6 +34,25 @@ it("sends an old record key to the record's current key, keeping the rest of the
 	expect(mocks.readItemRedirect).toHaveBeenCalledWith(expect.anything(), "OLDKEY01");
 });
 
+it("looks up a record once across the public request and its internal locale rewrite", async () => {
+	mocks.readItemRedirect.mockResolvedValue(null);
+	await proxy(new NextRequest("http://localhost/lib/CURRENT1"));
+	await proxy(new NextRequest("http://localhost/en-GB/lib/CURRENT1", {
+		headers: { "x-next-intl-locale": "en-GB" },
+	}));
+	expect(mocks.readItemRedirect).toHaveBeenCalledExactlyOnceWith(expect.anything(), "CURRENT1");
+});
+
+it.each([
+	{ prefix: "/en-GB", headers: undefined },
+	{ prefix: "", headers: { "x-next-intl-locale": "en-GB" } },
+])("checks a direct $prefix/lib link and keeps the query when a record moved", async ({ prefix, headers }) => {
+	mocks.readItemRedirect.mockResolvedValue("NEWKEY01");
+	const response = await proxy(new NextRequest(`http://localhost${prefix}/lib/OLDKEY01?from=profile`, { headers }));
+	expect(response.status).toBe(301);
+	expect(response.headers.get("location")).toBe("http://localhost/lib/NEWKEY01?from=profile");
+});
+
 it("shows the record under the key asked for when the lookup finds nothing or fails", async () => {
 	mocks.readItemRedirect.mockResolvedValueOnce(null);
 	expect((await proxy(new NextRequest("http://localhost/lib/OLDKEY01"))).status).not.toBe(301);

@@ -3,7 +3,6 @@
 import { HugeiconsIcon } from "@/components/icons/Hugeicon";
 import { Add01Icon, BookOpen01Icon, LinkSquare01Icon } from "@hugeicons/core-free-icons";
 import { CoverImage } from "@/components/features/items/CoverImage";
-import Link from "next/link";
 import { useFormatter, useTranslations } from "next-intl";
 import {
 	createContext,
@@ -396,7 +395,7 @@ function PublicationStrip({
 }) {
 	return (
 		<div className="mt-3 border-t border-black/[0.06] pt-2.5 dark:border-white/[0.08]">
-			<Link
+			<a
 				href={`/lib/${itemKey}`}
 				target="_blank"
 				rel="noopener noreferrer"
@@ -413,7 +412,7 @@ function PublicationStrip({
 						</span>
 					)}
 				</span>
-			</Link>
+			</a>
 		</div>
 	);
 }
@@ -462,7 +461,7 @@ export function PublicationLinkPreview({
 	return (
 		<div className="relative p-3">
 			{/* The whole card opens the publication in a new tab. The copy button stays a control of its own, above the link. */}
-			<Link
+			<a
 				href={href}
 				target="_blank"
 				rel="noopener noreferrer"
@@ -525,7 +524,7 @@ export function PublicationLink({
 			) : null}
 			<InlineCitationCard open={open} onOpenChange={setOpen}>
 				<InlineCitationCardTrigger>
-					<Link
+					<a
 						href={href}
 						target="_blank"
 						rel="noopener noreferrer"
@@ -541,7 +540,7 @@ export function PublicationLink({
 						<span className="underline decoration-inherit">
 							{children}
 						</span>
-					</Link>
+					</a>
 				</InlineCitationCardTrigger>
 				<InlineCitationCardBody className="w-96 max-w-[calc(100vw-1.5rem)]">
 					<InlineCitationSource>

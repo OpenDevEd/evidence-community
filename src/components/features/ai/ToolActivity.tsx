@@ -4,7 +4,6 @@ import { useTranslations } from "next-intl";
 import { HugeiconsIcon } from "@/components/icons/Hugeicon";
 import { FilterIcon, Pdf01Icon, Search01Icon, Wrench01Icon } from "@hugeicons/core-free-icons";
 
-import Link from "next/link";
 import { Tool, ToolContent, ToolHeader } from "@/components/ai-elements/Tool";
 import {
 	toolActivitySummary,
@@ -72,7 +71,7 @@ function PublicationDetails({ part }: { part: ResearchToolPart }) {
 			{summary.items.length > 0 && (
 				<div className="flex flex-wrap gap-x-3 gap-y-1">
 					{summary.items.map((itemKey) => (
-						<Link
+						<a
 							key={itemKey}
 							href={`/lib/${itemKey}`}
 							target="_blank"
@@ -80,7 +79,7 @@ function PublicationDetails({ part }: { part: ResearchToolPart }) {
 							className="text-xs font-medium text-black/55 underline decoration-black/15 underline-offset-4 transition-colors hover:text-accent hover:decoration-accent/40 dark:text-white/55 dark:decoration-white/15"
 						>
 							{itemKey}
-						</Link>
+						</a>
 					))}
 				</div>
 			)}

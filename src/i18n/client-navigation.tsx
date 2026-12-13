@@ -33,7 +33,8 @@ function destination<T extends { pathname?: string | null }>(href: string | T, s
 export function Link({ href, ...props }: ComponentProps<ReturnType<typeof navigationFor>["Link"]>) {
 	const { localization, features } = useLibraryConfig();
 	const RuntimeLink = navigationFor(localization.defaultLocale).Link;
-	return <RuntimeLink {...props} href={destination(href, libraryStartPath(features))} />;
+	// Next stores prefetched pages in this tab. A new tab has its own router.
+	return <RuntimeLink {...props} prefetch={props.target === "_blank" ? false : props.prefetch} href={destination(href, libraryStartPath(features))} />;
 }
 
 export function useRouter() {

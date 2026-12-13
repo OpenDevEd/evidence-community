@@ -465,7 +465,11 @@ export default async function proxy(request: NextRequest) {
 		return NextResponse.rewrite(url);
 	}
 
-	// Check for redirections for item keys in URLs like /lib/{key}
+	// Next can run this proxy twice for the default language. The public
+	// request already checked the key before next-intl rewrote its path.
+	const isInternalLocaleRewrite =
+		request.headers.has("x-next-intl-locale") &&
+		request.nextUrl.pathname !== unlocalizedPathname;
 	const libItemMatch = request.nextUrl.pathname.match(/\/lib\/([^\/]+)(.*)/);
 	if (libItemMatch) {
 		const key = libItemMatch[1];
@@ -478,7 +482,7 @@ export default async function proxy(request: NextRequest) {
 		if (isLikelyZoteroKey(resolvedKey)) {
 			let finalKey = resolvedKey;
 
-			if (libraryConfig.generation.redirects) {
+			if (libraryConfig.generation.redirects && !isInternalLocaleRewrite) {
 				try {
 					const redirect = await readItemRedirect(libraryConfig, resolvedKey);
 					if (redirect && redirect !== resolvedKey) {
@@ -575,18 +579,11 @@ export default async function proxy(request: NextRequest) {
 		return notFoundPageRedirect;
 	}
 
-	const hasLocaleRewriteHeader = request.headers.has("x-next-intl-locale");
-	const isInternalLocaleRewrite =
-		hasLocaleRewriteHeader &&
-		getPlatformPathLocale(request.nextUrl.pathname) !== null;
 	const response = createMiddleware({
 		locales: getOrderedRuntimeLocales(libraryConfig.localization),
 		defaultLocale: libraryConfig.localization.defaultLocale,
 		localeDetection: libraryConfig.localization.detectLocale,
-		// Next.js can pass an internal next-intl rewrite through the proxy a
-		// second time. Preserve the already-resolved locale on that internal
-		// request instead of canonicalizing it back to the public unprefixed
-		// URL and creating a redirect loop.
+		// Keep the internal path to avoid a loop back to the unprefixed URL.
 		localePrefix: isInternalLocaleRewrite ? "always" : "as-needed",
 		localeCookie: RUNTIME_LOCALE_COOKIE,
 		alternateLinks: false,
