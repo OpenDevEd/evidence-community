@@ -1,4 +1,4 @@
-import { sql, type AnyColumn } from "drizzle-orm";
+import { sql, type AnyColumn, type Placeholder } from "drizzle-orm";
 
 /** UPDATE ... FROM must never have two competing changes for the same row. */
 export function uniqueRecordKeys(keys: string[]) {
@@ -8,13 +8,15 @@ export function uniqueRecordKeys(keys: string[]) {
 	return keys;
 }
 
+type RecordKeys = readonly string[] | Placeholder;
+
 /** Send any number of local keys or source record keys as one query parameter. */
-export function recordKeyArray(keys: readonly string[]) {
+export function recordKeyArray(keys: RecordKeys) {
 	return sql`${sql.param(keys)}::varchar[]`;
 }
 
 /** One array parameter keeps prepared reads stable for any batch of record keys. */
-export function matchesItemKeys(column: AnyColumn, keys: readonly string[]) {
+export function matchesItemKeys(column: AnyColumn, keys: RecordKeys) {
 	return sql`${column} = any(${recordKeyArray(keys)})`;
 }
 

@@ -1,4 +1,4 @@
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { institutionNameKey } from "@/config/library-config/institutions";
 import type { LibraryServerConfig } from "@/config/library-config/schema";
 import type { Database } from "@/db/database-schema";
@@ -46,18 +46,6 @@ export async function loadPublicationRecordExtras(
 ): Promise<PublicationRecordExtras> {
 	const record = snapshot.record;
 	if (!record) return { links: [], topicNames: [], countries: [], institutions: {}, formats: [] };
-	// The records this one cites, and the ones related to it whichever way the link was made: related is both ways.
-	const outgoing = await database
-		.select({ kind: itemLink.kind, key: itemLink.toKey, DOI: item.DOI, extra: item.extra })
-		.from(itemLink)
-		.innerJoin(item, eq(item.key, itemLink.toKey))
-		.where(and(eq(itemLink.fromKey, record.key), inArray(itemLink.kind, ["cites", "related"])));
-	const incoming = await database
-		.select({ kind: itemLink.kind, key: itemLink.fromKey, DOI: item.DOI, extra: item.extra })
-		.from(itemLink)
-		.innerJoin(item, eq(item.key, itemLink.fromKey))
-		.where(and(eq(itemLink.toKey, record.key), eq(itemLink.kind, "related")));
-	const links = [...outgoing, ...incoming].filter((link, index, all) => all.findIndex((other) => other.kind === link.kind && other.key === link.key) === index);
 	const reading = record.studyType ? null : await readStudyReading(database, record.key);
 	// Topics are named by the catalog the library reads them from.
 	const topicNames =
@@ -67,7 +55,7 @@ export async function loadPublicationRecordExtras(
 	const pdf = snapshot.files.find((file) => file.contentType === "application/pdf");
 	return {
 		// A linked record's DOI wherever it keeps one: its DOI field, its Extra, or an attachment tagged as its DOI.
-		links: await linkedDois(database, links, config),
+		links: await linkedDois(database, record.key, config),
 		topicNames: [...new Set(topicNames)].sort(),
 		...((record.studyType ?? reading?.type) ? { studyType: (record.studyType ?? reading?.type)! } : {}),
 		countries: resolveCountryFocus({ title: record.title, abstractNote: record.abstractNote, countryFocus: record.countryFocus }),
@@ -77,17 +65,27 @@ export async function loadPublicationRecordExtras(
 	};
 }
 
-/**
- * Each linked record with the DOI its public page shows (`resolvePublicDoi`): its own, one an attachment tagged as its
- * DOI holds, or the one its Crossref or Zenodo registration confirmed.
- */
-async function linkedDois(
-	database: Database,
-	links: readonly { kind: "cites" | "related"; key: string; DOI: string | null; extra: string | null }[],
-	config: PublicationExtrasConfig,
-): Promise<PublicationRecordExtras["links"]> {
-	const dois = await readPublicDois(database, links, config.services.publication, config.content?.tags.hidden ?? []);
-	return links.map(({ key, kind }) => ({ kind, key, doi: dois.get(key)!.DOI }));
+/** Include related records in both directions. A linked DOI follows the public page's rules. */
+async function linkedDois(database: Database, key: string, config: PublicationExtrasConfig) {
+	const fields = {
+		kind: itemLink.kind, key: item.key, DOI: item.DOI, extra: item.extra,
+	};
+	const outgoing = database.select({ ...fields, outward: sql<boolean>`true` }).from(itemLink).innerJoin(item, eq(item.key, itemLink.toKey))
+		.where(and(eq(itemLink.fromKey, key), inArray(itemLink.kind, ["cites", "related"])));
+	const incoming = database.select({ ...fields, outward: sql<boolean>`false` }).from(itemLink).innerJoin(item, eq(item.key, itemLink.fromKey))
+		.where(and(eq(itemLink.toKey, key), eq(itemLink.kind, "related")));
+	// PostgreSQL can interleave the two branches. Preserve outgoing links first.
+	const links = await outgoing.unionAll(incoming);
+	const { out = [], back = [] } = Object.groupBy(links, link => link.outward ? "out" : "back");
+	const seen = new Set<string>();
+	const unique = [...out, ...back].filter(link => {
+		const id = `${link.kind}:${link.key}`;
+		if (seen.has(id)) return false;
+		seen.add(id);
+		return true;
+	});
+	const dois = await readPublicDois(database, unique, config);
+	return unique.map(({ key, kind }) => ({ kind, key, doi: dois.get(key)!.DOI }));
 }
 
 type NamedInstitution = { key: string; id?: string; country?: string };

@@ -454,6 +454,13 @@ it("uses current registered identifiers across public records, citations, cards 
 			for (const [environment, recordId, expected] of [["sandbox", "700002", doi], ["production", "900002", "10.5281/zenodo.900002"]] as const) {
 				selected.services.publication.zenodo.environment = environment;
 				expect((await getPublicItemCard(tx, "ZENDAAAA", selected))?.DOI).toBe(expected);
+				// Alternate single and batch reads on one connection while the provider changes.
+				const cards = await getPublicItemCards(tx, ["ZENDAAAA", "RESERVAA"], selected);
+				expect(Object.fromEntries(cards.map(card => [card.key, card.DOI]))).toEqual({ ZENDAAAA: expected, RESERVAA: null });
+				const [one] = await readCitationRecordsByKeys(selected, ["ZENDAAAA"]);
+				const [first] = await readCitationRecordsByKeys(selected, ["ZENDAAAA", "RESERVAA"]);
+				expect(one).toEqual(first);
+				expect(one.DOI).toBe(expected);
 				const ids = await readPublicIdentifiers(tx, [{ key: "ZENDAAAA" }], selected.services.publication);
 				expect(ids.get("ZENDAAAA")?.zenodo?.recordId).toBe(recordId);
 			}

@@ -1,5 +1,5 @@
 import type { LibraryServerConfig } from "@/config/library-config/schema";
-import { readPublicDois } from "@/lib/publication/public-identifiers";
+import { publicRecordReader } from "@/lib/publication/public-identifiers";
 import { matchesItemKeys } from "@/db/record-queries";
 import { cardFiles, type CardFile } from "@/lib/public-item-files";
 import { publicParentVisibility } from "@/lib/public-item-visibility";
@@ -25,6 +25,18 @@ export async function getPublicItemCovers(database: Reader, keys: readonly strin
 	}));
 }
 
+function cardReader(file: CardFile) {
+	return publicRecordReader(`card_files_${file}`, "doi", (database, hidden) => ({
+		topics: item.topics, revision: item.revision, title: item.title, itemType: item.itemType,
+		creators: item.creators, date: item.date, DOI: item.DOI, extra: item.extra, abstractNote: item.abstractNote,
+		PDFCoverPageImage: item.PDFCoverPageImage, PDFCoverPageWidth: item.PDFCoverPageWidth,
+		PDFCoverPageHeight: item.PDFCoverPageHeight, numPages: item.numPages,
+		...cardFiles(database, hidden, file),
+	}));
+}
+
+const cards = { pdf: cardReader("pdf"), cover: cardReader("cover") };
+
 /** Public card metadata in one batch. Drafts and PDF text never leave this read. */
 export async function getPublicItemCards(
 	database: Reader,
@@ -34,16 +46,9 @@ export async function getPublicItemCards(
 ) {
 	if (!keys.length) return [];
 	const rules = publicTagRules(config);
-	const records = await database.select({
-		key: item.key, topics: item.topics, revision: item.revision, title: item.title, itemType: item.itemType,
-		creators: item.creators, date: item.date, DOI: item.DOI, extra: item.extra, abstractNote: item.abstractNote,
-		PDFCoverPageImage: item.PDFCoverPageImage, PDFCoverPageWidth: item.PDFCoverPageWidth,
-		PDFCoverPageHeight: item.PDFCoverPageHeight, numPages: item.numPages,
-		...cardFiles(database, rules.hidden, file),
-	}).from(item).where(and(matchesItemKeys(item.key, keys), publicParentVisibility(database, rules.hidden))).prepare(`card_files_${file}_${rules.hidden.length}`).execute();
-	if (!records.length) return [];
-	const dois = await readPublicDois(database, records, config.services.publication, rules.hidden);
-	return records.map(({ extra: _extra, sourceConnectionKey, licence, fileAccess, attachmentsData, ...card }) => {
+	const records = await cards[file](database, keys, config);
+	return records.map(row => {
+		const { extra: _extra, publicationIdentifiers: _identifiers, sourceConnectionKey, licence, fileAccess, attachmentsData, ...card } = row;
 		const pdf = publicFrontPdf({ sourceConnectionKey, licence, fileAccess, attachmentsData }, rules);
 		return {
 			...card,
@@ -54,7 +59,6 @@ export async function getPublicItemCards(
 				PDFCoverPageWidth: pdf.PDFCoverPageWidth,
 				PDFCoverPageHeight: pdf.PDFCoverPageHeight,
 			}),
-			DOI: dois.get(card.key)!.DOI,
 		};
 	});
 }

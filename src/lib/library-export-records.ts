@@ -1,20 +1,19 @@
 import { CITATION_RECORD_COLUMNS } from "@/lib/citation-record-columns";
 import { passesPublicationFilters, publicParentVisibility } from "@/lib/public-item-visibility";
-import { readPublicDois } from "@/lib/publication/public-identifiers";
+import { publicRecordReader } from "@/lib/publication/public-identifiers";
 import {
 	and,
 	asc,
 	count,
 	max,
 	desc,
-	inArray,
 	sql,
 } from "drizzle-orm";
 
 import { getDatabaseForConfig, type Database } from "@/db";
 import { item, sitemapCandidate } from "@/db/schema/tables/item";
 import { communityAddedAt, publicationReceipt } from "@/db/item-columns";
-import { readItemTags } from "@/lib/item-tags";
+import { itemTags } from "@/lib/item-tags";
 import type { LibraryServerConfig } from "@/config/library-config/schema";
 import type { Item } from "@/app/api/item/types";
 
@@ -30,25 +29,8 @@ const FEED_RECORD_COLUMNS = [
 	"updatedAt",
 ] as const satisfies readonly (typeof CITATION_RECORD_COLUMNS)[number][];
 
-function selectionFor(columns: readonly string[]) {
-	return Object.fromEntries(
-		columns.map((column) => [
-			column,
-			item[column as keyof typeof item] as never,
-		]),
-	);
-}
-
-/**
- * Records a visitor is allowed to see: live, not a note, attachment or
- * annotation, and not carrying one of the library's hidden tags. Tag matching
- * ignores letter case, the same as `hasAnyTag` in the rest of the runtime.
- */
-export function publicRecordCondition(
-	database: Pick<Database, "select">,
-	config: LibraryServerConfig,
-) {
-	return publicParentVisibility(database, config.content.tags.hidden);
+function selectionFor<K extends keyof typeof item.$inferSelect>(columns: readonly K[]) {
+	return Object.fromEntries(columns.map(column => [column, item[column]])) as Pick<typeof item, K>;
 }
 
 /** Capture the whole-library selection in one database snapshot, in key order, from `offset` on. */
@@ -61,7 +43,7 @@ export function buildPublicLibraryKeysQuery(
 	return database
 		.select({ key: item.key })
 		.from(item)
-		.where(publicRecordCondition(database, config))
+		.where(publicParentVisibility(database, config.content.tags.hidden))
 		.orderBy(asc(item.key))
 		.limit(limit)
 		.offset(offset);
@@ -119,7 +101,7 @@ export function buildNewestRecordsQuery(
 		.select(selectionFor(FEED_RECORD_COLUMNS))
 		.from(item)
 		.leftJoin(...publicationReceipt)
-		.where(publicRecordCondition(database, config))
+		.where(publicParentVisibility(database, config.content.tags.hidden))
 		.orderBy(desc(communityAddedAt), desc(item.key))
 		.limit(limit);
 }
@@ -130,33 +112,18 @@ export async function readPublicLibraryKeys(config: LibraryServerConfig, limit: 
 	return (await buildPublicLibraryKeysQuery(database, config, limit)).map(row => row.key);
 }
 
+const citationRecords = publicRecordReader("citation_record", "summary", () => ({
+	...selectionFor(CITATION_RECORD_COLUMNS),
+	tags: itemTags(item.key),
+}));
+
 /** The held order comes from the selection; bibliographic fields and visibility come from PostgreSQL. */
 export async function readCitationRecordsByKeys(config: LibraryServerConfig, keys: string[]): Promise<Item[]> {
 	if (!keys.length) return [];
 	const database = await getDatabaseForConfig(config);
-	const records = await database.select(selectionFor(CITATION_RECORD_COLUMNS)).from(item)
-		.where(and(publicRecordCondition(database, config), inArray(item.key, keys)));
-	const hydrated = await hydrateCitationRecords(database, config, records);
-	const byKey = new Map(hydrated.map(record => [record.key, record]));
+	const records = await citationRecords(database, keys, config);
+	const byKey = new Map(records.map(record => [record.key, record as Item]));
 	return keys.flatMap(key => byKey.has(key) ? [byKey.get(key)!] : []);
-}
-
-async function hydrateCitationRecords(
-	database: Database,
-	config: LibraryServerConfig,
-	records: Record<string, unknown>[],
-): Promise<Item[]> {
-
-	const keyed = records.map(record => ({ ...record, key: String(record.key) }));
-	const [tags, dois] = await Promise.all([
-		readItemTags(database, keyed.map(record => record.key)),
-		readPublicDois(database, keyed, config.services.publication, config.content.tags.hidden),
-	]);
-	return keyed.map(record => ({
-		...record,
-		tags: tags.get(record.key) ?? [],
-		...dois.get(record.key),
-	})) as Item[];
 }
 
 export async function readNewestRecords(
@@ -174,7 +141,7 @@ export async function readPublicLibraryStatus(database: Database, config: Librar
 	const [status] = await database.select({
 		totalItems: count(),
 		latestPublicationUpdatedAt: max(item.updatedAt),
-	}).from(item).where(publicRecordCondition(database, config));
+	}).from(item).where(publicParentVisibility(database, config.content.tags.hidden));
 	return status;
 }
 

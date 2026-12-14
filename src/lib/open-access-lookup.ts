@@ -9,7 +9,7 @@ import { itemOpenAccessLookup } from "@/db/schema/tables/itemOpenAccessLookup";
 import { chunkValues } from "@/lib/chunk-values";
 import { matchesItemKeys } from "@/db/record-queries";
 import { projectedParentVisibility } from "@/lib/public-item-visibility";
-import { readPublicDois } from "@/lib/publication/public-identifiers";
+import { doiSources, prepareDoiRead, readPublicDois } from "@/lib/publication/public-identifiers";
 import { enqueueItemSearchReprojections } from "@/lib/publication/queue";
 import { hasCurrentOpenAlexWork } from "@/lib/search-index/open-access";
 import {
@@ -63,17 +63,15 @@ async function dueRecords(database: Database, recheckBefore: Date) {
 	return rows.map((row) => ({ ...row, checkedAt: row.checkedAt && new Date(row.checkedAt) }));
 }
 
-/** Recheck visibility and resolve the DOI in one snapshot. No need to
- * build a search document or read the full text of these records. */
-function shownDois(database: Database, keys: string[], config: LibraryServerConfig) {
-	const hidden = config.content.tags.hidden;
-	return database.transaction(async tx => {
-		const records = await tx.select({ key: item.key, DOI: item.DOI, extra: item.extra })
-			.from(item)
-			.where(and(matchesItemKeys(item.key, keys), projectedParentVisibility(tx, hidden)))
-			.prepare(`lookup_dois_${hidden.length}`).execute();
-		return readPublicDois(tx, records, config.services.publication, hidden);
-	}, { isolationLevel: "repeatable read", accessMode: "read only" });
+const lookupRecords = prepareDoiRead((database, hidden, publication) => database.select({
+	key: item.key, DOI: item.DOI, extra: item.extra, sources: doiSources(database, publication),
+}).from(item).where(and(matchesItemKeys(item.key, sql.placeholder("keys")), projectedParentVisibility(database, hidden)))
+	.prepare(`lookup_dois_${hidden.length}`));
+
+/** Recheck visibility and resolve the DOI in the same snapshot. */
+async function shownDois(database: Database, keys: string[], config: LibraryServerConfig) {
+	const records = await lookupRecords(database, config).execute({ keys });
+	return readPublicDois(database, records, config);
 }
 
 /** The DOI as OpenAlex's filter can carry it, or null. */
