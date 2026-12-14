@@ -677,8 +677,10 @@
     "askMeAnythingPublications": "Niulize kuhusu machapisho katika jumuiya hii ya ushahidi."
   },
   "sorts": {
-    "desc": "Mpya Zaidi",
-    "asc": "Za Zamani Zaidi",
+    "desc": "Zilizochapishwa karibuni",
+    "asc": "Zilizochapishwa kwanza",
+    "dateAddedDesc": "Zilizoongezwa karibuni",
+    "dateAddedAsc": "Zilizoongezwa kwanza",
     "mostCited": "Zilizonukuliwa Zaidi",
     "leastCited": "Zilizonukuliwa Kidogo",
     "authorAZ": "Mwandishi A-Z",

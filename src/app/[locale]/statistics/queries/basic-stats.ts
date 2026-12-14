@@ -1,5 +1,6 @@
 import { publicItemVisibility, publicParentVisibility } from "@/lib/public-item-visibility";
 import { item } from "@/db/schema/tables/item";
+import { communityAddedAt, publicationReceipt } from "@/db/item-columns";
 import { itemInstitution } from "@/db/schema/tables/itemInstitution";
 import { itemToCollection } from "@/db/schema/tables/itemToCollection";
 import { type AnyColumn, and, eq, isNotNull, ne, sql, desc } from "drizzle-orm";
@@ -93,10 +94,11 @@ async function getAttachmentStats(
 }
 
 async function getRecentActivity({ tx }: CountedLibrary) {
-	const day = sql<string>`DATE(${item.dateAdded})`;
+	const day = sql<string>`DATE(${communityAddedAt})`;
 	return tx.select({ date: day, count: sql<number>`count(*)::int` })
 		.from(item).innerJoin(counted, eq(counted.key, item.key))
-		.where(sql`${item.dateAdded} >= CURRENT_DATE - INTERVAL '30 days'`)
+		.leftJoin(...publicationReceipt)
+		.where(sql`${communityAddedAt} >= CURRENT_DATE - INTERVAL '30 days'`)
 		.groupBy(day).orderBy(desc(day));
 }
 

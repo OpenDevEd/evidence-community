@@ -46,11 +46,13 @@ it("lists each publication with a PDF once, reviewed or not, newest first, with 
 		await db.execute(sql`INSERT INTO "itemReview" SELECT (json_populate_record(NULL::"itemReview", (row_to_json(r)::jsonb || jsonb_build_object('id', gen_random_uuid(), 'resolvedAt', now(), 'resolvedBy', 'user_lucia'))::json)).* FROM "itemReview" r WHERE r."itemKey" = ${first}`);
 
 		// A publication that never went through review is offered by when it was added; one without a PDF is not offered.
-		const synced = await insertItem({ itemType: "Report", title: "Synced from Zotero", dateAdded: new Date(Date.now() - 36 * 3_600_000) });
+		const synced = await insertItem({ itemType: "Report", title: "Synced from Zotero", dateAdded: new Date("2010-01-01") });
+		await db.execute(sql`UPDATE "notificationItem" SET "firstPublishedAt" = now() - interval '36 hours' WHERE "itemKey" = ${synced}`);
 		await withPdf(synced);
 		await insertItem({ itemType: "Report", title: "Metadata only", dateAdded: new Date() });
-		// A synced record whose source gave no date added counts from when it arrived.
+		// A record imported before publication tracking counts from when it arrived.
 		const undated = await insertItem({ itemType: "Report", title: "Undated record", createdAt: new Date(Date.now() - 60 * 3_600_000) });
+		await db.execute(sql`DELETE FROM "notificationItem" WHERE "itemKey" = ${undated}`);
 		await withPdf(undated);
 
 		const page = await listReviewedPublications(db, { pageSize: "2" }, HIDDEN);

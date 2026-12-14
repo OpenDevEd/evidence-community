@@ -12,6 +12,7 @@ import { staleWhileRevalidate } from "@/lib/stale-while-revalidate";
 import { getComprehensiveStats, peekComprehensiveStats } from "@/app/[locale]/statistics/queries/get-comprehensive-stats";
 import { getDatabaseForConfig, type Database } from "@/db";
 import { item } from "@/db/schema/tables/item";
+import { communityAddedAt, publicationReceipt } from "@/db/item-columns";
 import { and, count, desc, eq, gte, inArray } from "drizzle-orm";
 import { sourceConnection, sourceRecordAlias } from "@/db/schema/source";
 import { openAlexConnectionConfigSchema } from "@/lib/source-ingestion/openalex/schema";
@@ -222,12 +223,13 @@ async function reviewedJourney(db: Database, hidden: readonly string[], followed
 async function addedJourney(db: Database, hidden: readonly string[], key: string | undefined): Promise<HomeData["journey"]> {
 	if (!key) return null;
 	const [row] = await db
-		.select({ key: item.key, title: item.title, dateAdded: item.dateAdded, createdAt: item.createdAt, doi: item.DOI })
+		.select({ key: item.key, title: item.title, addedAt: communityAddedAt, doi: item.DOI })
 		.from(item)
+		.leftJoin(...publicationReceipt)
 		.where(and(eq(item.key, key), publicParentVisibility(db, hidden)))
 		.limit(1);
 	if (!row) return null;
-	const when = (row.dateAdded ?? row.createdAt).toISOString();
+	const when = row.addedAt.toISOString();
 	return { key: row.key, title: row.title || row.key, reviewed: false, submittedAt: when, reviewer: null, publishedAt: when, doi: normalizeDoi(row.doi) };
 }
 
@@ -246,7 +248,7 @@ async function pipelineFigures(home: LibraryHomeConfig | undefined, now: Date): 
 	const monthAgo = new Date(now.getTime() - 30 * 86_400_000);
 	// New records count whatever brought them in; only the search and its repeats need an OpenAlex search.
 	const [[added], [merged]] = await Promise.all([
-		db.select({ count: count() }).from(item).where(and(publicParentVisibility(db, config.content.tags.hidden), gte(item.createdAt, monthAgo))),
+		db.select({ count: count() }).from(item).leftJoin(...publicationReceipt).where(and(publicParentVisibility(db, config.content.tags.hidden), gte(communityAddedAt, monthAgo.toISOString()))),
 		keys.length > 0
 			? db.select({ count: count() }).from(sourceRecordAlias).where(and(inArray(sourceRecordAlias.sourceConnectionKey, keys), eq(sourceRecordAlias.kind, "duplicate-of")))
 			: [{ count: 0 }],

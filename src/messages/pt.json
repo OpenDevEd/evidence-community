@@ -677,8 +677,10 @@
     "askMeAnythingPublications": "Pergunte-me sobre as publicações nesta comunidade de evidências."
   },
   "sorts": {
-    "desc": "Mais recentes",
-    "asc": "Mais antigos",
+    "desc": "Últimos publicados",
+    "asc": "Primeiros publicados",
+    "dateAddedDesc": "Últimos adicionados",
+    "dateAddedAsc": "Primeiros adicionados",
     "mostCited": "Mais citados",
     "leastCited": "Menos citados",
     "authorAZ": "Autor A-Z",

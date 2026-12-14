@@ -13,6 +13,7 @@ import {
 
 import { getDatabaseForConfig, type Database } from "@/db";
 import { item, sitemapCandidate } from "@/db/schema/tables/item";
+import { communityAddedAt, publicationReceipt } from "@/db/item-columns";
 import { readItemTags } from "@/lib/item-tags";
 import type { LibraryServerConfig } from "@/config/library-config/schema";
 import type { Item } from "@/app/api/item/types";
@@ -117,8 +118,9 @@ export function buildNewestRecordsQuery(
 	return database
 		.select(selectionFor(FEED_RECORD_COLUMNS))
 		.from(item)
+		.leftJoin(...publicationReceipt)
 		.where(publicRecordCondition(database, config))
-		.orderBy(sql`${item.dateAdded} DESC NULLS LAST`, desc(item.key))
+		.orderBy(desc(communityAddedAt), desc(item.key))
 		.limit(limit);
 }
 

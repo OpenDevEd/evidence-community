@@ -217,7 +217,7 @@ function indexSettings(): Settings {
 		],
 		pagination: { maxTotalHits: SEARCH_RESULT_LIMITS.meilisearch },
 		searchableAttributes: ["*"],
-		sortableAttributes: ["citationCount", "dateSortKey", "fullNames", "title", "year", "dateAdded", "updatedAt"],
+		sortableAttributes: ["citationCount", "dateSortKey", "communityAddedAt", "fullNames", "title", "year", "dateAdded", "updatedAt"],
 	};
 }
 

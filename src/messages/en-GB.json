@@ -677,8 +677,10 @@
     "askMeAnythingPublications": "Ask me about the publications in this evidence community."
   },
   "sorts": {
-    "desc": "Newest",
-    "asc": "Oldest",
+    "desc": "Newest publications",
+    "asc": "Oldest publications",
+    "dateAddedDesc": "Added newest first",
+    "dateAddedAsc": "Added oldest first",
     "mostCited": "Most cited",
     "leastCited": "Least cited",
     "authorAZ": "Author A-Z",

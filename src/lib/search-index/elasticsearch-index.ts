@@ -107,6 +107,7 @@ function definition() {
 				citationCount: { type: "long" },
 				dateSortKey: { type: "double" },
 				dateAdded: { type: "keyword" },
+				communityAddedAt: { type: "keyword" },
 				updatedAt: { type: "keyword" },
 				[PDF_PRESENCE_ATTRIBUTE]: { type: "boolean" },
 			},
