@@ -4,7 +4,10 @@ import createNextIntlPlugin from "next-intl/plugin";
 import { CRAWLER_USER_AGENT } from "./src/lib/crawlers.mjs";
 import { pdfRuntimePackages } from "./src/lib/runtime-packages.mjs";
 
-const withNextIntl = createNextIntlPlugin();
+const withNextIntl = createNextIntlPlugin({
+	requestConfig: "./src/i18n/request.ts",
+	experimental: { messages: { path: "./src/messages", format: "json", locales: "infer", precompile: true } },
+});
 
 const nextConfig = {
 	allowedDevOrigins: ["127.0.0.1"],
