@@ -182,7 +182,15 @@ export function sortClauses(sort: readonly string[] | undefined, options: { text
 	const flip = (order: "asc" | "desc") => (reverse ? (order === "asc" ? "desc" : "asc") : order);
 	const fields = (sort ?? []).map((entry) => {
 		const [field, order] = entry.split(":") as [string, "asc" | "desc"];
-		return { [SORT_FIELDS[field] ?? field]: { order: flip(order), missing: reverse ? "_first" : "_last", ...(field === "fullNames" ? { mode: order === "asc" ? "min" : "max" } : {}) } } as estypes.SortCombinations;
+		return {
+			[SORT_FIELDS[field] ?? field]: {
+				order: flip(order),
+				missing: reverse ? "_first" : "_last",
+				// Readers still search the previous index while the worker rebuilds it.
+				...(field === "communityAddedAt" ? { unmapped_type: "keyword" } : {}),
+				...(field === "fullNames" ? { mode: order === "asc" ? "min" : "max" } : {}),
+			},
+		} as estypes.SortCombinations;
 	});
 	const relevance: estypes.SortCombinations[] = options.text?.trim() ? [{ _score: { order: flip("desc") } }] : [];
 	return [...relevance, ...fields, { key: { order: flip("asc") } }];

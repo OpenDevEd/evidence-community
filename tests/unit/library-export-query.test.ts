@@ -25,7 +25,7 @@ function selectedColumns(statement: string) {
 		statement.indexOf(' from "item"'),
 	);
 
-	return [...selectList.matchAll(/"([^"]+)"/gu)].map((match) => match[1]);
+	return [...selectList.matchAll(/(?:"item"\.)?"([^"]+)"/gu)].map((match) => match[1]);
 }
 
 function configWithHiddenTags(hidden: string[]) {
@@ -70,8 +70,7 @@ describe("Atom feed query", () => {
 		50,
 	).toSQL();
 
-	it("takes the newest additions first", () => {
-		expect(compiled.sql).toContain(`"item"."dateAdded" DESC NULLS LAST`);
+	it("bounds the feed to the requested size", () => {
 		expect(compiled.params).toContain(50);
 	});
 

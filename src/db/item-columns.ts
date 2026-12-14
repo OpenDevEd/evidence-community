@@ -1,6 +1,12 @@
-import { getTableColumns, sql } from "drizzle-orm";
+import { eq, getTableColumns, sql } from "drizzle-orm";
 
+import { notificationItem } from "./schema/notifications";
 import { item } from "./schema/tables/item";
+
+// A source's dateAdded can predate the community. Older records without a first-publication
+// receipt use their local creation time. Match the precision of search documents and page cursors.
+export const publicationReceipt = [notificationItem, eq(notificationItem.itemKey, item.key)] as const;
+export const communityAddedAt = sql`date_trunc('milliseconds', coalesce(${notificationItem.firstPublishedAt}, ${item.createdAt}))`.mapWith(item.createdAt);
 
 export const itemColumns = getTableColumns(item);
 

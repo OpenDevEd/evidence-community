@@ -16,7 +16,7 @@ import { facetTags } from "./tag-filters";
 
 export type QueryIssue = { parameter: string; message: string };
 /** The server's configuration names the library's search connections; the public one carries the limit they give. */
-type ResultLimitConfig = { services?: { search: { elasticsearch?: unknown } }; resultLimit?: number };
+type ResultLimitConfig = { services?: { search: { elasticsearch?: unknown; indexOnly?: boolean } }; resultLimit?: number };
 export type SearchQueryConfig = ResultLimitConfig & {
 	filters: LibraryPublicConfig["filters"];
 	search: RuntimeSearch;
@@ -28,8 +28,15 @@ type SearchParams = Partial<inferParserType<typeof searchParamsLoader>>;
 /** What the library runs for one param, and what was wrong with what it was given. */
 type Resolved<T> = { value: T; issue?: string };
 
-function resolveSort(sort: string | undefined): Resolved<string> {
-	const sorts = SORT_OPTIONS.map((option) => option.key);
+/** Index-only loads replace the entire catalogue and keep no first-publication history. */
+export function offeredSorts(config: Pick<SearchQueryConfig, "services" | "search">) {
+	return config.services?.search.indexOnly || config.search.indexOnly
+		? SORT_OPTIONS.filter(option => !option.needsHistory)
+		: SORT_OPTIONS;
+}
+
+function resolveSort(sort: string | undefined, config: SearchQueryConfig): Resolved<string> {
+	const sorts = offeredSorts(config).map((option) => option.key);
 	if (!sort || sorts.includes(sort)) return { value: sort || SORT_OPTIONS[0].key };
 	return {
 		value: SORT_OPTIONS[0].key,
@@ -140,7 +147,7 @@ export function resolveSearchQuery<P extends SearchParams>(
 	perPage: number = ITEMS_PER_PAGE,
 ) {
 	const resolved = {
-		sort: resolveSort(params.sort),
+		sort: resolveSort(params.sort, config),
 		scope: resolveScope(params.scope, config.search),
 		range: resolveRange(params.range, config.filters),
 		institution: resolveOffered(

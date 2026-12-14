@@ -677,8 +677,10 @@
     "askMeAnythingPublications": "Renseignez-vous sur les publications de cette communauté de preuves."
   },
   "sorts": {
-    "desc": "Plus récent",
-    "asc": "Plus ancien",
+    "desc": "Derniers publiés",
+    "asc": "Premiers publiés",
+    "dateAddedDesc": "Derniers ajouts",
+    "dateAddedAsc": "Premiers ajouts",
     "mostCited": "Plus cités",
     "leastCited": "Moins cités",
     "authorAZ": "Auteur A-Z",

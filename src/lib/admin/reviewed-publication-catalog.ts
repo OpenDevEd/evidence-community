@@ -5,6 +5,7 @@ import { z } from "zod";
 import type { Database } from "@/db";
 import { itemReview } from "@/db/schema/review";
 import { item } from "@/db/schema/tables/item";
+import { communityAddedAt, publicationReceipt } from "@/db/item-columns";
 import { AdminValidationError } from "./errors";
 import { publicItemVisibility, publicParentVisibility } from "@/lib/public-item-visibility";
 
@@ -68,14 +69,13 @@ export async function listReviewedPublications(database: Database, input: unknow
 		.orderBy(itemReview.itemKey, desc(itemReview.resolvedAt), desc(itemReview.submittedAt), desc(itemReview.id))
 		.as("latest");
 	const pdf = alias(item, "pdf");
-	// Reviews are stamped with a time zone and additions are not; both are UTC. A record whose source gave no date
-	// added counts from when it arrived here.
-	const at = sql`coalesce(${latest.resolvedAt}, ${item.dateAdded} at time zone 'UTC', ${item.createdAt})`;
+	const at = sql`coalesce(${latest.resolvedAt}, ${communityAddedAt})`.mapWith(item.createdAt);
 	const cursor = request.cursor ? decodeCursor(request.cursor) : null;
 	const pageSize = request.ids ? request.ids.length : request.pageSize;
 	const rows = await database
-		.select({ key: item.key, title: item.title, resolvedAt: latest.resolvedAt, resolvedBy: latest.resolvedBy, dateAdded: item.dateAdded, createdAt: item.createdAt })
+		.select({ key: item.key, title: item.title, resolvedAt: latest.resolvedAt, resolvedBy: latest.resolvedBy, publishedAt: at })
 		.from(item)
+		.leftJoin(...publicationReceipt)
 		.leftJoin(latest, eq(latest.key, item.key))
 		.where(
 			and(
@@ -96,7 +96,7 @@ export async function listReviewedPublications(database: Database, input: unknow
 	const page = rows.slice(0, pageSize).map((row) => ({
 		key: row.key,
 		title: row.title || row.key,
-		publishedAt: (row.resolvedAt ?? row.dateAdded ?? row.createdAt).toISOString(),
+		publishedAt: row.publishedAt.toISOString(),
 		reviewer: row.resolvedBy ?? "",
 		reviewed: Boolean(row.resolvedAt),
 	}));

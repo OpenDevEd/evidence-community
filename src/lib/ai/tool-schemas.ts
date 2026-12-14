@@ -36,7 +36,7 @@ const searchFiltersSchema = z
 		sort: z
 			.enum(SORT_KEYS)
 			.optional()
-			.describe("Sort order explicitly requested by the user"),
+			.describe(`Sort only when explicitly requested. Publication date is the work's own date. Added means first available in this community. ${SORT_OPTIONS.map(({ key, name }) => `${key} = ${name}`).join(", ")}`),
 		pdfOnly: z
 			.boolean()
 			.optional()

@@ -677,8 +677,10 @@
     "askMeAnythingPublications": "Vra my oor die publikasies in hierdie Evidence Community."
   },
   "sorts": {
-    "desc": "Nuutste",
-    "asc": "Oudste",
+    "desc": "Nuutste publikasies",
+    "asc": "Oudste publikasies",
+    "dateAddedDesc": "Laaste bygevoeg",
+    "dateAddedAsc": "Eerste bygevoeg",
     "mostCited": "Meeste aangehaal",
     "leastCited": "Minste aangehaal",
     "authorAZ": "Outeur A–Z",

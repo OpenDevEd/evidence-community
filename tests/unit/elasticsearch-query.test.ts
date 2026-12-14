@@ -19,6 +19,15 @@ describe("a filter in Elasticsearch", () => {
 });
 
 describe("the order of results", () => {
+	it("can page in either direction while the old index lacks the addition date", () => {
+		for (const reverse of [false, true]) {
+			expect(sortClauses(["communityAddedAt:desc"], { reverse })).toMatchObject([
+				{ communityAddedAt: { order: reverse ? "asc" : "desc", unmapped_type: "keyword" } },
+				{ key: { order: reverse ? "desc" : "asc" } },
+			]);
+		}
+	});
+
 	it("ranks a search by relevance, and always ends on the record key so ties keep one order", () => {
 		expect(relevance).toEqual([{ _score: { order: "desc" } }, { key: { order: "asc" } }]);
 		expect(sortClauses(["title:asc"])).toEqual([{ "title.sort": { order: "asc", missing: "_last" } }, { key: { order: "asc" } }]);

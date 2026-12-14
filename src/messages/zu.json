@@ -677,8 +677,10 @@
     "askMeAnythingPublications": "Ngibuze ngezishicilelo zalo mphakathi wobufakazi."
   },
   "sorts": {
-    "desc": "Okusha kakhulu",
-    "asc": "Okudala kakhulu",
+    "desc": "Okushicilelwe kamuva",
+    "asc": "Okushicilelwe kuqala",
+    "dateAddedDesc": "Okufakwe kamuva",
+    "dateAddedAsc": "Okufakwe kuqala",
     "mostCited": "Okubhekiswe kakhulu",
     "leastCited": "Okubhekiswe kancane",
     "authorAZ": "Umbhali A-Z",

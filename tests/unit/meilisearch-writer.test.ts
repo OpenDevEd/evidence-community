@@ -78,8 +78,11 @@ describe("search index setup", () => {
 		expect(events).toEqual(["mark-pending", "create"]);
 	});
 
-	it("reports an existing index", async () => {
-		await expect(writer(service(true)).ensure({})).resolves.toEqual({ created: false });
+	it("enables both date sorts before reporting an existing index ready", async () => {
+		const settingsCalls: unknown[] = [];
+		await expect(writer(service(true, [], { settingsCalls })).ensure({})).resolves.toEqual({ created: false });
+		expect(settingsCalls[0]).toMatchObject({ sortableAttributes: expect.arrayContaining(["dateSortKey", "communityAddedAt"]) });
+		await expect(writer(service(true, [], { taskStatus: "failed" })).ensure({})).rejects.toBeInstanceOf(SearchIndexTaskError);
 	});
 
 	it("waits for a settings task as long as Meilisearch makes progress, and gives up once it stalls", async () => {

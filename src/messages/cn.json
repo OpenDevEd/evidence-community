@@ -677,8 +677,10 @@
     "askMeAnythingPublications": "询问我关于这个证据库中的出版物。"
   },
   "sorts": {
-    "desc": "最新",
-    "asc": "最早",
+    "desc": "最新发布",
+    "asc": "最早发布",
+    "dateAddedDesc": "最新添加",
+    "dateAddedAsc": "最早添加",
     "mostCited": "被引最多",
     "leastCited": "被引最少",
     "authorAZ": "作者 A-Z",

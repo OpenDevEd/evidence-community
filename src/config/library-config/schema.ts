@@ -992,7 +992,7 @@ const searchSchema = z
 	.superRefine(refineSearchScopes);
 
 const publicSearchSchema = z
-	.object({ ...searchOptionsShape, embeddings: z.boolean() })
+	.object({ ...searchOptionsShape, embeddings: z.boolean(), indexOnly: z.literal(true).optional() })
 	.strict()
 	.transform(applySearchScopeDefaults)
 	.superRefine(refineSearchScopes);
