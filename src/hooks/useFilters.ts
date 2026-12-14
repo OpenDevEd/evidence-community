@@ -9,7 +9,7 @@ import type { CollectionsGetResponse } from "@/app/api/collections/types";
 import { FacetsGetResponse } from "@/app/api/facets/types";
 import type { SourcesGetResponse } from "@/app/api/sources/types";
 import { mediaQuery, useMedia } from "@/hooks/useMedia";
-import { buildHierarchy, collectionBranchKeys } from "@/lib/collections";
+import { buildHierarchy, collectionBranchKeys, hasCollectionSections } from "@/lib/collections";
 import { hasPublicFilters, isAdminPath } from "@/lib/path";
 import { showsNavbarSearch } from "@/lib/runtime-routing";
 import { useLibraryConfig } from "@/context/LibraryConfigProvider";
@@ -18,6 +18,7 @@ import { tagParam, tagSelections } from "@/lib/tag-filters";
 import { collectionsMatch, type CollectionsMatch } from "@/lib/collections-match";
 
 const TOUCH = mediaQuery("(any-pointer: coarse)");
+const NO_COLLECTIONS: CollectionsGetResponse = { collections: [] };
 
 const SWR_OPTIONS = {
 	keepPreviousData: true,
@@ -264,15 +265,14 @@ export function useFilters() {
 		SWR_OPTIONS,
 	);
 
-	const {
-		data: collectionsData,
-		error: collectionsError,
-		isLoading: isCollectionsLoading,
-	} = useSWR<CollectionsGetResponse>(
-		showFilters || (!admin && selectedCollections.length > 0) ? "/collections" : null,
+	const hasSections = hasCollectionSections(config);
+	const { data: tree, error: collectionsError, isLoading: isCollectionsLoading } = useSWR<CollectionsGetResponse>(
+		hasSections && (showFilters || (!admin && selectedCollections.length > 0)) ? "/collections" : null,
 		fetcher,
 		SWR_OPTIONS,
 	);
+	// A saved address may still have a chip to clear even with no sections.
+	const collectionsData = hasSections ? tree : NO_COLLECTIONS;
 
 	const { data: sourcesData, error: sourcesError } = useSWR<SourcesGetResponse>(
 		filters.sources.enabled && (showFilters || (!admin && runtimeParams.sources.length > 0)) ? "/sources" : null,

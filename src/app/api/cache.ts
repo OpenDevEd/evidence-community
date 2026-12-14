@@ -7,26 +7,23 @@ import { isIndexOnly } from "@/lib/search-index/index-only";
 import { readIndexedStatus } from "@/lib/search-index/index-only-read";
 import { readPublicLibraryStatus, type PublicLibraryStatus } from "@/lib/library-export-records";
 import { getCollections } from "./collections/data";
-import { Collection } from "./collections/types";
+import type { CollectionsGetResponse } from "./collections/types";
 import { getPublicSources } from "./sources/data";
 import { cacheLife, cacheTag } from "next/cache";
 import { getLibraryConfig } from "@/config/library-config/server";
 import type { LibraryServerConfig } from "@/config/library-config/schema";
-import { RuntimeCollectionConfigurationError } from "@/lib/collections";
+import { hasCollectionSections, RuntimeCollectionConfigurationError } from "@/lib/collections";
+import { filterJson } from "@/lib/public-filter-response";
 import { staleWhileRevalidate } from "@/lib/stale-while-revalidate";
 import { withTopicNames } from "@/lib/topics/server";
 
 // --- Collections ---
 
-export type CachedCollectionsResult =
-	| {
-			ok: true;
-			collections: Collection[];
-	  }
-	| {
-			ok: false;
-			missingIds: readonly string[];
-	  };
+type CachedCollectionsResult =
+	| { ok: true; data: ReturnType<typeof filterJson> }
+	| { ok: false; missingIds: readonly string[] };
+
+const noCollections = filterJson({ collections: [] });
 
 async function _getCollectionsCached(
 	configRevision: string,
@@ -36,10 +33,9 @@ async function _getCollectionsCached(
 	cacheLife({ revalidate: 300 });
 	cacheTag("collections");
 	try {
-		return {
-			ok: true,
-			collections: await getCollections(config),
-		};
+		// Keep the public JSON here so a hit in Next's cache doesn't have to
+		// reconstruct thousands of rows and their dates for the API.
+		return { ok: true, data: filterJson({ collections: await getCollections(config) }) };
 	} catch (error) {
 		if (error instanceof RuntimeCollectionConfigurationError) {
 			return {
@@ -52,8 +48,9 @@ async function _getCollectionsCached(
 	}
 }
 
-export async function getCachedCollectionsResult(config?: LibraryServerConfig) {
+export async function getCachedCollectionsResult(config?: LibraryServerConfig): Promise<CachedCollectionsResult> {
 	const libraryConfig = config ?? (await getLibraryConfig());
+	if (!hasCollectionSections(libraryConfig)) return { ok: true, data: noCollections };
 	return _getCollectionsCached(libraryConfig.revision, libraryConfig);
 }
 
@@ -63,7 +60,15 @@ export async function getCachedCollections(config?: LibraryServerConfig) {
 		throw new RuntimeCollectionConfigurationError(result.missingIds);
 	}
 
-	return result.collections;
+	// The public catalog is flat. Only its three database timestamps are dates
+	// on the server. Leave strings inside arbitrary relation data alone.
+	const { collections }: CollectionsGetResponse = JSON.parse(result.data.json);
+	for (const row of collections) {
+		row.createdAt = new Date(row.createdAt);
+		row.updatedAt = new Date(row.updatedAt);
+		if (row.deletedAt) row.deletedAt = new Date(row.deletedAt);
+	}
+	return collections;
 }
 
 // --- Sources ---

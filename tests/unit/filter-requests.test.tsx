@@ -16,6 +16,7 @@ vi.mock("@/i18n/routing", () => ({ usePathname: () => pathname }));
 vi.mock("@/context/LibraryConfigProvider", () => ({ useLibraryConfig: () => config }));
 
 const config = projectPublicLibraryConfig(libraryConfigSchema.parse(cloneLibraryConfig(maximalLibraryConfig)));
+const sections = config.collections;
 config.filters.sources.enabled = true;
 config.features.navbarSearch = true;
 let pathname: string;
@@ -27,6 +28,7 @@ const fetchFilters = vi.fn(async (_url: string) => Response.json({
 }));
 
 beforeEach(() => {
+	config.collections = sections;
 	touch = false;
 	vi.stubGlobal("matchMedia", (query: string) => ({
 		matches: touch && query === "(any-pointer: coarse)",
@@ -46,8 +48,8 @@ afterEach(async () => {
 });
 
 function Filters() {
-	const { prepareExplore, exploreRequested, facetTotals } = useFiltersContext();
-	return <button onClick={prepareExplore} data-requested={exploreRequested}>{facetTotals?.["*"]}</button>;
+	const { prepareExplore, exploreRequested, facetTotals, collectionsData } = useFiltersContext();
+	return <button onClick={prepareExplore} data-requested={exploreRequested} data-folders={collectionsData?.collections.length}>{facetTotals?.["*"]}</button>;
 }
 
 async function visit(page: string, address = "") {
@@ -62,6 +64,13 @@ async function visit(page: string, address = "") {
 }
 
 const requests = () => fetchFilters.mock.calls.map(([url]) => url.split("?")[0]).sort();
+
+it("keeps the empty tree for old filter links without fetching a catalog", async () => {
+	config.collections = [];
+	await visit("/lib", "?collections=ONECHILD");
+	expect(requests()).toEqual(["/api/facets", "/api/sources"]);
+	expect(host.querySelector("button")!.dataset.folders).toBe("0");
+});
 
 it("waits for Explore on a record and reuses the counts on a second interaction", async () => {
 	await visit("/lib/ABCDEFGH");

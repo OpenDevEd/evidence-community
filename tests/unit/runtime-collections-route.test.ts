@@ -1,50 +1,73 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-
-vi.mock("@/app/api/cache", () => ({
-	getCachedCollectionsResult: vi.fn(),
-}));
-
-vi.mock("next/headers", () => ({
-	headers: vi.fn().mockResolvedValue(new Headers()),
-}));
-
-import { getCachedCollectionsResult } from "@/app/api/cache";
+import { getCachedCollections } from "@/app/api/cache";
+import { getCollections } from "@/app/api/collections/data";
 import { GET } from "@/app/api/collections/route";
+import { RuntimeCollectionConfigurationError } from "@/lib/collections";
 
-const mockedGetCachedCollectionsResult = vi.mocked(
-	getCachedCollectionsResult,
-);
+vi.mock("server-only", () => ({}));
+vi.mock("next/cache", () => ({ cacheLife: vi.fn(), cacheTag: vi.fn() }));
+vi.mock("next/headers", () => ({ headers: async () => new Headers() }));
+vi.mock("@/config/library-config/server", () => ({ getLibraryConfig: async () => config }));
+vi.mock("@/app/api/collections/data", () => ({ getCollections: vi.fn() }));
+
+const config = { collections: [{ id: "ONECHILD", enabled: true }] };
+const read = (etag?: string) => GET(new Request("https://example.org/api/collections", {
+	headers: etag ? { "if-none-match": etag } : {},
+}));
 
 beforeEach(() => {
-	mockedGetCachedCollectionsResult.mockReset();
+	config.collections = [{ id: "ONECHILD", enabled: true }];
+	vi.mocked(getCollections).mockReset();
 });
 
 describe("runtime collections route", () => {
-	it("returns configured collections from the shared cache", async () => {
-		mockedGetCachedCollectionsResult.mockResolvedValue({
-			ok: true,
-			collections: [],
-		});
-
-		const response = await GET();
-
+	it("answers both readers without loading any rows when there are no sections", async () => {
+		config.collections = [];
+		expect(await getCachedCollections()).toEqual([]);
+		const response = await read();
 		expect(response.status).toBe(200);
 		expect(await response.json()).toEqual({ collections: [] });
+		expect(getCollections).not.toHaveBeenCalled();
 	});
 
-	it("returns 503 with missing IDs instead of caching a thrown error", async () => {
-		mockedGetCachedCollectionsResult.mockResolvedValue({
-			ok: false,
-			missingIds: ["MISSING12"],
-		});
+	it("keeps server dates and reuses the public response only while every field matches", async () => {
+		const time = new Date("2026-07-28T00:00:00.123Z");
+		const row = {
+			key: "ONECHILD", sourceConnectionKey: "native", sourceRecordKey: "ONECHILD",
+			revision: 1, name: "History", sortOrder: 1024, deleted: 0, parentCollection: null,
+			numItems: 1, numCollections: 0, createdAt: time, updatedAt: time, deletedAt: null,
+			relations: { createdAt: time.toISOString() },
+		};
+		vi.mocked(getCollections).mockResolvedValue([row]);
+		const response = await read();
+		expect(response.status).toBe(200);
+		expect(await response.text()).toBe(JSON.stringify({ collections: [row] }));
+		expect(await getCachedCollections()).toStrictEqual([row]);
+		const tag = response.headers.get("etag");
+		expect(tag).toBeTruthy();
+		const same = await read(tag!);
+		expect(same.status).toBe(304);
+		expect(await same.text()).toBe("");
+		expect(same.headers.get("cache-control")).toBe(response.headers.get("cache-control"));
 
-		const response = await GET();
+		const changed = { ...row, name: "Science", deletedAt: time };
+		vi.mocked(getCollections).mockResolvedValue([changed]);
+		const fresh = await read(tag!);
+		expect(fresh.status).toBe(200);
+		expect(await fresh.text()).toBe(JSON.stringify({ collections: [changed] }));
+		expect(await getCachedCollections()).toStrictEqual([changed]);
+	});
 
+	it("checks disabled sections too and never reuses the old response for a missing ID", async () => {
+		config.collections = [{ id: "MISSING1", enabled: false }];
+		vi.mocked(getCollections).mockRejectedValue(new RuntimeCollectionConfigurationError(["MISSING1"]));
+		const response = await read("*");
 		expect(response.status).toBe(503);
 		expect(response.headers.get("cache-control")).toBe("no-store");
 		expect(await response.json()).toEqual({
 			error: "INVALID_LIBRARY_COLLECTIONS",
-			missingIds: ["MISSING12"],
+			missingIds: ["MISSING1"],
 		});
+		await expect(getCachedCollections()).rejects.toThrow(RuntimeCollectionConfigurationError);
 	});
 });
