@@ -49,7 +49,7 @@ it("finds a named institution's ROR and country, a cited record's DOI in its tag
 
 		assert.deepEqual(extras.institutions, { "university of rwanda": { country: "RW", ror: "https://ror.org/00286hs46" } });
 		assert.match(asked.join(), /filter=openalex%3AI4210087849/u);
-		assert.deepEqual([...extras.links].sort((a, b) => a.key.localeCompare(b.key)), [
+		assert.deepEqual(extras.links, [
 			{ kind: "cites", key: "CITEDAAA", doi: "10.1000/cited.1" },
 			{ kind: "related", key: "MINTEDAA", doi: "10.5072/zenodo.123" },
 		]);

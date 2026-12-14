@@ -3,7 +3,7 @@ import { and, asc, count, desc, sql } from "drizzle-orm";
 import { getDatabaseForConfig } from "@/db";
 import { item } from "@/db/schema/tables/item";
 import type { LibraryServerConfig } from "@/config/library-config/schema";
-import { publicRecordCondition } from "@/lib/library-export-records";
+import { publicParentVisibility } from "@/lib/public-item-visibility";
 import { readPublicItems } from "@/lib/search-index/projection";
 import { toLightweightItem } from "@/lib/search";
 import { publicTagRules } from "@/lib/tags";
@@ -24,7 +24,7 @@ const monthOf = sql<string | null>`substring(${item.date} from '^[12][0-9]{3}-([
 export async function readBrowseYears(config: LibraryServerConfig) {
   const database = await getDatabaseForConfig(config);
   const rows = await database.select({ year: yearOf, records: count() }).from(item)
-    .where(publicRecordCondition(database, config)).groupBy(yearOf).orderBy(sql`${yearOf} desc nulls last`);
+    .where(publicParentVisibility(database, config.content.tags.hidden)).groupBy(yearOf).orderBy(sql`${yearOf} desc nulls last`);
   return {
     years: rows.flatMap((row) => (row.year ? [{ year: Number(row.year), records: Number(row.records) }] : [])),
     undated: Number(rows.find((row) => !row.year)?.records ?? 0),
@@ -38,7 +38,7 @@ export async function readBrowseYears(config: LibraryServerConfig) {
 export async function readBrowsePage(config: LibraryServerConfig, year: number | null, page: number, month?: number | "unknown") {
   const database = await getDatabaseForConfig(config);
   const inMonth = month === undefined ? undefined : month === "unknown" ? sql`(${monthOf} is null or ${monthOf}::int not between 1 and 12)` : sql`${monthOf} = ${String(month).padStart(2, "0")}`;
-  const inYear = and(publicRecordCondition(database, config), year === null ? sql`${yearOf} is null` : sql`${yearOf} = ${String(year)}`, inMonth);
+  const inYear = and(publicParentVisibility(database, config.content.tags.hidden), year === null ? sql`${yearOf} is null` : sql`${yearOf} = ${String(year)}`, inMonth);
   const [rows, [total]] = await Promise.all([
     database.select({ key: item.key }).from(item).where(inYear).orderBy(sql`${monthOf} desc nulls last`, desc(item.date), asc(item.key))
       .limit(BROWSE_PAGE_SIZE).offset((page - 1) * BROWSE_PAGE_SIZE),
@@ -81,7 +81,7 @@ export const MONTH_SPLIT = 500;
 export async function readBrowseMonths(config: LibraryServerConfig, year: number) {
   const database = await getDatabaseForConfig(config);
   const rows = await database.select({ month: monthOf, records: count() }).from(item)
-    .where(and(publicRecordCondition(database, config), sql`${yearOf} = ${String(year)}`)).groupBy(monthOf).orderBy(sql`${monthOf} desc nulls last`);
+    .where(and(publicParentVisibility(database, config.content.tags.hidden), sql`${yearOf} = ${String(year)}`)).groupBy(monthOf).orderBy(sql`${monthOf} desc nulls last`);
   return {
     months: rows.flatMap((row) => (row.month && Number(row.month) >= 1 && Number(row.month) <= 12 ? [{ month: Number(row.month), records: Number(row.records) }] : [])),
     unknown: rows.filter((row) => !row.month || Number(row.month) < 1 || Number(row.month) > 12).reduce((sum, row) => sum + Number(row.records), 0),

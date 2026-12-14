@@ -1,147 +1,190 @@
-import { and, asc, eq, exists, or, sql } from "drizzle-orm";
+import { and, eq, exists, or, sql } from "drizzle-orm";
+import { alias, type SelectedFields } from "drizzle-orm/pg-core";
 import type { Database } from "@/db/database-schema";
 import type { LibraryServerConfig } from "@/config/library-config/schema";
-import { publicationIdentifier, publicationSyncState } from "@/db/schema/publication";
-import { DOI_ATTACHMENT_TAG, type BibliographicDoiAttachment, type BibliographicDoiInput } from "./bibliographic-doi";
-import { buildPublicationIdentifierSummary, resolvePublicDoi } from "./publication-identifier-summary";
+import { publicationIdentifier as id, publicationSyncState as state } from "@/db/schema/publication";
+import { DOI_ATTACHMENT_TAG, type BibliographicDoiInput } from "./bibliographic-doi";
+import { buildPublicationIdentifierSummary, resolvePublicDoi, type PublicPublicationIdentifierRow, type PublicZenodoStateRow } from "./publication-identifier-summary";
 import type { PublicationIdentifierSummary } from "./publication-display-adapter";
 import { item } from "@/db/schema/tables/item";
 import { itemToTag } from "@/db/schema/tables/itemToTag";
 import { itemTags } from "@/lib/item-tags";
 import { matchesItemKeys, prepareSingleRecord } from "@/db/record-queries";
-import { publicItemVisibility } from "@/lib/public-item-visibility";
+import { publicItemVisibility, publicParentVisibility } from "@/lib/public-item-visibility";
 
+type Reader = Pick<Database, "select">;
+type Publication = LibraryServerConfig["services"]["publication"];
+// Only full identifier summaries include the Zenodo record and parent IDs.
+// Resolving the displayed DOI uses the current identifiers alone.
+type Detail = "doi" | "summary";
 type DoiRecord = BibliographicDoiInput & { key: string };
 
-/** Resolve the DOI shown on a public record, including its tagged files and
- * confirmed deposits. Callers supply only parents they have checked for visibility. */
-export async function readPublicDois(
-	database: Pick<Database, "select">,
-	records: readonly DoiRecord[],
-	publication: LibraryServerConfig["services"]["publication"],
-	hiddenTags: readonly string[],
+const idColumns = {
+	doi: id.doi, lifecycle: id.lifecycle, ownership: id.ownership, registrar: id.registrar, role: id.role,
+};
+const stateColumns = {
+	zenodoParentId: state.zenodoParentId, zenodoRecordId: state.zenodoRecordId,
+};
+
+// The partial unique index allows only one current DOI per record, registrar,
+// environment and role. The summary looks each up by role, so no sort is needed.
+function currentIdentifiers(publication: Publication) {
+	return and(sql`${id.isCurrent} = true`, or(
+		and(eq(id.registrar, "crossref"), eq(id.environment, publication.crossref.environment)),
+		and(eq(id.registrar, "zenodo"), eq(id.environment, publication.zenodo.environment)),
+	));
+}
+
+function currentZenodo(publication: Publication) {
+	return and(eq(state.provider, "zenodo"), eq(state.environment, publication.zenodo.environment));
+}
+
+const file = alias(item, "doiFile");
+
+function doiFiles(database: Reader, keys?: readonly string[]) {
+	return database.select({ parent: file.parentItem, url: file.url, tags: itemTags(file.key) }).from(file).where(and(
+		keys ? matchesItemKeys(file.parentItem, keys) : eq(file.parentItem, item.key),
+		publicItemVisibility(database, [], file),
+		// Only narrow candidates here. resolveBibliographicDoi owns the exact tag
+		// match, including whitespace that PostgreSQL trim() leaves in place.
+		exists(database.select({ key: itemToTag.itemKey }).from(itemToTag).where(and(
+			eq(itemToTag.itemKey, file.key),
+			sql`strpos(lower(${itemToTag.tagName}), ${DOI_ATTACHMENT_TAG}) > 0`,
+		))),
+	));
+}
+
+type Identifiers = PublicPublicationIdentifierRow[];
+type State = Omit<PublicZenodoStateRow, "environment">;
+type Sources = {
+	identifiers: Identifiers | null;
+	state?: State | null;
+	files: BibliographicDoiInput["attachments"];
+};
+
+/** Read the evidence for the displayed DOI in the same snapshot as the parent.
+ * The caller still chooses which parents it can read. */
+export function doiSources(database: Reader, publication: Publication, detail: Detail = "doi") {
+	const ids = database.select(idColumns).from(id)
+		.where(and(eq(id.itemKey, item.key), currentIdentifiers(publication)));
+	const zenodo = database.select(stateColumns).from(state)
+		.where(and(eq(state.itemKey, item.key), currentZenodo(publication)));
+	return {
+		identifiers: sql<Identifiers | null>`(select json_agg(i) from (${ids}) i)`,
+		...(detail === "summary" && { state: sql<State | null>`(select row_to_json(z) from (${zenodo}) z)` }),
+		files: sql<Sources["files"]>`(select json_agg(f) from (${doiFiles(database)}) f)`,
+	};
+}
+
+function summary(record: BibliographicDoiInput, publication: Publication, identifiers?: Identifiers | null, state?: State | null) {
+	if (!identifiers && !state) return;
+	return buildPublicationIdentifierSummary({
+		identifiers: identifiers ?? [],
+		bibliographicDoi: resolvePublicDoi(record),
+		zenodoState: state ? { ...state, environment: publication.zenodo.environment } : null,
+	});
+}
+
+type DoiConfig = Pick<LibraryServerConfig, "services"> & Partial<Pick<LibraryServerConfig, "content">>;
+
+function resolve(record: DoiRecord, publicationIdentifiers: PublicationIdentifierSummary | undefined, files: BibliographicDoiInput["attachments"], config: DoiConfig) {
+	const { DOI, extra } = record;
+	return {
+		publicationIdentifiers,
+		DOI: resolvePublicDoi({ DOI, extra, attachments: files, publicationIdentifiers }, config.content?.tags.hidden ?? []),
+	};
+}
+
+/** Drizzle binds the reader, hidden tags and provider environments when it
+ * builds the statement. Keep one statement per reader. Every request still
+ * checks the supplied record keys and visibility in PostgreSQL. */
+export function prepareDoiRead<T>(
+	prepare: (db: Reader, hidden: readonly string[], publication: Publication) => T,
 ) {
-	const [identifiers, attachments] = await Promise.all([
-		readPublicIdentifiers(database, records, publication),
-		readPublicDoiAttachments(database, records.map(record => record.key)),
-	]);
-	return new Map(records.map(({ key, DOI, extra }) => {
-		const publicationIdentifiers = identifiers.get(key);
-		return [key, {
-			publicationIdentifiers,
-			DOI: resolvePublicDoi({ DOI, extra, attachments: attachments.get(key), publicationIdentifiers }, hiddenTags),
-		}];
+	const statements = new WeakMap<Reader, { settings: string; query: T }>();
+	return (db: Reader, config: LibraryServerConfig) => {
+		const hidden = config.content.tags.hidden;
+		const { publication } = config.services;
+		const settings = JSON.stringify([hidden, publication.crossref.environment, publication.zenodo.environment]);
+		let statement = statements.get(db);
+		if (statement?.settings !== settings) {
+			statement = { settings, query: prepare(db, hidden, publication) };
+			statements.set(db, statement);
+		}
+		return statement.query;
+	};
+}
+
+/** A single card or citation can read its DOI in the parent query. With a list,
+ * fetch each kind of evidence in bulk to avoid a file lookup for every parent. */
+export function publicRecordReader<Fields extends SelectedFields>(
+	name: string,
+	detail: Detail,
+	columns: (db: Reader, hidden: readonly string[]) => Fields,
+) {
+	function reader(one: boolean) {
+		return prepareDoiRead((db, hidden, publication) => {
+			const fields = columns(db, hidden);
+			const key = one ? eq(item.key, sql.placeholder("key")) : matchesItemKeys(item.key, sql.placeholder("keys"));
+			return db.select({ key: item.key, ...fields, ...(one ? { sources: doiSources(db, publication, detail) } : {}) })
+				.from(item).where(and(key, publicParentVisibility(db, hidden)))
+				.prepare(`${name}_${one ? "one" : "many"}_${hidden.length}`);
+		});
+	}
+	const single = reader(true);
+	const batch = reader(false);
+	return async (db: Reader, keys: readonly string[], config: LibraryServerConfig) => {
+		const records = keys.length === 1
+			? await single(db, config).execute({ key: keys[0] })
+			: await batch(db, config).execute({ keys });
+		const dois = await readPublicDois(db, records, config, detail);
+		// Keep the private evidence out of cards and exports.
+		return records.map(row => {
+			const { sources: _sources, ...record } = row;
+			return Object.assign(record, dois.get(row.key)!);
+		});
+	};
+}
+
+/** Fetch just the evidence the parent query didn't already supply. */
+export async function readPublicDois(database: Reader, records: readonly (DoiRecord & { sources?: Sources })[], config: DoiConfig, detail: Detail = "doi") {
+	const publication = config.services.publication;
+	const missing = records.filter(record => !record.sources);
+	const bulk = missing.length ? await batchSources(database, missing, publication, detail) : undefined;
+	return new Map(records.map(record => {
+		const { sources, key } = record;
+		const identifiers = sources
+			? summary(record, publication, sources.identifiers, sources.state)
+			: bulk?.identifiers.get(key);
+		const files = sources ? sources.files : bulk?.files.get(key);
+		return [key, resolve(record, identifiers, files, config)];
 	}));
 }
 
-/** Read only the published attachment metadata used to identify a DOI. */
-async function readPublicDoiAttachments(database: Pick<Database, "select">, keys: readonly string[]) {
-	const byParent = new Map<string, BibliographicDoiAttachment[]>();
-	if (!keys.length) return byParent;
-	const rows = await database.select({ parent: item.parentItem, url: item.url, tags: itemTags(item.key) })
-		.from(item)
-		.where(and(
-			matchesItemKeys(item.parentItem, keys),
-			publicItemVisibility(database, []),
-			// Only narrow the candidates here. resolveBibliographicDoi owns the exact
-			// tag match, including whitespace that PostgreSQL trim() leaves in place.
-			exists(database.select({ key: itemToTag.itemKey }).from(itemToTag).where(and(
-				eq(itemToTag.itemKey, item.key),
-				sql`strpos(lower(${itemToTag.tagName}), ${DOI_ATTACHMENT_TAG}) > 0`,
-			))),
-		))
-		.prepare("public_doi_attachments").execute();
-	for (const row of rows) {
-		if (!row.parent) continue;
-		const attachments = byParent.get(row.parent) ?? [];
-		attachments.push({ url: row.url, tags: row.tags });
-		byParent.set(row.parent, attachments);
-	}
-	return byParent;
+async function batchSources(database: Reader, records: readonly DoiRecord[], publication: Publication, detail: Detail) {
+	const [identifiers, attachments] = await Promise.all([
+		readPublicIdentifiers(database, records, publication, detail),
+		doiFiles(database, records.map(record => record.key)).prepare("public_doi_attachments").execute(),
+	]);
+	return { identifiers, files: Map.groupBy(attachments, row => row.parent) };
 }
 
-/** Batch-read current provider identifiers for records already checked for public access. */
-export async function readPublicIdentifiers(
-	database: Pick<Database, "select">,
-	records: readonly DoiRecord[],
-	publication: LibraryServerConfig["services"]["publication"],
-) {
+/** The full projection already reads the files. Read just its provider identifiers in bulk. */
+export async function readPublicIdentifiers(database: Reader, records: readonly DoiRecord[], publication: Publication, detail: Detail = "summary") {
 	const summaries = new Map<string, PublicationIdentifierSummary>();
-	const activeParentKeys = records.map((record) => record.key);
-	if (activeParentKeys.length === 0) return summaries;
-	const [identifierRows, zenodoStateRows] = await Promise.all([
-		prepareSingleRecord(activeParentKeys, "public_identifiers", database
-			.select({
-				doi: publicationIdentifier.doi,
-				itemKey: publicationIdentifier.itemKey,
-				lifecycle: publicationIdentifier.lifecycle,
-				ownership: publicationIdentifier.ownership,
-				registrar: publicationIdentifier.registrar,
-				role: publicationIdentifier.role,
-			})
-			.from(publicationIdentifier)
-			.where(
-				and(
-					matchesItemKeys(publicationIdentifier.itemKey, activeParentKeys),
-					sql`${publicationIdentifier.isCurrent} = true`,
-					or(
-						and(
-							eq(publicationIdentifier.registrar, "crossref"),
-							eq(publicationIdentifier.environment, publication.crossref.environment),
-						),
-						and(
-							eq(publicationIdentifier.registrar, "zenodo"),
-							eq(publicationIdentifier.environment, publication.zenodo.environment),
-						),
-					),
-				),
-			)
-			.orderBy(
-				asc(publicationIdentifier.itemKey),
-				asc(publicationIdentifier.registrar),
-				asc(publicationIdentifier.role),
-			)),
-		database
-			.select({
-				itemKey: publicationSyncState.itemKey,
-				zenodoParentId: publicationSyncState.zenodoParentId,
-				zenodoRecordId: publicationSyncState.zenodoRecordId,
-			})
-			.from(publicationSyncState)
-			.where(
-				and(
-					matchesItemKeys(publicationSyncState.itemKey, activeParentKeys),
-					eq(publicationSyncState.provider, "zenodo"),
-					eq(publicationSyncState.environment, publication.zenodo.environment),
-				),
-			).prepare("public_zenodo_state").execute(),
+	const keys = records.map(record => record.key);
+	if (!keys.length) return summaries;
+	const [ids, states] = await Promise.all([
+		prepareSingleRecord(keys, "public_identifiers", database.select({ itemKey: id.itemKey, ...idColumns }).from(id)
+			.where(and(matchesItemKeys(id.itemKey, keys), currentIdentifiers(publication)))),
+		detail === "doi" ? [] : database.select({ itemKey: state.itemKey, ...stateColumns }).from(state)
+			.where(and(matchesItemKeys(state.itemKey, keys), currentZenodo(publication))).prepare("public_zenodo_state").execute(),
 	]);
-	const identifiersByItem = new Map<
-		string,
-		Array<(typeof identifierRows)[number]>
-	>();
-	for (const row of identifierRows) {
-		const identifiers = identifiersByItem.get(row.itemKey) ?? [];
-		identifiers.push(row);
-		identifiersByItem.set(row.itemKey, identifiers);
-	}
-	const zenodoStateByItem = new Map(
-		zenodoStateRows.map((row) => [row.itemKey, row]),
-	);
-
+	const byKey = Map.groupBy(ids, row => row.itemKey);
+	const sync = new Map(states.map(row => [row.itemKey, row]));
 	for (const record of records) {
-		const key = record.key;
-		const state = zenodoStateByItem.get(key);
-		const identifiers = identifiersByItem.get(key);
-		if (!identifiers && !state) continue;
-		const summary = buildPublicationIdentifierSummary({
-			identifiers: identifiers ?? [],
-			bibliographicDoi: resolvePublicDoi(record),
-			zenodoState: state
-				? { ...state, environment: publication.zenodo.environment }
-				: null,
-		});
-		if (summary) summaries.set(key, summary);
+		const value = summary(record, publication, byKey.get(record.key), sync.get(record.key));
+		if (value) summaries.set(record.key, value);
 	}
 	return summaries;
 }
