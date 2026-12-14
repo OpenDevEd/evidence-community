@@ -1,6 +1,25 @@
 import { expect, it } from "vitest";
 
-import { countryRows, modeOf, modesOf, scaleTop } from "@/components/pages/map-measure";
+import { countryRows, differentMapCounts, modeOf, modesOf, scaleTop } from "@/components/pages/map-measure";
+import { libraryConfigSchema } from "@/config/library-config/schema";
+import { loadSearchParams } from "@/lib/searchParams";
+import { maximalLibraryConfig } from "../fixtures/library-config";
+
+it("compares the map's filters with its initial scope and the tooltip's full scope separately", () => {
+	const config = libraryConfigSchema.parse(maximalLibraryConfig);
+	config.search = { ...config.search, fullText: true, scopes: ["title", "documents"], defaultScope: "documents" };
+	config.filters.tagFilters = [];
+	const plain = loadSearchParams({});
+	expect(differentMapCounts(plain, config)).toBe(false);
+	expect(differentMapCounts(plain, config, "title")).toBe(true);
+	expect(differentMapCounts({ ...plain, scope: "title" }, config)).toBe(true);
+	expect(differentMapCounts({ ...plain, country: ["KE"] }, config)).toBe(true);
+	config.filters.tagFilters = [
+		{ id: "status", label: "Status", enabled: true, placement: "card", defaults: ["Reviewed"], options: [{ value: "Reviewed", prefix: false }] },
+	];
+	expect(differentMapCounts(plain, config)).toBe(true);
+	expect(differentMapCounts({ ...plain, tags: ["status:*"] }, config)).toBe(false);
+});
 
 // Kenya 241 records in 57.5 million people, Monaco 16 in 38,341, China 9,010 in 1.41 billion; Anguilla has no population figure.
 const FACET = { KE: 241, MC: 16, CN: 9010, AI: 5, ZZ: 3 };

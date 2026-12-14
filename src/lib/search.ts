@@ -24,7 +24,7 @@ import { inferParserType } from "nuqs";
 import { cacheLife, cacheTag } from "next/cache";
 import { addRegionsToFacetDistribution, createCountryFilters } from "./country";
 import { searchParamsLoader } from "./searchParams";
-import { lastNumberedPage, offersSources, resolveSearchQuery, type SearchQueryConfig } from "./search-query";
+import { facetParams, lastNumberedPage, offersSources, resolveSearchQuery, type SearchQueryConfig } from "./search-query";
 import { SEARCH_RESULT_LIMITS, SOURCES_FIELD } from "./search-filter-constants";
 import {
 	decodeCursor,
@@ -515,7 +515,7 @@ export async function getPublicFacetsJson(
 	searchParams: Partial<inferParserType<typeof searchParamsLoader>>,
 ) {
 	const libraryConfig = await getLibraryConfig();
-	return readFacets(libraryConfig.revision, libraryConfig, searchParams);
+	return readFacets(libraryConfig.revision, libraryConfig, facetParams(searchParams, libraryConfig));
 }
 
 function filterCounts(

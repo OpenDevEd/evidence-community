@@ -7,7 +7,7 @@ export type TagSelections = Record<string, string[]>;
 /** The address's mark for a filter a reader emptied, so its defaults don't come back. */
 const NONE = "*";
 /** A `tags` value alone that asks for the whole library: every filter empty, no defaults. Whole-library counts send it. */
-export const WHOLE_LIBRARY_TAGS = ["*"];
+export const WHOLE_LIBRARY_TAGS = [NONE];
 const SEPARATOR = ":";
 
 const enabledFilters = (filters: readonly TagFilter[]) => filters.filter((filter) => filter.enabled);
@@ -46,6 +46,12 @@ export function tagParam(selections: TagSelections, filters: readonly TagFilter[
 /** Whether every filter is at its defaults, so there is nothing for Clear filters to put back. */
 function atDefaults(selections: TagSelections, filters: readonly TagFilter[]) {
 	return tagParam(selections, filters).length === 0;
+}
+
+/** A server read with no tags counts every record. In a reader's address an empty list applies the defaults. */
+export function facetTags(param: string[] | undefined, filters: readonly TagFilter[]) {
+	if (param && !param.includes(NONE)) return param;
+	return atDefaults({}, filters) ? [] : WHOLE_LIBRARY_TAGS;
 }
 
 /** The tag filters' chips: every tag ticked, defaults too, and each filter whose defaults the reader emptied. */

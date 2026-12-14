@@ -19,14 +19,13 @@ import { useMouse, useWindowSize } from "@uidotdev/usehooks";
 import useSWR from "swr";
 import type { FacetsGetResponse } from "@/app/api/facets/types";
 import { buildFacetsQuery, fetcher } from "@/lib/utils";
-import { RESULT_PARAMS } from "@/lib/searchParams";
 import { useItemsList } from "@/hooks/useItemsList";
 import { A3ToA2, COUNTRIES, COUNTRY_PARAMS } from "@/constants/misc";
 import ItemsList from "../features/items/ItemsList";
 import { Card } from "@/components/nextui/Card";
 import { PANEL } from "./evidence/lists";
 import { BackButton } from "./evidence/paper";
-import { countryRows, listOf, measureOf, modeField, modeOf, modeParam, perPerson, scaleTop, shadeOf, totalIn, type CountryMode, type CountryRow, type Measure } from "./map-measure";
+import { countryRows, differentMapCounts, listOf, measureOf, modeField, modeOf, modeParam, perPerson, scaleTop, shadeOf, totalIn, type CountryMode, type CountryRow, type Measure } from "./map-measure";
 import { MapPanel, MapSheet, SIDE_WIDTH, useCountryMode, useMeasure } from "./map-panel";
 import { TipFigures, useValueFormat } from "./map-figures";
 import { DOT, useInstitutionLayer } from "./map-institutions";
@@ -35,8 +34,8 @@ import { twMerge } from "@/lib/tw-merge";
 import useBreakpoint from "@/hooks/useBreakpoint";
 import { useLibraryConfig } from "@/context/LibraryConfigProvider";
 import { INSTITUTION_FILTER_FIELD, institutionNameKey } from "@/config/library-config/institutions";
-import { everyRecordScope, resolveRuntimeSearchScope, type RuntimeSearch } from "@/config/library-config/search";
-import { tagSelections, WHOLE_LIBRARY_TAGS, type TagFilter } from "@/lib/tag-filters";
+import { everyRecordScope, scopeWithoutWords, type RuntimeSearch } from "@/config/library-config/search";
+import { facetParams } from "@/lib/search-query";
 
 function MouseTooltip({
 	content,
@@ -198,7 +197,7 @@ function clearResults(props: ReturnType<typeof useItemsList>, search: RuntimeSea
 	props.handleClearFilters();
 	props.handleSearchChange("");
 	const every = everyRecordScope(search);
-	if (every && resolveRuntimeSearchScope(props.queryParams.scope, search) === "documents") props.handleScopeChange(new Set([every]));
+	if (every && scopeWithoutWords(props.queryParams.scope, search) !== every) props.handleScopeChange(new Set([every]));
 }
 
 /** The sheet's bar: back to the list (`list`, the countries or the institutions), then what the results are of, which folds the
@@ -735,25 +734,17 @@ function useCountryCounts(params: ReturnType<typeof useItemsList>["queryParams"]
 	return { facet, stale: isValidating && facet !== NO_COUNTS };
 }
 
-/** Whether a search, a filter, a chosen place or the Documents scope narrows the map. The other scopes only choose which fields a
- * search reads, so alone they narrow nothing; so does Documents where it is the only scope. A tag filter's defaults narrow it too,
- * though the address doesn't name them. */
-const narrows = (params: ReturnType<typeof useItemsList>["queryParams"], search: RuntimeSearch, tagFilters: readonly TagFilter[]) =>
-	(everyRecordScope(search) !== undefined && resolveRuntimeSearchScope(params.scope, search) === "documents") ||
-	RESULT_PARAMS.some((key) => key !== "scope" && key !== "tags" && params[key].length > 0) ||
-	Object.values(tagSelections(params.tags, tagFilters)).some((ticked) => ticked.length > 0);
-
-/** The whole library: no filter, and a scope that reads every record. */
-const wholeLibrary = (search: RuntimeSearch) => ({ scope: everyRecordScope(search) ?? "", tags: WHOLE_LIBRARY_TAGS });
-
 /**
  * The whole library's counts, for the tooltips' first line: its countries in the mode and its institutions. Only while the map is
- * narrowed.
+ * narrowed. Until then share the map's request, so its answer is also the right total to keep while a filter loads.
  */
 function useLibraryTotals(params: ReturnType<typeof useItemsList>["queryParams"], mode: CountryMode) {
-	const { search, filters } = useLibraryConfig();
-	const library = useSWR<FacetsGetResponse>(buildFacetsQuery(wholeLibrary(search)), fetcher, COUNTS_OPTIONS).data;
-	if (!narrows(params, search, filters.tagFilters) || !library) return {};
+	const config = useLibraryConfig();
+	const scope = everyRecordScope(config.search);
+	const narrowed = differentMapCounts(params, config, scope);
+	const whole = narrowed ? facetParams({ scope }, config) : params;
+	const library = useSWR<FacetsGetResponse>(buildFacetsQuery(whole), fetcher, COUNTS_OPTIONS).data;
+	if (!narrowed || !library) return {};
 	return { countries: countsIn(library, mode), institutions: library.facetDistribution?.[INSTITUTION_FILTER_FIELD] as Record<string, number> | undefined };
 }
 

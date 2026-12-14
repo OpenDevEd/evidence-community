@@ -1,5 +1,17 @@
+import { scopeWithoutWords } from "@/config/library-config/search";
 import { COUNTRIES, COUNTRY_PARAMS } from "@/constants/misc";
 import POPULATION from "@/constants/population.json";
+import type { SearchQueryConfig } from "@/lib/search-query";
+import { RESULT_PARAMS, type resultParams } from "@/lib/searchParams";
+import { tagSelections } from "@/lib/tag-filters";
+
+/** Only Documents limits the records without search text. The map centres on the default scope,
+ * while the tooltips compare against every record. Default tag selections still filter a plain address. */
+export function differentMapCounts(params: ReturnType<typeof resultParams>, { search, filters }: SearchQueryConfig, scope?: string) {
+	return scopeWithoutWords(params.scope, search) !== scopeWithoutWords(scope, search) ||
+		RESULT_PARAMS.some((key) => key !== "scope" && key !== "tags" && params[key].length > 0) ||
+		Object.values(tagSelections(params.tags, filters.tagFilters)).some((ticked) => ticked.length > 0);
+}
 
 /** What a country's colour and place in the list show: its records for each million people living there, or its records. */
 export const MEASURES = ["people", "records"] as const;

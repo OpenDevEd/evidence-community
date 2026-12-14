@@ -12,7 +12,7 @@ import { geoEqualEarth } from "d3-geo";
 import { notFound } from "next/navigation";
 import { connection } from "next/server";
 import { preload } from "react-dom";
-import { modeField, modeOf, type CountryMode } from "@/components/pages/map-measure";
+import { differentMapCounts, modeField, modeOf, type CountryMode } from "@/components/pages/map-measure";
 
 type Places = Record<string, [number, number]>;
 type Counts = Record<string, number>;
@@ -50,7 +50,9 @@ export default async function MapPage({ searchParams }: Props) {
 	const params = await searchParams;
 	const mode = modeOf(params.by, config.filters.institution.mode !== "hidden");
 	// The whole library's counts place the map; the counts for the page's filters, chosen countries included, colour it and fill the list from the first frame.
-	const [library, filtered] = await Promise.all([countsOf({}, mode), countsOf(loadSearchParams(params), mode)]);
+	const query = loadSearchParams(params);
+	const centre = countsOf({}, mode);
+	const [library, filtered] = await Promise.all([centre, differentMapCounts(query, config) ? countsOf(query, mode) : centre]);
 	return <Map focus={library && middleOf(places, library)} places={places} counts={filtered} />;
 }
 
