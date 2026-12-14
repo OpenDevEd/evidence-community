@@ -3,7 +3,8 @@ import useSWR from "swr";
 import { usePathname } from "next/navigation";
 import { fetcher, buildItemsQuery } from "@/lib/utils";
 import { listingParams } from "@/lib/searchParams";
-import { CacheContext, useLastFetchedData } from "@/context/Providers";
+import { CacheContext } from "@/context/Providers";
+import { rememberListedItems } from "@/lib/listed-items";
 import { ItemsGetResponse } from "@/app/api/items/types";
 import { useFiltersContext } from "@/context/FiltersProvider";
 
@@ -19,7 +20,6 @@ function useItemsResults(
 	userData?: any
 ) {
 	const pathname = usePathname();
-	const { setLastFetchedData } = useLastFetchedData();
 	const { cacheItems, getCachedItems } = useContext(CacheContext);
 
 	const itemsQuery = useMemo(
@@ -60,7 +60,7 @@ function useItemsResults(
 			} else if (last < params.page) {
 				handlePageChange(last);
 			}
-			setLastFetchedData(data);
+			rememberListedItems(data.items);
 			document.dispatchEvent(
 				new Event("ZoteroItemUpdated", {
 					bubbles: true,

@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, Suspense, use, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { Suspense, use, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { animate, MotionConfig, motion, useInView, useReducedMotion, useScroll, useTransform } from "framer-motion";
 import { useHydrated } from "@/hooks/useHydrated";
@@ -8,7 +8,7 @@ import { getRuntimeLinkHref } from "@/config/library-config/links";
 import { useFormatter, useLocale, useTranslations } from "next-intl";
 import useSWR, { preload, useSWRConfig } from "swr";
 import { fetcher } from "@/lib/utils";
-import { useLastFetchedData } from "@/context/Providers";
+import { rememberListedItems } from "@/lib/listed-items";
 import type { ItemsGetResponse } from "@/app/api/items/types";
 import { exampleQuestions } from "./home-content";
 import { Link, useRouter } from "@/i18n/routing";
@@ -58,17 +58,10 @@ type ItemLinkProps = { onClick?: () => void; onPointerEnter?: () => void; onFocu
  * the item page, which shows it at once while the full record loads, as it does coming from a result list. Only list
  * copies are handed over: a partial record would fill in after the page opens.
  */
-const HandOff = createContext<(item: ListItem | undefined) => ItemLinkProps>(() => ({}));
-
-/** Kept apart from the page, so remembering a copy re-renders only this and not everything inside it. */
-function HandOffProvider({ children }: { children: React.ReactNode }) {
-	const { setLastFetchedData } = useLastFetchedData();
-	const handOff = useCallback((item: ListItem | undefined): ItemLinkProps => {
-		if (!item) return {};
-		const start = () => preloadItemCovers(item);
-		return { onClick: () => setLastFetchedData({ items: [item] } as ItemsGetResponse), onPointerEnter: start, onFocus: start, onTouchStart: start };
-	}, [setLastFetchedData]);
-	return <HandOff value={handOff}>{children}</HandOff>;
+function handOff(item: ListItem | undefined): ItemLinkProps {
+	if (!item) return {};
+	const start = () => preloadItemCovers(item);
+	return { onClick: () => rememberListedItems([item]), onPointerEnter: start, onFocus: start, onTouchStart: start };
 }
 
 /**
@@ -249,7 +242,6 @@ function Preview({ shows, data, surface, questions }: { shows: Part; data: HomeD
 
 function LatestPublications({ data }: { data: HomeData }) {
 	const format = useFormatter();
-	const handOff = use(HandOff);
 	return (
 		<ol className="grid grid-cols-2 gap-x-5 gap-y-8 sm:grid-cols-3 lg:grid-cols-6">
 			{data.recent.slice(0, 6).map((item) => (
@@ -269,7 +261,6 @@ function LatestPublications({ data }: { data: HomeData }) {
 
 function MostCited({ data }: { data: HomeData }) {
 	const format = useFormatter();
-	const handOff = use(HandOff);
 	return (
 		<ol className="grid gap-x-10 gap-y-8 sm:grid-cols-3">
 			{data.cited.map((row) => (
@@ -604,7 +595,6 @@ function Timeline({ steps, data, cover, copy }: { steps: Step[]; data: HomeData 
 
 /** The followed publication's cover beside the track, or its place while the figures load. */
 function TimelineCover({ journey, cover, copy }: { journey: HomeData["journey"]; cover?: string; copy?: ListItem }) {
-	const handOff = use(HandOff);
 	// The publication as a printed thing: turned towards its journey, pages showing at the edge, a light passing over it
 	// as it comes into view; it turns to face the reader under the pointer.
 	return journey ? (
@@ -734,7 +724,6 @@ function HeroRow({ data }: { data: HomeData }) {
  * From xl up, where it fits beside the text; still for reduced motion; each cover opens its publication.
  */
 function HeroShelf({ data }: { data: HomeData }) {
-	const handOff = use(HandOff);
 	const covered = data.recent.filter((publication) => data.covers[publication.key]);
 	if (covered.length < 4) return null;
 	// Each column takes its own run of first pages, so no two show the same one while the library has enough; a column
@@ -1218,7 +1207,6 @@ function Ranked({ rows, total, toneOf, link }: { rows: Row[]; total?: number; to
  * as a backing, so on a tinted band it comes out the same grey as in the library instead of letting the band through.
  */
 function PublicationList({ items, className = "" }: { items: (ListItem | undefined)[]; className?: string }) {
-	const handOff = use(HandOff);
 	// The cards change with every row and tab the explorer shows, so their entrance is a CSS animation on mount, which
 	// always ends visible; the band around them already rises into view as a whole. A missing item is a placeholder card.
 	// The hand-off listens while the click travels down, because the gap-map card's "View details" button stops it on the way up.
@@ -1439,14 +1427,12 @@ export default function HomePage(props: Props) {
 	const closeChatForListLinks = useCloseChatForListLinks();
 	return (
 		<MotionConfig reducedMotion="user">
-			<HandOffProvider>
-				<div className="contents" onClickCapture={closeChatForListLinks}>
-					<PageContainer className="flex flex-col py-0 lg:py-0 xl:py-0">
-						<Hero name={props.name} intro={props.rich.intro} data={props.data} tone={props.tones.page} shapes={props.shapes} />
-						<Bands {...props} />
-					</PageContainer>
-				</div>
-			</HandOffProvider>
+			<div className="contents" onClickCapture={closeChatForListLinks}>
+				<PageContainer className="flex flex-col py-0 lg:py-0 xl:py-0">
+					<Hero name={props.name} intro={props.rich.intro} data={props.data} tone={props.tones.page} shapes={props.shapes} />
+					<Bands {...props} />
+				</PageContainer>
+			</div>
 		</MotionConfig>
 	);
 }
