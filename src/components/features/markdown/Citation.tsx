@@ -1,5 +1,6 @@
 "use client";
 
+import { prepareControl } from "@/lib/prepare-control";
 import { HugeiconsIcon } from "@/components/icons/Hugeicon";
 import { Add01Icon, BookOpen01Icon, LinkSquare01Icon } from "@hugeicons/core-free-icons";
 import { CoverImage } from "@/components/features/items/CoverImage";
@@ -110,8 +111,7 @@ function SaveToCollectionButton({ itemKey, onOpen }: { itemKey: string; onOpen: 
 				size="sm"
 				aria-label={t("selectCollection")}
 				onPress={() => picker.open(onOpen)}
-				onPointerEnter={picker.warm}
-				onFocus={picker.warm}
+				{...prepareControl(picker.warm)}
 				className={cardIconButtonClassName}
 			>
 				<HugeiconsIcon icon={Add01Icon} className="size-3" />

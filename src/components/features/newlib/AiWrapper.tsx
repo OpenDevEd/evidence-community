@@ -1,5 +1,6 @@
 "use client";
 
+import { prepareControl } from "@/lib/prepare-control";
 import type { Item } from "@/app/api/item/types";
 import { Button } from "@/components/nextui/Button";
 import {
@@ -40,8 +41,7 @@ function AiMenu({
 			<DropdownTrigger>
 				<Button
 					aria-label={ariaLabel}
-					onPointerEnter={prepareChatText}
-					onFocus={prepareChatText}
+					{...prepareControl(prepareChatText)}
 					size="sm"
 				>
 					<HugeiconsIcon icon={SparklesIcon} />

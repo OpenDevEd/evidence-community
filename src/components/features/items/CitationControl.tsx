@@ -3,7 +3,8 @@
 import { useCallback, useState, type ReactNode } from "react";
 import { LazyMotion, domAnimation, m, useReducedMotion } from "framer-motion";
 import { useLocale, useTranslations } from "next-intl";
-import useSWR, { preload, unstable_serialize, useSWRConfig, type Cache } from "swr";
+import useSWR, { useSWRConfig } from "swr";
+import { preloadOnce } from "@/lib/preload-once";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/nextui/Popover";
 import { HugeiconsIcon } from "@/components/icons/Hugeicon";
 import { MessageSquareQuoteIcon } from "@hugeicons/core-free-icons";
@@ -29,6 +30,7 @@ import {
 	loadSelectedCitation,
 } from "@/lib/citation-client";
 import { useCitationStyle } from "@/hooks/useCitationStyle";
+import { prepareControl } from "@/lib/prepare-control";
 import { buildSiteUrl } from "@/lib/site-url";
 
 function CitationContent({
@@ -149,15 +151,6 @@ const citationOptions = {
 	revalidateIfStale: false,
 };
 
-/** SWR shares a preload until the panel consumes it. After that, reuse the panel's cache. */
-function prepareCitation<Key extends readonly unknown[], Result>(cache: Cache, key: Key, load: (key: Key) => Promise<Result>) {
-	const state = cache.get(unstable_serialize(key));
-	if (state?.data !== undefined || state?.isValidating) return;
-	return preload(key, load).catch(() => {
-		/* The panel offers retry if this request fails. */
-	});
-}
-
 function useCitationResult(
 	request: ReturnType<typeof citationRequest>,
 	format: CitationStyle | undefined,
@@ -178,7 +171,7 @@ function useCitationResult(
 				if (window.requestIdleCallback) window.requestIdleCallback(() => done(), { timeout: 100 });
 				else window.setTimeout(done, 16);
 			});
-			await prepareCitation(cache, key, loadSelectedCitation);
+			await preloadOnce(cache, key, loadSelectedCitation);
 		}
 	}
 	return {
@@ -311,7 +304,7 @@ export function CitationControl({ item }: { item: CitationItem | undefined }) {
 				? buildSiteUrl(`/lib/${item.key}`, identity.baseUrl)
 				: undefined,
 		);
-		void prepareCitation(cache, request, loadCardCitations);
+		void preloadOnce(cache, request, loadCardCitations);
 	};
 	return (
 		<Popover
@@ -323,8 +316,7 @@ export function CitationControl({ item }: { item: CitationItem | undefined }) {
 		>
 			<PopoverTrigger>
 				<Button
-					onPointerEnter={prepare}
-					onFocus={prepare}
+					{...prepareControl(prepare)}
 					size="sm"
 					aria-label={t("cite")}
 					startContent={

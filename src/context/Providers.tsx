@@ -1,5 +1,6 @@
 "use client";
 
+import { trackMousePosition } from "@/lib/prepare-control";
 import { NextUIProvider } from "@nextui-org/react";
 import { ThemeProvider } from "next-themes";
 import { useLocale } from "next-intl";
@@ -199,6 +200,7 @@ export default function Providers({
 	const locale = useLocale();
 	const uiLocale = locale === "cn" ? "zh-CN" : locale;
 	const { analytics, theme } = useLibraryConfig();
+	useEffect(trackMousePosition, []);
 
 	return (
 		<ThemeProvider

@@ -1,3 +1,4 @@
+import { prepareControl } from "@/lib/prepare-control";
 import { CitationControl } from "./CitationControl";
 import { useAuthorProfiles } from "@/lib/authors/use-author-profiles";
 import { HugeiconsIcon, type IconSvgElement } from "@/components/icons/Hugeicon";
@@ -23,7 +24,7 @@ import { FuturePublicationHint } from "./FuturePublicationHint";
 import { StudyTypeLabel } from "./StudyTypeLabel";
 import { isFuturePublication } from "@/lib/bibliographic-date";
 import { Link } from "@/i18n/routing";
-import { preloadItemCovers } from "./PdfCover";
+import { prepareItemCovers } from "./PdfCover";
 import { useFormatter, useTranslations, useLocale } from "next-intl";
 import { Button } from "@/components/nextui/Button";
 import { cloneElement, useState, useMemo, useId, useRef } from "react";
@@ -80,8 +81,7 @@ export function AddButton({
 					isIconOnly
 					size="sm"
 					onPress={() => picker.open(onOpen)}
-					onPointerEnter={picker.warm}
-					onFocus={picker.warm}
+					{...prepareControl(picker.warm)}
 					aria-label={t("addResourceAriaLabel")}
 				>
 					<HugeiconsIcon icon={Add01Icon} className="size-5" />
@@ -309,9 +309,7 @@ function ResourceInteractions({
 						as={Link}
 						href={itemHref}
 						{...(linksInNewTab ? NEW_TAB : {})}
-						onPointerEnter={() => preloadItemCovers(itemData)}
-						onFocus={() => preloadItemCovers(itemData)}
-						onTouchStart={() => preloadItemCovers(itemData)}
+						{...prepareItemCovers(itemData)}
 						size="sm"
 						startContent={
 							<HugeiconsIcon

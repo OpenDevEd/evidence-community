@@ -1,5 +1,7 @@
 "use client";
 
+import { mergeProps } from "react-aria";
+import { prepareControl } from "@/lib/prepare-control";
 import { useTranslations } from "next-intl";
 import { FlowchartIcon } from "@hugeicons/core-free-icons";
 import { useEffect, useRef, useState, type ReactNode, type Ref } from "react";
@@ -19,7 +21,10 @@ export const muted = "text-black/55 dark:text-white/55";
 const ROW = "flex w-full min-w-0 items-start gap-2.5 rounded-xl px-3 py-2 text-left outline-none transition-colors hover:bg-black/[0.04] focus-visible:ring-2 focus-visible:ring-accent dark:hover:bg-white/[0.06]";
 
 export type Filters = ReturnType<typeof useFiltersContext>;
-export type OnHover = (index: number | null, label?: Label) => void;
+export type OnHover = {
+	show: (index: number | null, label?: Label) => void;
+	prepare: (index: number) => void;
+};
 /**
  * What the map lights, as the panel lists it: under which heading, its papers in order, the first ones' lines as the search sent
  * them, whether that is all of them yet, and
@@ -50,10 +55,10 @@ const spokenVerdict = (verdict: number, t: ReturnType<typeof useTranslations<"ev
 function Row({ index, verdict, label, outside, note, onOpen, onHover, selected }: { index: number; verdict: number; label: Label | undefined; outside: boolean; note?: string; onOpen: () => void; onHover: OnHover; selected?: boolean }) {
 	const t = useTranslations("evidenceMap");
 	const aside = [outside ? t("outsideLibrary") : "", note ?? ""].filter(Boolean);
-	const enter = () => onHover(index, label), leave = () => onHover(null);
+	const enter = () => onHover.show(index, label), leave = () => onHover.show(null);
 	return (
 		<li>
-			<button type="button" onClick={onOpen} onPointerEnter={enter} onPointerLeave={leave} onFocus={enter} onBlur={leave} className={twMerge(ROW, selected && "bg-accent/10 dark:bg-accent/15")}>
+			<button type="button" onClick={onOpen} {...mergeProps(prepareControl(() => onHover.prepare(index)), { onFocus: enter, onBlur: leave })} onPointerEnter={enter} onPointerLeave={leave} className={twMerge(ROW, selected && "bg-accent/10 dark:bg-accent/15")}>
 				<span className="mt-0.5 flex w-4 justify-center"><VerdictIcon verdict={verdict} /></span>
 				<span className="sr-only">{spokenVerdict(verdict, t)}</span>
 				<RowText who={label?.who ?? t("unknownAuthor")} year={label?.year} title={label?.title} aside={aside} />

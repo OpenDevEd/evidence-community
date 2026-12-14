@@ -1,5 +1,6 @@
 "use client";
 
+import { prepareControl } from "@/lib/prepare-control";
 import { HugeiconsIcon } from "@/components/icons/Hugeicon";
 import {
 	BookSearchIcon,
@@ -637,8 +638,7 @@ export default function NavbarSearch() {
 						startContent={
 							<HugeiconsIcon icon={CompassIcon} className="size-5 shrink-0" />
 						}
-						onPointerEnter={prepareExplore}
-						onFocus={prepareExplore}
+						{...prepareControl(prepareExplore)}
 						onPress={event => {
 							prepareExplore();
 							if (error) void retryExplore();

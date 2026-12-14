@@ -1,7 +1,9 @@
 "use client";
 
 import * as HoverCardPrimitive from "@radix-ui/react-hover-card";
-import type { ComponentProps } from "react";
+import { createContext, use, useState, type ComponentProps, type PointerEvent } from "react";
+import { mergeProps } from "react-aria";
+import { onMousePause } from "@/lib/prepare-control";
 import { HOVER_CARD_CLOSE_DELAY, HOVER_CARD_DELAY } from "@/components/nextui/Tooltip";
 import { twMerge } from "@/lib/tw-merge";
 
@@ -26,19 +28,44 @@ export type InlineCitationCardProps = ComponentProps<
 	typeof HoverCardPrimitive.Root
 >;
 
+const MousePreview = createContext<(ReturnType<typeof onMousePause> & {
+	onPointerEnter: (event: PointerEvent) => void;
+}) | null>(null);
+
 export function InlineCitationCard({
 	openDelay = HOVER_CARD_DELAY,
 	closeDelay = HOVER_CARD_CLOSE_DELAY,
+	open: controlled,
+	defaultOpen = false,
+	onOpenChange,
 	children,
 	...props
 }: InlineCitationCardProps) {
+	const [local, setLocal] = useState(defaultOpen);
+	const open = controlled ?? local;
+	function change(next: boolean) {
+		if (controlled === undefined) setLocal(next);
+		onOpenChange?.(next);
+	}
+
+	// A preview fetches the publication when it opens. Wait for a mouse pause
+	// instead of opening on scroll. Radix handles focus, pen and the handoff
+	// between an open card and its link.
+	const mouse = {
+		...onMousePause(() => change(true), openDelay),
+		onPointerEnter(event: PointerEvent) {
+			if (!open && event.pointerType === "mouse") event.preventDefault();
+		},
+	};
 	return (
 		<HoverCardPrimitive.Root
+			open={open}
+			onOpenChange={change}
 			openDelay={openDelay}
 			closeDelay={closeDelay}
 			{...props}
 		>
-			{children}
+			<MousePreview value={mouse}>{children}</MousePreview>
 		</HoverCardPrimitive.Root>
 	);
 }
@@ -51,7 +78,7 @@ export function InlineCitationCardTrigger(
 	{ children, ...props }: InlineCitationCardTriggerProps,
 ) {
 	return (
-		<HoverCardPrimitive.Trigger asChild {...props}>
+		<HoverCardPrimitive.Trigger asChild {...mergeProps(props, use(MousePreview))}>
 			{children}
 		</HoverCardPrimitive.Trigger>
 	);
