@@ -7,10 +7,6 @@ type StyleNode = {
 
 export type CitationUse = "card" | "numbered" | "unnumbered";
 
-// One bibliography entry needs neither the in-text layout nor a sort order.
-// Note-only styles still need their citation layout.
-const cardSkips = new Set(["citation", "sort"]);
-
 function isCitationNumber(node: StyleNode) {
 	return node.attrs.variable === "citation-number" && ["text", "number", "label"].includes(node.name);
 }
@@ -28,7 +24,9 @@ export function copyCitationStyle(style: unknown, use: CitationUse): unknown {
 		if (!numbered && node.name === "bibliography") bibliographies.push(next);
 		for (const child of node.children) {
 			if (typeof child === "string") next.children.push(child);
-			else if (card && cardSkips.has(child.name)) continue;
+			// A single entry needs no sorting, but citeproc uses the citation
+			// layout to distinguish names even when rendering a bibliography.
+			else if (card && child.name === "sort") continue;
 			else if (!numbered && isCitationNumber(child)) removed = true;
 			else next.children.push(copy(child));
 		}

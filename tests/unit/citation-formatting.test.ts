@@ -11,6 +11,16 @@ const article = {
 };
 
 describe("record citations", () => {
+	it.each(["author", "editor"] as const)("distinguishes names with the same surname and initial in Harvard (%s)", async (role) => {
+		const data = itemToCitationData({
+			...article,
+			creators: ["John", "Jane"].map((firstName) => ({ firstName, lastName: "Smith", creatorType: role })),
+		})!;
+		const { harvard } = await formatCitations(data, "en-GB");
+		expect(harvard.text).toContain("Smith, John and Smith, Jane");
+		expect(harvard.html).toContain("Smith, John and Smith, Jane");
+	});
+
 	it("formats the record with the selected style without a translation service", async () => {
 		const data = itemToCitationData(article)!;
 		expect(data.issued).toEqual({ "date-parts": [[2026, 9]] });
