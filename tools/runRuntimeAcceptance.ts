@@ -54,6 +54,7 @@ import {
 	type AdminTestSession,
 	withAdminTestSession,
 } from "./adminSession";
+import { acceptanceEnvironment, acceptanceOpenScholar } from "./acceptance-environment";
 
 const rootDirectory = path.resolve(
 	path.dirname(fileURLToPath(import.meta.url)),
@@ -89,18 +90,6 @@ const runtimeDirectory = path.join(
 const image =
 	process.env.EVIDENCE_LIBRARY_ACCEPTANCE_IMAGE ??
 	"evidence-library-acceptance:local";
-const acceptanceOpenScholar = {
-	amber: {
-		libraryId: "kh7ejpj5mm3s2pvwmz9n08b2v98d3kn5",
-		machineCredential: "els_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-		secret: "amber-acceptance-auth-secret-0000000000000000",
-	},
-	indigo: {
-		libraryId: "kg2k5yaf2g58kz9kw7h3k2j3v6zq5h4p",
-		machineCredential: "els_ccccccccccccccccccccccccccccccccccccccccccc",
-		secret: "indigo-acceptance-auth-secret-000000000000000",
-	},
-} as const;
 const cleanupOnly = process.argv.includes("--cleanup");
 const repositoryComposeOnly = process.argv.includes("--repository-compose");
 
@@ -148,17 +137,7 @@ const commandEnvironment: NodeJS.ProcessEnv = {
 	...process.env,
 	EVIDENCE_LIBRARY_ACCEPTANCE_IMAGE: image,
 	RUNTIME_IMAGE: image,
-	EVIDENCE_LIBRARY_ACCEPTANCE_OWNER_PID: String(process.pid),
-	EVIDENCE_LIBRARY_ACCEPTANCE_OPENSCHOLAR_AMBER_LIBRARY_ID:
-		acceptanceOpenScholar.amber.libraryId,
-	EVIDENCE_LIBRARY_ACCEPTANCE_OPENSCHOLAR_AMBER_MACHINE_CREDENTIAL:
-		acceptanceOpenScholar.amber.machineCredential,
-	EVIDENCE_LIBRARY_ACCEPTANCE_OPENSCHOLAR_INDIGO_LIBRARY_ID:
-		acceptanceOpenScholar.indigo.libraryId,
-	EVIDENCE_LIBRARY_ACCEPTANCE_OPENSCHOLAR_INDIGO_MACHINE_CREDENTIAL:
-		acceptanceOpenScholar.indigo.machineCredential,
-	EVIDENCE_LIBRARY_ACCEPTANCE_PERSISTENT: String(keepRunning),
-	EVIDENCE_LIBRARY_ACCEPTANCE_RUNTIME_DIR: runtimeDirectory,
+	...acceptanceEnvironment(runtimeDirectory, keepRunning),
 	SOURCE_COMMIT: sourceCommit,
 };
 const junitReportFiles = new Set<string>();

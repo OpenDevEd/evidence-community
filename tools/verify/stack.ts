@@ -8,6 +8,7 @@ import { existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, sta
 import { homedir } from "node:os";
 import path from "node:path";
 
+import { acceptanceEnvironment, acceptanceOpenScholar } from "../acceptance-environment";
 import { cacheFonts } from "./browser";
 import { seedSql } from "./seed";
 import { git, listening, members, readJson, runsNext, sleep, stopGroup, withLock, writeJson } from "./util";
@@ -18,13 +19,7 @@ const SERVICES = ["postgres", "amber-meilisearch", "redis", "fixture", "runtime-
 // by every worktree of this repository.
 const MAIN_CACHE = path.join(homedir(), ".cache", "new-el-verify");
 export const mainDir = (sha: string) => path.join(MAIN_CACHE, `main-${sha.slice(0, 12)}`);
-// The acceptance library's OpenScholar identity (tools/runRuntimeAcceptance.ts); the fake knows these.
-const AMBER = {
-	libraryId: "kh7ejpj5mm3s2pvwmz9n08b2v98d3kn5",
-	machineCredential: "els_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-	secret: "amber-acceptance-auth-secret-0000000000000000",
-};
-const INDIGO = { libraryId: "kg2k5yaf2g58kz9kw7h3k2j3v6zq5h4p", machineCredential: "els_ccccccccccccccccccccccccccccccccccccccccccc" };
+const { amber: AMBER } = acceptanceOpenScholar;
 // Files that never reach the built app; `next dev` itself rewrites AGENTS.md.
 const NOT_BUILT = [":!*.md", ":!docs", ":!plans", ":!tests", ":!tools", ":!ops", ":!design-prototypes", ":!.agents", ":!.claude", ":!.github"];
 
@@ -74,13 +69,7 @@ function composeEnvironment(paths: Paths, ports: Ports): NodeJS.ProcessEnv {
 	return {
 		...process.env,
 		// Persistent, so the acceptance runner's clean-up of abandoned stacks leaves this one alone.
-		EVIDENCE_LIBRARY_ACCEPTANCE_OWNER_PID: String(process.pid),
-		EVIDENCE_LIBRARY_ACCEPTANCE_PERSISTENT: "true",
-		EVIDENCE_LIBRARY_ACCEPTANCE_OPENSCHOLAR_AMBER_LIBRARY_ID: AMBER.libraryId,
-		EVIDENCE_LIBRARY_ACCEPTANCE_OPENSCHOLAR_AMBER_MACHINE_CREDENTIAL: AMBER.machineCredential,
-		EVIDENCE_LIBRARY_ACCEPTANCE_OPENSCHOLAR_INDIGO_LIBRARY_ID: INDIGO.libraryId,
-		EVIDENCE_LIBRARY_ACCEPTANCE_OPENSCHOLAR_INDIGO_MACHINE_CREDENTIAL: INDIGO.machineCredential,
-		EVIDENCE_LIBRARY_ACCEPTANCE_RUNTIME_DIR: path.join(paths.state, "runtime"),
+		...acceptanceEnvironment(path.join(paths.state, "runtime"), true),
 		EVIDENCE_LIBRARY_ACCEPTANCE_POSTGRES_PORT: String(ports.postgres),
 		EVIDENCE_LIBRARY_ACCEPTANCE_AMBER_MEILI_PORT: String(ports.meilisearch),
 		EVIDENCE_LIBRARY_ACCEPTANCE_FIXTURE_PORT: String(ports.fixture),

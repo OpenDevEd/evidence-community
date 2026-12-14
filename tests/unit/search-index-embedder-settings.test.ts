@@ -107,8 +107,8 @@ describe("search index embedder settings", () => {
 });
 
 describe("the text embedded for a record in Elasticsearch", () => {
-	// Each expected text is what Meilisearch 1.54.3 rendered from the platform template for the same record, through its
-	// experimental render route: Liquid prints empty text and empty lists, and skips only missing, null and false values.
+	// Meilisearch 1.54.3 and 1.60.1 sent these texts to a REST embedder.
+	// Liquid prints empty text and empty lists, skipping only missing, null and false values.
 	it.each([
 		[
 			"every field",

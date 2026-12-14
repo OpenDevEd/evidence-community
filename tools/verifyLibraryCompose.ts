@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 import { LIBRARY_COMPOSE_SERVICES } from "../src/lib/deployment/library-compose-contract";
+import { acceptanceEnvironment } from "./acceptance-environment";
 
 type ComposeService = {
 	command?: string[];
@@ -183,26 +184,56 @@ function requireExpectedServices(model: ComposeModel) {
 	return { serviceNames, services };
 }
 
+function requireLegacySearch(service: ComposeService, name: string) {
+	requireCondition(
+		service.environment?.MEILI_EXPERIMENTAL_LEGACY_SEARCH === "true",
+		`${name} needs Meilisearch's legacy search path for deep pagination`,
+	);
+}
+
+function requireSearchTestImages(root: string, image: string) {
+	const acceptance = renderComposeFile(root, "tests/acceptance/compose.yaml", acceptanceEnvironment(root, false));
+	const embedder = renderComposeFile(root, "tests/embedder/compose.yaml", {});
+	for (const [model, name] of [
+		[acceptance, "amber-meilisearch"],
+		[acceptance, "indigo-meilisearch"],
+		[embedder, "meilisearch"],
+	] as const) {
+		const service = requireComposeService(model, name, `Missing test service ${name}`);
+		requireCondition(service.image === image, `${name} must test the runtime image ${image}`);
+		requireLegacySearch(service, name);
+	}
+}
+
 function requireMeilisearchRuntime(
+	root: string,
 	services: Record<string, ComposeService>,
 	libraryConfig: LibraryConfig,
 ) {
 	const meilisearch = services.meilisearch;
 	requireCondition(meilisearch, "Private Meilisearch service is missing");
+	const { image, environment } = meilisearch;
+	requireCondition(environment, "Private Meilisearch has no environment");
 	requireCondition(
-		meilisearch.image === "getmeili/meilisearch:v1.54",
-		"Meilisearch image must be pinned to v1.54",
+		image && /^getmeili\/meilisearch:v\d+\.\d+\.\d+$/u.test(image),
+		"Pin Meilisearch to the exact release tested with this runtime",
 	);
+	requireSearchTestImages(root, image);
 	requireCondition(
-		meilisearch.environment?.MEILI_ENV === "production",
+		environment.MEILI_UPGRADE_DB === "true",
+		"Meilisearch must upgrade the existing index on startup",
+	);
+	requireLegacySearch(meilisearch, "The library");
+	requireCondition(
+		environment.MEILI_ENV === "production",
 		"Meilisearch must run in production mode",
 	);
 	requireCondition(
-		meilisearch.environment?.MEILI_NO_ANALYTICS === "true",
+		environment.MEILI_NO_ANALYTICS === "true",
 		"Meilisearch analytics must be disabled",
 	);
 	requireCondition(
-		meilisearch.environment?.MEILI_MASTER_KEY ===
+		environment.MEILI_MASTER_KEY ===
 			libraryConfig.services.search.meilisearch!.key,
 		"Runtime search key and private Meilisearch key must match",
 	);
@@ -540,7 +571,7 @@ function main() {
 	const libraryConfig = loadLibraryConfig(root);
 	const model = renderLibraryCompose(root, libraryConfig);
 	const { serviceNames, services } = requireExpectedServices(model);
-	requireMeilisearchRuntime(services, libraryConfig);
+	requireMeilisearchRuntime(root, services, libraryConfig);
 	requireMeilisearchPorts(services);
 	requireMeilisearchNetwork(services);
 	requireMeilisearchStorage(services);

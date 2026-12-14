@@ -1,10 +1,7 @@
-import { afterAll, beforeAll, expect, it, vi } from "vitest";
-import { execFileSync } from "node:child_process";
+import { expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
-import { once } from "node:events";
-import { createServer, type AddressInfo } from "node:net";
 import { generateCanonicalRecordKey } from "@opendeved/evidence-library-core";
-import { Meilisearch } from "meilisearch";
+import { successful, testMeilisearch } from "../helpers/meilisearch";
 import { withIsolatedPublicationDatabase } from "../helpers/isolated-publication-database";
 import { signInReaders } from "../helpers/reader-test-sessions";
 import { maximalLibraryConfig } from "../fixtures/library-config";
@@ -26,42 +23,15 @@ import { getMeilisearchForConfig } from "@/lib/meilisearch";
 import { prepareLibraryExport } from "@/lib/library-export-selection";
 import { GET, POST } from "@/app/api/exports/[format]/route";
 
-let client: Meilisearch;
-let host: string;
-let ownedContainer: string | undefined;
-
-beforeAll(async () => {
-	host = process.env.EVIDENCE_LIBRARY_TEST_MEILI_URL ?? "";
-	if (!host) {
-		ownedContainer = `export-selection-${randomUUID()}`;
-		// The CI guest runs several rootless Docker daemons, and each hands out host ports without
-		// seeing the others' bindings, so take a port the guest reports free.
-		const probe = createServer().listen(0, "127.0.0.1");
-		await once(probe, "listening");
-		const { port } = probe.address() as AddressInfo;
-		probe.close();
-		execFileSync("docker", ["run", "--detach", "--rm", "--name", ownedContainer, "--publish", `127.0.0.1:${port}:7700`, "--env", "MEILI_NO_ANALYTICS=true", "getmeili/meilisearch:v1.54"]);
-		host = `http://127.0.0.1:${port}`;
-	}
-	// Beside the acceptance stack on the CI guest's 8 vCPUs, a task can take longer than the client's default five seconds.
-	client = new Meilisearch({ host, apiKey: process.env.EVIDENCE_LIBRARY_TEST_MEILI_KEY, defaultWaitOptions: { timeout: 30_000 } });
-	await vi.waitFor(async () => expect((await client.health()).status).toBe("available"), { timeout: 15_000 });
-});
-
-afterAll(() => {
-	if (ownedContainer) execFileSync("docker", ["stop", ownedContainer]);
-});
-
-async function successful(task: { waitTask: () => Promise<{ status: string }> }) {
-	expect((await task.waitTask()).status).toBe("succeeded");
-}
+const getSearch = testMeilisearch();
 
 it("exports an ordered multi-page search from public database records and detects changed selections", async () => {
+	const { client, host, key } = getSearch();
 	await withIsolatedPublicationDatabase(async (database, sql) => {
 		const config = libraryConfigSchema.parse(maximalLibraryConfig);
 		config.content.tags.hidden = ["hidden"];
 		config.topics.enabled = true;
-		config.services.search = { engine: "meilisearch", meilisearch: { host, key: process.env.EVIDENCE_LIBRARY_TEST_MEILI_KEY ?? "", index: `export_${randomUUID().replaceAll("-", "")}` } };
+		config.services.search = { engine: "meilisearch", meilisearch: { host, key, index: `export_${randomUUID().replaceAll("-", "")}` } };
 		vi.mocked(getDatabaseForConfig).mockResolvedValue(database);
 		vi.mocked(getLibraryConfig).mockResolvedValue(config);
 		const index = client.index(config.services.search.meilisearch!.index);

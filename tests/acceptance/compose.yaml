@@ -50,7 +50,7 @@ x-search-indexer-service: &search-indexer-service
     start_interval: 1s
 
 x-meilisearch-service: &meilisearch-service
-  image: getmeili/meilisearch:v1.54
+  image: getmeili/meilisearch:v1.60.1
   init: true
   # Lets Meilisearch call the embedding stand-in inside this test network.
   # Never add this flag to docker/compose.library.yaml.

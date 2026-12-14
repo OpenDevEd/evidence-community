@@ -231,9 +231,11 @@ library has an embedder. The library configuration describes it in
   sends several texts at once, and `[{ … "{{embedding}}" … }, "{{..}}"]` in the
   response reads one vector for each.
 
-Each record's embedded text is the platform document template
-(`src/lib/search-index/embedder-settings.ts`): its title, abstract, authors,
-keywords, and year, cut to 8,000 bytes. Libraries cannot change it.
+The platform document template in `src/lib/search-index/embedder-settings.ts`
+uses the title, abstract, authors, keywords and year. Libraries cannot change
+it. Elasticsearch cuts the text to 8,000 bytes. Meilisearch receives the same
+limit as a setting. In a local REST embedder check, both 1.54.3 and 1.60.1
+sent 23,254 bytes for a record with a long Arabic abstract.
 
 ### Meilisearch
 
@@ -505,18 +507,37 @@ runtime containers also join the external deployment network to reach shared
 PostgreSQL, and `web` and `search-indexer` join `library-search`, the shared
 Elasticsearch's network, which must exist on the host
 (`docs/evidence-library-operations.md`, "Run the shared Elasticsearch"). Automatic destination-network attachment must stay off.
-Meilisearch runs with `MEILI_UPGRADE_DB`, so a newer pinned image migrates the
-existing search data in place when it starts. It also runs with
-`MEILI_EXPERIMENTAL_LEGACY_SEARCH`: Meilisearch's newer search path
-builds every result before the requested page, which made the deepest page of
-a 1M-record library take 18 s; the legacy path returns the same totals, facets
-and hits (apart from the order of exactly tied scores) in under 0.2 s. Check
-this again before each Meilisearch upgrade. Removing the variable does not
-always switch the legacy path off: any `PATCH /experimental-features` sent while
-it is on stores `legacySearch: true`, so read `GET /experimental-features`.
+
+### Upgrading the private Meilisearch image
+
+Pin the exact release in `docker/compose.library.yaml` and both test stacks.
+The Compose check verifies that the three images match. Version 1.60.1
+removed a roughly 40 ms pause between the headers and the body of small
+compressed search responses in the local Linux replay.
+
+Keep `MEILI_EXPERIMENTAL_LEGACY_SEARCH` enabled. Check the effective value
+with `GET /experimental-features`, since a previous settings change can leave
+`legacySearch` saved in the volume. Recheck deep pagination on each upgrade.
+On 1.60.1, page 50,000 of a million records took under 0.2 s with legacy
+search. Without it, two unsorted reads took 9.5 and 11.4 seconds. The next
+request, sorted by year with a filter and facets, exhausted the test
+container's 3,200 MiB memory limit.
+
+`MEILI_UPGRADE_DB` migrates the search volume in place. Before upgrading,
+keep a restorable copy of the stopped instance's volume with its image
+version. After startup, check that the upgrade task succeeded, the document
+and embedding counts match, and the library can search and index changes.
+To roll back this upgrade, restore the pre-upgrade copy with
+`getmeili/meilisearch:v1.54.3`. That version refuses to open a volume
+upgraded to 1.60.1. If the restored index missed changes, a full rebuild
+from PostgreSQL will catch them up. Budget for embedding every record again
+if the library uses a paid embedder.
+
 If the named search volume is new, the worker records a pending rebuild in
 PostgreSQL before creating the index. It clears that marker only after the full
 rebuild succeeds. An interrupted rebuild resumes before health becomes ready.
+
+### Worker image
 
 Build the dedicated worker target from the same revision as the web image:
 

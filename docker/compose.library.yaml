@@ -198,7 +198,7 @@ services:
     meilisearch:
         cgroup_parent: *library-search
         init: true
-        image: getmeili/meilisearch:v1.54
+        image: getmeili/meilisearch:v1.60.1
         environment:
             MEILI_ENV: production
             MEILI_MASTER_KEY: "${MEILISEARCH_MASTER_KEY:?private Meilisearch key is required}"
@@ -207,10 +207,8 @@ services:
             # moves to a newer Meilisearch, so an update neither empties search
             # nor pays to embed every record again.
             MEILI_UPGRADE_DB: "true"
-            # Meilisearch's newer search path builds every result before the
-            # requested page, so page 50,000 of a 1M-record library took 18 s.
-            # The previous path returns the same totals, facets and hits
-            # (apart from the order of exactly tied scores) in under 0.2 s.
+            # Keep deep pages fast. See docs/search-indexing.md for the
+            # million-record test to repeat before upgrading this image.
             MEILI_EXPERIMENTAL_LEGACY_SEARCH: "true"
             # Meilisearch sizes indexing from the machine, not the slice above:
             # half the host's threads and two-thirds of its memory. These keep
