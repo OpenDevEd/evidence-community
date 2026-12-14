@@ -4,7 +4,7 @@ import { use, useEffect, useLayoutEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import useSWR from "swr";
 import type { ItemGetResponse } from "@/app/api/item/types";
-import { useLastFetchedData } from "@/context/Providers";
+import { listedItem } from "@/lib/listed-items";
 import ItemPage from "@/components/features/newlib/ItemPage";
 import { usePrefetchedClicks } from "@/hooks/useItemLink";
 import { useHydrated } from "@/hooks/useHydrated";
@@ -37,11 +37,7 @@ export default function ItemRoute({ record }: { record: Promise<ItemGetResponse 
 	const fresh = useFreshRecord(key);
 	// The server's HTML is drawn without a list copy, so the browser's first draw of it must not use one either.
 	const afterHydration = useHydrated();
-	const { lastFetchedData } = useLastFetchedData();
-	const [copy] = useState(() => {
-		const item = afterHydration ? lastFetchedData?.items?.find((listed) => listed.key === key) : undefined;
-		return item ? ({ item: { ...item, citation: item.citation ?? "<div>Loading...</div>" } } as ItemGetResponse) : undefined;
-	});
+	const [copy] = useState(() => afterHydration ? listedItem(key) : undefined);
 	const [arrived, setArrived] = useState<ItemGetResponse | null>();
 	useEffect(() => {
 		let current = true;

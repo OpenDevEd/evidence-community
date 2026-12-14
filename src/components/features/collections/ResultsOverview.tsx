@@ -33,7 +33,7 @@ import type { ItemsGetResponse } from "@/app/api/items/types";
 import type { ListItem } from "@/app/api/item/types";
 import type { AuthorActivity, TopAuthors } from "@/lib/search";
 import { useItemLink } from "@/hooks/useItemLink";
-import { useLastFetchedData } from "@/context/Providers";
+import { rememberListedItems } from "@/lib/listed-items";
 import { tagFacetKey, tagFilterOptions, type TagFilter } from "@/lib/tag-filters";
 
 const YEARS_SHOWN = 30;
@@ -778,10 +778,9 @@ function CitedRow({ item, stale }: { item: ListItem; stale: boolean }) {
 	const t = useTranslations("sidebar");
 	// A row kept from the last query while the next one loads must not load its page ahead.
 	const link = useItemLink(item, { fullPrefetch: !stale });
-	const { setLastFetchedData } = useLastFetchedData();
 	const handOff = () => {
 		link.onClick();
-		setLastFetchedData({ items: [item] } as ItemsGetResponse);
+		rememberListedItems([item]);
 	};
 	return (
 		<li>

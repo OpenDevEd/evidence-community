@@ -2,12 +2,10 @@
 
 import { AuthorProfilesContext, useAuthorProfiles } from "@/lib/authors/use-author-profiles";
 
-import type { Item } from "@/app/api/item/types";
+import type { Item, ListItem } from "@/app/api/item/types";
 import useSWR from "swr";
-import { useLastFetchedData } from "@/context/Providers";
+import { rememberListedItems } from "@/lib/listed-items";
 import { fetcher } from "@/lib/utils";
-import type { ItemsGetResponse } from "@/app/api/items/types";
-import type { ListItem } from "@/app/api/item/types";
 import Resource from "../items/Resource";
 import { useLibraryFeature } from "@/context/LibraryConfigProvider";
 
@@ -18,7 +16,6 @@ export default function VectorRelations({
 	item: Item | undefined;
 	loading: boolean;
 }) {
-	const { setLastFetchedData } = useLastFetchedData();
 	const isRelatedItemsEnabled = useLibraryFeature("relatedResources");
 	const { data: similarResources, error } = useSWR<{ hits: ListItem[] }>(
 		isRelatedItemsEnabled && item?.key && !loading
@@ -27,11 +24,7 @@ export default function VectorRelations({
 		fetcher,
 		{
 			onSuccess: (data) => {
-				if (data) {
-					setLastFetchedData({
-						items: data.hits,
-					} as ItemsGetResponse);
-				}
+				if (data) rememberListedItems(data.hits);
 			},
 			revalidateOnFocus: false,
 			revalidateOnReconnect: false,

@@ -8,7 +8,7 @@ import { readIndexedStatus } from "@/lib/search-index/index-only-read";
 import { readPublicLibraryStatus, type PublicLibraryStatus } from "@/lib/library-export-records";
 import { getCollections } from "./collections/data";
 import type { Collection, CollectionsGetResponse } from "./collections/types";
-import type { Item } from "./item/types";
+import { PENDING_CITATION, type Item } from "./item/types";
 import { getPublicSources } from "./sources/data";
 import { cacheLife, cacheTag } from "next/cache";
 import { getLibraryConfig } from "@/config/library-config/server";
@@ -166,11 +166,15 @@ export const getCachedItemSmall = cache(async (key: string) => {
 	return readCachedPublicItem(key, config.revision, await readItemVersion(key));
 });
 
-/** A record as its page draws it: a placeholder until its citation is read, and its stored topic names. */
-export async function getCachedItemPage(key: string) {
+/** Both record pages reserve the citation while its text is loading. */
+export async function getPageItem(key: string) {
 	const data = await getCachedItemSmall(key);
-	if (data.item && !data.item.citation) data.item.citation = "<div>Loading...</div>";
-	return withTopicNames(data);
+	if (!data.item || data.item.citation) return data;
+	return { ...data, item: { ...data.item, citation: PENDING_CITATION } };
+}
+
+export async function getCachedItemPage(key: string) {
+	return withTopicNames(await getPageItem(key));
 }
 
 /**

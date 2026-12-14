@@ -81,6 +81,8 @@ export function labelRecord(row: LabelRecord): LabelRecord {
 	return Object.fromEntries(LABEL_FIELDS.map((field) => [field, row[field]])) as LabelRecord;
 }
 
+export const PENDING_CITATION = "<div>Loading...</div>";
+
 export type ItemGetResponse = {
 	item: Item | undefined;
 	/** Names for the record's topics, sent with the item page's record. */

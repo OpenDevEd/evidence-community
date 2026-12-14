@@ -1,16 +1,7 @@
 import { notFound } from "next/navigation";
-import { getCachedItemSmall } from "@/app/api/cache";
+import { getPageItem } from "@/app/api/cache";
 import ItemPage from "@/components/features/newlib/ItemPage";
-import { ItemGetResponse } from "@/app/api/item/types";
-
-async function getCurrentItem(key: string) {
-    const data = await getCachedItemSmall(key);
-    if (data?.item && !data.item.citation) {
-        data.item.citation = "<div>Loading...</div>";
-    }
-    return data;
-}
-
+import type { ItemGetResponse } from "@/app/api/item/types";
 
 export default async function NewLibPage({
 	params,
@@ -18,7 +9,7 @@ export default async function NewLibPage({
 	params: Promise<{ key: string }>;
 }) {
 	const { key } = await params;
-	const data = await getCurrentItem(key);
+	const data = await getPageItem(key);
 
 	if (!data?.item) {
 		return notFound();

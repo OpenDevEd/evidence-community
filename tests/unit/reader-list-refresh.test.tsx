@@ -22,7 +22,6 @@ vi.mock("@/context/FiltersProvider", () => ({
 }));
 vi.mock("@/context/Providers", () => ({
 	CacheContext: createContext({ cacheItems: () => undefined, getCachedItems: () => undefined }),
-	useLastFetchedData: () => ({ setLastFetchedData: () => undefined }),
 }));
 vi.mock("@/lib/utils", async (importOriginal) => ({
 	...(await importOriginal<typeof import("@/lib/utils")>()),

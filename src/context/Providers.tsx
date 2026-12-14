@@ -15,7 +15,6 @@ import {
 	useState,
 	Suspense,
 } from "react";
-import { useLocalStorage } from "usehooks-ts";
 import { useTranslations } from "next-intl";
 import { NuqsAdapter } from "nuqs/adapters/next/app";
 import { Toaster } from "sonner";
@@ -46,8 +45,6 @@ export type CacheContextType = {
 	getCachedItems: (pathname: string) => ItemsGetResponse | undefined;
 	globalExpanded: any;
 	setGlobalExpanded: (globalExpanded: any) => void;
-	lastFetchedData: ItemsGetResponse | null;
-	setLastFetchedData: (lastFetchedData: ItemsGetResponse | null) => void;
 };
 
 export const CacheContext = createContext<any>({});
@@ -112,11 +109,6 @@ function CacheProvider({
 	const [globalExpanded, setGlobalExpanded] = useState({});
 	const [accordionGlobalExpanded, setAccordionGlobalExpanded] =
 		useState(null);
-	const [lastFetchedData, setLastFetchedData] =
-		useLocalStorage<ItemsGetResponse | null>(
-			"lastFetchedData",
-			{} as ItemsGetResponse,
-		);
 
 	return (
 		<CacheContext.Provider
@@ -131,47 +123,11 @@ function CacheProvider({
 				setAccordionGlobalExpanded,
 				status,
 				gapmaps,
-				lastFetchedData,
-				setLastFetchedData,
 			}}
 		>
 			{children}
 		</CacheContext.Provider>
 	);
-}
-
-export function useLastFetchedData() {
-	const [lastFetchedData, setLastFetchedData] =
-		useLocalStorage<ItemsGetResponse | null>(
-			"lastFetchedData",
-			{} as ItemsGetResponse,
-		);
-
-	const setLastFetchedDataAsResponse = useCallback(
-		(data: ItemsGetResponse) => {
-			setLastFetchedData((prev) => {
-				const allItems = [...(prev?.items ?? []), ...data.items];
-
-				const uniqueItems = allItems.reduce((acc, item) => {
-					// A listed item moves to the end, so the list on screen is the last thing dropped past 100.
-					acc.delete(item.key);
-					acc.set(item.key, item);
-					item.citation = "<div>Loading...</div>";
-					return acc;
-				}, new Map());
-
-				return {
-					items: Array.from(uniqueItems.values()).slice(-100),
-				} as ItemsGetResponse;
-			});
-		},
-		[setLastFetchedData],
-	);
-
-	return {
-		lastFetchedData,
-		setLastFetchedData: setLastFetchedDataAsResponse,
-	};
 }
 
 function ToastAdapter({ children }: { children: ReactNode }) {

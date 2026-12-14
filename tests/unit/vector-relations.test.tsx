@@ -17,13 +17,6 @@ vi.mock("@/context/LibraryConfigProvider", () => ({
 	useLibraryFeature: () => featureState.relatedResources,
 }));
 
-vi.mock("@/context/Providers", () => ({
-	useLastFetchedData: () => ({
-		lastFetchedData: undefined,
-		setLastFetchedData: vi.fn(),
-	}),
-}));
-
 vi.mock("@/lib/utils", () => ({
 	fetcher: dependencies.fetcher,
 }));
