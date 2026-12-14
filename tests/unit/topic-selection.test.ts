@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
 	selectionFrontier,
+	selectionIndex,
 	toggleTopicSelection,
 	withoutBareRoots,
 	type TopicSelectionNode,
@@ -51,7 +52,7 @@ describe("topic selection", () => {
 					"domains/2",
 					"fields/33",
 				],
-				nodes,
+				selectionIndex(nodes),
 			),
 		).toEqual(["T12260", "T13565", "fields/33"]);
 	});
@@ -75,9 +76,21 @@ describe("topic selection", () => {
 	});
 
 	it("drops unknown URL values from the effective frontier", () => {
-		expect(selectionFrontier(["T12260", "unknown"], nodes)).toEqual([
+		expect(selectionFrontier(["T12260", "unknown"], selectionIndex(nodes))).toEqual([
 			"T12260",
 		]);
+	});
+
+	it("keeps both trees searchable and uses the folder's parent if a key occurs in both", () => {
+		const folders = selectionIndex([{ id: "root", parent: null }, { id: "T12260", parent: "root" }]);
+		const index = selectionIndex(nodes, folders);
+		expect(selectionFrontier(["root", "T12260", "domains/3", "T12260"], index)).toEqual(["T12260", "domains/3"]);
+		expect(selectionFrontier(["domains/3", "T13565"], index)).toEqual(["T13565"]);
+	});
+
+	it("stops at a cycle and retains the original filter if every tick is an ancestor", () => {
+		const cycle = selectionIndex([{ id: "a", parent: "b" }, { id: "b", parent: "a" }]);
+		expect(selectionFrontier(["b", "a"], cycle)).toEqual(["b", "a"]);
 	});
 });
 

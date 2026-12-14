@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { pageTagCounts } from "../../src/lib/admin/openscholar-tags";
 import { parseOpenScholarInstitutionRequest } from "../../src/lib/admin/institution-catalog-contract";
-import { collectionNodes, deepestTicked } from "../../src/lib/collections-match";
+import { collectionNodes } from "../../src/lib/collections-match";
+import { selectionFrontier } from "../../src/lib/topics/selection";
 import { showsFilterChips, tagFilterOptions, tagParam, tagSelections, WHOLE_LIBRARY_TAGS, type TagFilter } from "../../src/lib/tag-filters";
 
 const status: TagFilter = {
@@ -77,14 +78,15 @@ describe("a tag filter's options", () => {
 
 describe("collections that match any", () => {
 	it("lets a ticked child narrow its ticked parent and keeps other branches", () => {
-		const nodes = collectionNodes([
-			{ key: "IG", parentCollection: null },
-			{ key: "IG-R", parentCollection: "IG" },
-			{ key: "FF", parentCollection: null },
-			{ key: "FF-R", parentCollection: "FF" },
-			{ key: "AS", parentCollection: null },
-		]);
-		expect(deepestTicked(["IG", "IG-R", "FF", "FF-R", "AS"], nodes).sort()).toEqual(["AS", "FF-R", "IG-R"]);
+		const nodes = collectionNodes(new Map([
+			["IG", { parentCollection: null }],
+			["IG-R", { parentCollection: "IG" }],
+			["FF", { parentCollection: null }],
+			["FF-R", { parentCollection: "FF" }],
+			["AS", { parentCollection: null }],
+			["OTHER", { get parentCollection(): never { throw new Error("read an unrelated branch"); } }],
+		]));
+		expect(selectionFrontier(["IG", "IG-R", "FF", "FF-R", "AS"], nodes)).toEqual(["IG-R", "FF-R", "AS"]);
 	});
 });
 

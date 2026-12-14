@@ -51,9 +51,9 @@ import { readTopicTree, resolveTopicAncestry } from "./topics/catalog";
 import { creatorFullName } from "./search-index/projection";
 import { readAuthorProfiles } from "./authors/catalog-server";
 import type { Author } from "@/app/api/item/types";
-import { selectionFrontier, type TopicSelectionNode } from "./topics/selection";
+import { selectionFrontier, selectionIndex, type SelectionIndex } from "./topics/selection";
 import { inTagFilter, tagFacetKey, tagParam, tagSelections, type TagSelections } from "./tag-filters";
-import { collectionsMatch, deepestTicked } from "./collections-match";
+import { collectionsMatch } from "./collections-match";
 
 /**
  * Result cards also open the item page before the full record loads, so they
@@ -256,7 +256,7 @@ export function resolveSearchRequest(
 		search: RuntimeSearch;
 		topics?: { enabled: boolean };
 	},
-	topicNodes: readonly TopicSelectionNode[] = [],
+	topicNodes: SelectionIndex = new Map(),
 	perPage: number = ITEMS_PER_PAGE,
 ) {
 	const {
@@ -268,7 +268,7 @@ export function resolveSearchRequest(
 		author: searchParams.author || "",
 		collections,
 		// The nodes hold the ticked collections' parents when they match any.
-		anyCollections: collectionsMatch(searchParams.match, libraryConfig.filters) === "any" ? deepestTicked(collections, topicNodes) : undefined,
+		anyCollections: collectionsMatch(searchParams.match, libraryConfig.filters) === "any" ? selectionFrontier(collections, topicNodes) : undefined,
 		// Asked without the param, as a whole-library view is, no defaults apply; a reader's address always has it.
 		tags: searchParams.tags === undefined ? {} : tagSelections(searchParams.tags, libraryConfig.filters.tagFilters),
 		type: searchParams.type ?? [],
@@ -282,10 +282,7 @@ export function resolveSearchRequest(
 		scope,
 		sources,
 	});
-	// A topic the library does not have matches nothing, as an unknown type
-	// does. Left out of the filter, it would match everything.
-	const known = selectionFrontier(topics, topicNodes);
-	const topicIds = known.length > 0 ? known : topics;
+	const topicIds = selectionFrontier(topics, topicNodes);
 	const finalFilters = [
 		...facetFilters,
 		...(topicIds.length ? [fieldIn("topicAncestors", topicIds)] : []),
@@ -319,16 +316,17 @@ export function resolveSearchRequest(
 export async function resolveSearchTopicNodes(
 	searchParams: Partial<inferParserType<typeof searchParamsLoader>>,
 	libraryConfig: Pick<LibraryServerConfig, "authentication" | "filters" | "revision" | "services" | "topics" | "updatedAt">,
-) {
+): Promise<SelectionIndex> {
 	const selected = libraryConfig.topics.enabled
 		? (searchParams.topics ?? [])
 		: [];
 	const anyCollections = (searchParams.collections?.length ?? 0) > 1 && collectionsMatch(searchParams.match, libraryConfig.filters) === "any";
 	const [topics, collections] = await Promise.all([
 		selected.length ? resolveTopicAncestry(selected, { database: await getDatabaseForConfig(libraryConfig), config: libraryConfig }, { allowUnknown: true }) : [],
-		anyCollections ? getCollectionFilterNodes() : [],
+		anyCollections ? getCollectionFilterNodes() : undefined,
 	]);
-	return [...topics, ...collections];
+	// As in the combined tree, a collection wins if both have the same ID.
+	return selectionIndex(topics, collections);
 }
 
 async function readCachedTopicTree(

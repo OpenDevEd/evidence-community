@@ -254,7 +254,7 @@ async function compare(values: Arguments) {
 	try {
 		const results: ComparisonResult[] = [];
 		for (const { id, params, ...baseline } of JSON.parse(readFileSync(required(values, "baseline"), "utf8")) as BaselineQuery[]) {
-			const request = resolveSearchRequest(params, configProcess.config, [], RESULTS);
+			const request = resolveSearchRequest(params, configProcess.config, undefined, RESULTS);
 			results.push({ id, params, ...(await compareQuery(baseline, request, engine)) });
 		}
 		writeFileSync(out, `${JSON.stringify(results, null, "\t")}\n`);

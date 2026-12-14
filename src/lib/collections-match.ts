@@ -1,5 +1,5 @@
 import type { LibraryPublicConfig } from "@/config/library-config/schema";
-import { selectionFrontier, type TopicSelectionNode } from "./topics/selection";
+import type { SelectionIndex } from "./topics/selection";
 
 export type CollectionsMatch = "any" | "all";
 
@@ -9,12 +9,12 @@ export function collectionsMatch(match: string | undefined, filters: Pick<Librar
 	return readerSwitch && (match === "any" || match === "all") ? match : fallback;
 }
 
-/** Collections as the tree's nodes, for reading ticks the way the topic tree does. */
-export const collectionNodes = (collections: readonly { key: string; parentCollection: string | null }[]): TopicSelectionNode[] =>
-	collections.map((collection) => ({ id: collection.key, parent: collection.parentCollection }));
-
-/** The ticked collections no other ticked one sits under: a ticked child narrows its ticked parent. */
-export function deepestTicked(ticked: readonly string[], nodes: readonly TopicSelectionNode[]) {
-	const known = selectionFrontier(ticked, nodes);
-	return known.length > 0 ? known : [...ticked];
+/** Read folder paths like topic paths, directly from the public catalog's index. */
+export function collectionNodes(collections: ReadonlyMap<string, { parentCollection: string | null }>): SelectionIndex {
+	return {
+		get(id) {
+			const row = collections.get(id);
+			return row && { id, parent: row.parentCollection };
+		},
+	};
 }

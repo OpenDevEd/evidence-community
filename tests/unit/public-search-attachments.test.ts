@@ -21,7 +21,7 @@ function sentFields() {
 }
 import { getLibraryConfig } from "@/config/library-config/server";
 import { getCollections } from "@/app/api/collections/data";
-import { getPublicItems, getPublicItemsByKeys, getPublicLabelsByKeys, resolveSearchTopicNodes } from "@/lib/search";
+import { getPublicItems, getPublicItemsByKeys, getPublicLabelsByKeys, resolveSearchRequest, resolveSearchTopicNodes } from "@/lib/search";
 import { RuntimeCollectionConfigurationError } from "@/lib/collections";
 import { POST as readBatch } from "@/app/api/items/batch/route";
 
@@ -35,12 +35,15 @@ it("uses the current public folders for match-any filters and records selected b
 		createdAt: time, updatedAt: time, deletedAt: null, revision: 1, numItems: 2, numCollections: 1,
 		deleted: 0, sortOrder: 1024, relations: null,
 	};
-	const child = { ...parent, key: "CHILD222", sourceRecordKey: "CHILD222", parentCollection: parent.key, name: "Nutrition" };
-	vi.mocked(getCollections).mockResolvedValueOnce([parent, child]).mockResolvedValueOnce([parent, child]);
+	const middle = { ...parent, key: "MIDDLE22", sourceRecordKey: "MIDDLE22", parentCollection: parent.key, name: "Diet" };
+	const child = { ...parent, key: "CHILD222", sourceRecordKey: "CHILD222", parentCollection: middle.key, name: "Nutrition" };
+	const catalog = [parent, middle, child];
+	vi.mocked(getCollections).mockResolvedValueOnce(catalog).mockResolvedValueOnce(catalog);
 	const keys = [child.key, "MISSING2", parent.key];
-	expect(await resolveSearchTopicNodes({ collections: keys }, config)).toEqual([
-		{ id: parent.key, parent: null }, { id: child.key, parent: parent.key },
-	]);
+	const nodes = await resolveSearchTopicNodes({ collections: keys }, config);
+	const filters = (collections: string[]) => resolveSearchRequest({ collections }, config, nodes).finalFilters;
+	expect(filters(keys)).toContainEqual({ field: "collectionsAncestry", in: [child.key] });
+	expect(filters(["MISSING2", "MISSING3"])).toContainEqual({ field: "collectionsAncestry", in: ["MISSING2", "MISSING3"] });
 	service.search.mockResolvedValue(found([{ key: "PUBAAAAA", title: "A record", collectionsAncestry: keys }]));
 	const [record] = await getPublicItemsByKeys(["PUBAAAAA"]);
 	expect(record.collectionsData).toStrictEqual([child, parent]);

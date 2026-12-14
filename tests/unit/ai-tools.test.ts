@@ -13,7 +13,7 @@ vi.mock("@/lib/ai/attachments", () => ({ publicationToolModelOutput }));
 // which drag in the whole authenticated app; these tests only need its
 // search filters.
 vi.mock("@/app/api/cache", () => ({
-	getCollectionFilterNodes: vi.fn(async () => []),
+	getCollectionFilterNodes: vi.fn(async () => new Map()),
 	getCachedItem: vi.fn(),
 }));
 vi.mock("@/lib/actions", () => ({ areLinksValid: vi.fn(async () => true) }));

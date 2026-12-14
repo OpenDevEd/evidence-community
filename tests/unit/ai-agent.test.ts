@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 vi.mock("@/app/api/cache", () => ({
-	getCollectionFilterNodes: vi.fn(async () => []),
+	getCollectionFilterNodes: vi.fn(async () => new Map()),
 	getCachedItem: vi.fn(),
 }));
 vi.mock("@/lib/actions", () => ({ areLinksValid: vi.fn(async () => true) }));

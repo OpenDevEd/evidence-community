@@ -85,19 +85,18 @@ export async function getCachedCollections(config?: LibraryServerConfig) {
 async function collectionIndex(config?: LibraryServerConfig) {
 	const { etag, json } = await collectionCatalog(config);
 	// Next decides freshness. Its digest covers the entire public catalog.
-	return atPublicVersion("collections", etag, () => {
-		const rows = collectionRows(json);
-		return { rows, byKey: new Map(rows.map(row => [row.key, row])) };
-	});
+	return atPublicVersion("collection-index", etag, () =>
+		new Map(collectionRows(json).map(row => [row.key, row])),
+	);
 }
 
 export async function getCollectionFilterNodes() {
-	return collectionNodes((await collectionIndex()).rows);
+	return collectionNodes(await collectionIndex());
 }
 
 /** Attach the matching public folders to records in one result, in each record's own order. */
 export async function getRecordCollections(config?: LibraryServerConfig) {
-	const { byKey } = await collectionIndex(config);
+	const byKey = await collectionIndex(config);
 	// The response can share a folder between records, but never shares mutable
 	// dates, relations or ancestry with another response or the stored index.
 	const copies = new Map<string, Collection>();
