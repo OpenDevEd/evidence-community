@@ -74,7 +74,7 @@ export default function ItemsList({
 															collection.id ===
 															props.queryParams
 																.collectionId
-													)?.name,
+													)?.name ?? "",
 												collections: (chunks) => (
 													<CollectionWrapper>
 														{chunks}
