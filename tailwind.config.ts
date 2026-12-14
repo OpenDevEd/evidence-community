@@ -1,5 +1,6 @@
 import type { Config } from "tailwindcss";
-import { nextui } from "@nextui-org/react";
+import type { PluginAPI } from "tailwindcss/types/config";
+import { nextui, skeleton } from "@nextui-org/react";
 import containerQueries from "@tailwindcss/container-queries";
 import typography from "@tailwindcss/typography";
 import tailwindcssAnimate from "tailwindcss-animate";
@@ -304,13 +305,19 @@ const config: Config = {
 	},
 	darkMode: "class",
 	plugins: [
-		function ({
-			addUtilities,
-		}: {
-			addUtilities: (
-				utilities: Record<string, Record<string, string>>,
-			) => void;
-		}) {
+		function ({ addComponents, addUtilities }: PluginAPI) {
+			// Compile the NextUI theme once for all the placeholders on a results page.
+			// Leave group on the element and keep transition-background separate so @apply
+			// doesn't replace the theme's explicit duration with the transition's default.
+			const slots = skeleton({ disableAnimation: false });
+			const base = slots.base().split(" ").filter((name) => name !== "group" && name !== "transition-background");
+			addComponents({
+				".skeleton-base": { [`@apply ${base.join(" ")}`]: {} },
+				".skeleton-content": { [`@apply ${slots.content()}`]: {} },
+				".skeleton-default": {
+					"@apply after:dark:bg-secondary-400 dark:bg-secondary-400 rtl:before:translate-x-0": {},
+				},
+			});
 			addUtilities({
 				".text-wrap-anywhere": {
 					whiteSpace: "normal",

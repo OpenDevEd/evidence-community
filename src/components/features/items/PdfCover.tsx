@@ -4,7 +4,7 @@ import { Fragment, useState, type Ref } from "react";
 import { preload } from "react-dom";
 import { getImageProps } from "next/image";
 import { CoverImage, optimizedCover } from "./CoverImage";
-import { Skeleton } from "@nextui-org/react";
+import { Skeleton } from "@/components/nextui/Skeleton";
 import { twMerge } from "@/lib/tw-merge";
 import { useTranslations } from "next-intl";
 import { HugeiconsIcon } from "@/components/icons/Hugeicon";
@@ -41,7 +41,8 @@ export function PdfCover({ src, alt, ref, onLoad, className, sizes = PAGE_SIZES,
 	return (
 		// NextUI shows a skeleton's content once any skeleton around it has loaded, so inside another loaded one the cover
 		// would appear before its image and pop in; it stays hidden until its own image is ready, then fades in.
-		<Skeleton isLoaded={loaded} className="w-full rounded-xl" classNames={{ content: loaded ? undefined : "!opacity-0" }}>
+		// Keep the image's alt text available while the cover loads.
+		<Skeleton neutral inert={false} isLoaded={loaded} className="w-full rounded-xl" classNames={{ content: loaded ? undefined : "!opacity-0" }}>
 			<CoverImage
 				ref={(element) => {
 					// A cover the browser already holds, for example when the item page draws it again after its quick first
