@@ -108,6 +108,11 @@ export function collectionSections(
 
 type CollectionConfig = LibraryPublicConfig["collections"][number];
 
+/** Even disabled sections need a catalog read. A missing ID is a configuration error. */
+export function hasCollectionSections(config: Pick<LibraryPublicConfig, "collections">) {
+	return config.collections.length > 0;
+}
+
 function orderedRoots(config: readonly CollectionConfig[]) {
 	return config.map((root, index) => ({ root, index }))
 		.filter(({ root }) => root.enabled)

@@ -1,10 +1,10 @@
 import { NextResponse } from "next/server";
 import { headers } from "next/headers";
-import { Collection, CollectionsGetResponse } from "./types";
+import { publicFilterResponse } from "@/lib/public-filter-response";
 import { getCachedCollectionsResult } from "../cache";
 import { PUBLIC_READ_CACHE_CONTROL } from "@/lib/http-cache";
 
-export async function GET() {
+export async function GET(request: Request) {
 	await headers();
 	const result = await getCachedCollectionsResult();
 
@@ -21,14 +21,5 @@ export async function GET() {
 		);
 	}
 
-	return NextResponse.json<CollectionsGetResponse>(
-		{
-			collections: result.collections as Collection[],
-		},
-		{
-			headers: {
-				"Cache-Control": PUBLIC_READ_CACHE_CONTROL,
-			},
-		},
-	);
+	return publicFilterResponse(request, result.data, PUBLIC_READ_CACHE_CONTROL);
 }

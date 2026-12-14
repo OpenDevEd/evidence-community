@@ -4,7 +4,7 @@ import { fresh } from "fresh";
 import { NextResponse } from "next/server";
 
 // Calculate the validator once with the cached answer. A byte change to the
-// counts or tree invalidates the reader's copy, whichever encoding Next uses.
+// counts or either tree invalidates the reader's copy, whichever encoding Next uses.
 export function filterJson(data: object) {
 	const json = JSON.stringify(data);
 	return { json, etag: `W/"${hash("sha256", json, "base64url")}"` };
