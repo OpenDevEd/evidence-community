@@ -4,7 +4,7 @@ const state = vi.hoisted(() => ({ enabled: true, showUrl: false, title: "Schools
 vi.mock("server-only", () => ({}));
 vi.mock("@/i18n/server", () => ({ getRuntimeRequestLocale: async () => "en-GB" }));
 vi.mock("@/config/library-config/server", () => ({ getLibraryConfig: async () => ({
-	services: { search: { engine: "meilisearch" } },
+	revision: "test", services: { search: { engine: "meilisearch" } },
 	citations: { enabled: state.enabled, showUrl: state.showUrl }, identity: { baseUrl: "https://library.example.org" },
 }) }));
 vi.mock("@/lib/library-export-records", () => ({ readCitationRecordsByKeys: async (_config: unknown, keys: string[]) => {
@@ -15,6 +15,7 @@ vi.mock("@/lib/library-export-records", () => ({ readCitationRecordsByKeys: asyn
 } }));
 
 import { GET } from "@/app/api/item/[key]/citation/route";
+import * as formatter from "@/lib/citation-formatter";
 import { NextRequest } from "next/server";
 
 const request = () => GET(new NextRequest("https://library.example.org/api/item/REPORT01/citation"), { params: Promise.resolve({ key: "REPORT01" }) });
@@ -43,6 +44,35 @@ describe("runtime citation route", () => {
 	it("returns no citation when the record has no title", async () => {
 		state.title = "";
 		expect(await (await request()).json()).toEqual({ citations: null, record: null });
+	});
+	it("finishes an earlier request even when newer citations fill the cache", async () => {
+		const started = Promise.withResolvers<void>();
+		const finish = Promise.withResolvers<void>();
+		const format = formatter.formatCitations;
+		const render = vi.spyOn(formatter, "formatCitations").mockImplementationOnce(async (...args) => {
+			started.resolve();
+			await finish.promise;
+			return format(...args);
+		}).mockImplementation(async (...args) => ({
+			...await format(...args),
+			bibtex: { text: "x".repeat(2 * 1024 * 1024), html: null },
+		}));
+		try {
+			state.title = "Earlier paper";
+			const earlier = request();
+			await started.promise;
+			for (const title of ["New paper", "Another paper"]) {
+				state.title = title;
+				expect((await request()).status).toBe(200);
+			}
+			finish.resolve();
+			const response = await earlier;
+			expect(response.status).toBe(200);
+			expect((await response.json()).record.title).toBe("Earlier paper");
+		} finally {
+			finish.resolve();
+			render.mockRestore();
+		}
 	});
 	it("returns a retryable uncached error on a data outage", async () => {
 		const log = vi.spyOn(console, "error").mockImplementation(() => {});

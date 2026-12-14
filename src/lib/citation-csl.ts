@@ -3,7 +3,7 @@ import { buildSiteUrl } from "@/lib/site-url";
 import assets from "./citation-assets/csl.json";
 // Our generated CSL is already JSON. Only the full citeproc build needs an XML parser.
 import { CSL } from "citeproc-ts/core";
-import { withoutCitationNumbers } from "./citation-numbering";
+import { copyCitationStyle, type CitationUse } from "./citation-numbering";
 import type { CitationData, CitationStyle, FormattedCitation } from "./citation-formats";
 import type { CitationStyleAssets } from "./citation-styles";
 
@@ -39,7 +39,7 @@ export function formatStyleCitation(
 		locales[language] ?? language,
 		style,
 		extra ? { ...localeAssets, ...extra.locales } : localeAssets,
-		false,
+		extra ? "unnumbered" : "card",
 		() => libraryUrl,
 	);
 }
@@ -66,19 +66,20 @@ function renderEntries(
 	locale: string,
 	style: unknown,
 	availableLocales: Record<string, unknown>,
-	numbered: boolean,
+	use: CitationUse,
 	urlForItem: (id: string) => string | undefined,
 ): FormattedCitation {
 	if (!data.length) return { text: "", html: "" };
 	const records = new Map(data.map((record) => [record.id, record]));
 	const engine = new CSL.Engine(
 		{
-			retrieveItem: (id) => structuredClone(records.get(id)!),
+			// citeproc copies each record before it normalizes fields.
+			retrieveItem: (id) => records.get(id)!,
 			retrieveLocale: (requested) =>
 				availableLocales[locales[requested] ?? requested] ??
 				assets.locales["en-US"],
 		},
-		numbered ? style : withoutCitationNumbers(style),
+		copyCitationStyle(style, use),
 		locale,
 	);
 	engine.opt.development_extensions.wrap_url_and_doi = true;
@@ -124,7 +125,7 @@ export function formatBibliography(
 		locales[language] ?? language,
 		style,
 		{ ...localeAssets, ...extraLocales },
-		numbered,
+		numbered ? "numbered" : "unnumbered",
 		(id) =>
 			libraryBaseUrl
 				? buildSiteUrl(`/lib/${id}`, libraryBaseUrl)
