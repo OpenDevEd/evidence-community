@@ -14,7 +14,7 @@ import { cacheLife, cacheTag } from "next/cache";
 import { getLibraryConfig } from "@/config/library-config/server";
 import type { LibraryServerConfig } from "@/config/library-config/schema";
 import { hasCollectionSections, RuntimeCollectionConfigurationError } from "@/lib/collections";
-import { filterJson } from "@/lib/public-filter-response";
+import { filterJson, parseFilterJson } from "@/lib/public-filter-response";
 import { collectionNodes } from "@/lib/collections-match";
 import { atPublicVersion, staleWhileRevalidate } from "@/lib/stale-while-revalidate";
 import { withTopicNames } from "@/lib/topics/server";
@@ -65,9 +65,8 @@ export async function collectionCatalog(config?: LibraryServerConfig) {
 	return result.data;
 }
 
-function collectionRows(json: string) {
-	const { collections }: CollectionsGetResponse = JSON.parse(json);
-	return collections;
+function collectionRows(json: Uint8Array) {
+	return parseFilterJson<CollectionsGetResponse>(json).collections;
 }
 
 // Only the three database timestamps are dates. Leave strings in relation data alone.
