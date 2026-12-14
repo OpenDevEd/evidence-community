@@ -10,10 +10,7 @@ vi.mock("server-only", () => ({}));
 vi.mock("next/cache", () => ({ cacheLife() {}, cacheTag() {} }));
 vi.mock("@/db", () => ({ getDatabase: vi.fn(), getDatabaseForConfig: vi.fn() }));
 // The library's own collections are not under test; the reader's collections are read for real.
-vi.mock("@/app/api/cache", async (importOriginal) => ({
-	...(await importOriginal<typeof import("@/app/api/cache")>()),
-	getCachedCollections: async () => [],
-}));
+vi.mock("@/app/api/collections/data", () => ({ getCollections: async () => [] }));
 vi.mock("@/config/library-config/server", () => ({ getLibraryConfig: vi.fn() }));
 const requestHeaders = vi.hoisted(() => ({ current: new Headers() }));
 vi.mock("next/headers", () => ({ headers: async () => requestHeaders.current }));

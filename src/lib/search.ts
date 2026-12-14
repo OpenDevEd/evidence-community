@@ -1,8 +1,7 @@
 import { publicTagRules, recordPublishTags, type PublicTagRules } from "./tags";
 import { filterJson } from "./public-filter-response";
-import { getCachedCollections } from "@/app/api/cache";
+import { getCollectionFilterNodes, getRecordCollections } from "@/app/api/cache";
 import type { FacetsGetResponse } from "@/app/api/facets/types";
-import { Collection } from "@/app/api/collections/types";
 import { ListItem } from "@/app/api/item/types";
 import {
 	EXCLUDED_ITEM_TYPES,
@@ -54,7 +53,7 @@ import { readAuthorProfiles } from "./authors/catalog-server";
 import type { Author } from "@/app/api/item/types";
 import { selectionFrontier, type TopicSelectionNode } from "./topics/selection";
 import { inTagFilter, tagFacetKey, tagParam, tagSelections, type TagSelections } from "./tag-filters";
-import { collectionNodes, collectionsMatch, deepestTicked } from "./collections-match";
+import { collectionsMatch, deepestTicked } from "./collections-match";
 
 /**
  * Result cards also open the item page before the full record loads, so they
@@ -173,21 +172,6 @@ export function toLightweightItem(item: ListItem, rules: PublicTagRules): ListIt
 			recordPublishTags(rules.publishBySource, item.sourceConnectionKey),
 		),
 	};
-}
-
-function applyCollectionsData(items: ListItem[], collections: Collection[]) {
-	const collectionMap = new Map(
-		collections.map((collection) => [collection.key, collection]),
-	);
-
-	for (const item of items) {
-		item.collectionsData = item.collectionsAncestry
-			?.map((collectionKey: string) => collectionMap.get(collectionKey))
-			.filter(
-				(collectionData): collectionData is Collection =>
-					!!collectionData,
-			);
-	}
 }
 
 type SearchFilterInput = {
@@ -342,9 +326,9 @@ export async function resolveSearchTopicNodes(
 	const anyCollections = (searchParams.collections?.length ?? 0) > 1 && collectionsMatch(searchParams.match, libraryConfig.filters) === "any";
 	const [topics, collections] = await Promise.all([
 		selected.length ? resolveTopicAncestry(selected, { database: await getDatabaseForConfig(libraryConfig), config: libraryConfig }, { allowUnknown: true }) : [],
-		anyCollections ? getCachedCollections() : [],
+		anyCollections ? getCollectionFilterNodes() : [],
 	]);
-	return [...topics, ...collectionNodes(collections as Collection[])];
+	return [...topics, ...collections];
 }
 
 async function readCachedTopicTree(
@@ -429,9 +413,9 @@ export async function getPublicItems(
 		? publicFields(libraryConfig)
 		: { only: LIST_ITEM_FIELDS.filter(attribute => libraryConfig.topics.enabled || attribute !== "topics") };
 
-	const [response, collections] = await Promise.all([
+	const [response, withCollections] = await Promise.all([
 		engine.search<ListItem>({ text: search, fields: attributesToSearchOn, filters: finalFilters, sort: sortOption, size: pageSize, returned, ...position.start }),
-		getCachedCollections(libraryConfig),
+		getRecordCollections(libraryConfig),
 	]);
 
 	const rules = publicTagRules(libraryConfig);
@@ -441,7 +425,7 @@ export async function getPublicItems(
 			: toLightweightItem(item, rules);
 	});
 
-	applyCollectionsData(items, collections as Collection[]);
+	items.forEach(withCollections);
 
 	const totalCount = response.total;
 	const totalPages = Math.ceil(totalCount / pageSize);
@@ -489,7 +473,7 @@ export async function getPublicItemsByKeys(keys: string[]): Promise<ListItem[]> 
 	if (keys.length === 0) return [];
 	const libraryConfig = await getLibraryConfig();
 	const { tags } = libraryConfig.content;
-	const [response, collections] = await Promise.all([
+	const [response, withCollections] = await Promise.all([
 		searchRecords(libraryConfig, {
 			text: "",
 			fields: [],
@@ -498,10 +482,11 @@ export async function getPublicItemsByKeys(keys: string[]): Promise<ListItem[]> 
 			returned: { only: [...LIST_ITEM_FIELDS] },
 			exactTotal: false,
 		}),
-		getCachedCollections(libraryConfig),
+		getRecordCollections(libraryConfig),
 	]);
-	const items = response.hits.map((item) => toLightweightItem(item, publicTagRules(libraryConfig)));
-	applyCollectionsData(items, collections as Collection[]);
+	const rules = publicTagRules(libraryConfig);
+	const items = response.hits.map((item) => toLightweightItem(item, rules));
+	items.forEach(withCollections);
 	return items;
 }
 

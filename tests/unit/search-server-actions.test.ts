@@ -5,7 +5,7 @@ import { maximalLibraryConfig } from "../fixtures/library-config";
 vi.mock("server-only", () => ({}));
 vi.mock("next/cache", () => ({ cacheLife() {}, cacheTag() {} }));
 vi.mock("@/app/api/auth/[...nextauth]/config", () => ({ auth: vi.fn() }));
-vi.mock("@/app/api/cache", () => ({ getCachedCollections: async () => [] }));
+vi.mock("@/app/api/collections/data", () => ({ getCollections: async () => [] }));
 vi.mock("@/config/library-config/server", () => ({ getLibraryConfig: vi.fn() }));
 const service = vi.hoisted(() => ({ search: vi.fn() }));
 vi.mock("@/lib/elasticsearch", () => ({ getSearchForConfig: async () => ({ alias: "library", client: service }) }));

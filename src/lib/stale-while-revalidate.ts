@@ -1,6 +1,6 @@
 import "server-only";
 
-type Entry = { value?: unknown; computedAt: number; refreshing?: Promise<unknown> };
+type Entry = { value?: unknown; computedAt: number; refreshing?: Promise<unknown>; version?: string };
 type Store = { entries: Map<string, Entry>; generation: number };
 
 // Enough for every library revision and locale one process serves; the oldest goes first.
@@ -58,6 +58,16 @@ function put(key: string, entry: Entry) {
 	store.entries.delete(key);
 	store.entries.set(key, entry);
 	while (store.entries.size > MAX_ENTRIES) store.entries.delete(store.entries.keys().next().value!);
+}
+
+/** Reuse a derived value only for the exact public response it came from.
+ * A change replaces the previous version in the same slot, without a stale interval. */
+export function atPublicVersion<T>(key: string, version: string, build: () => T): T {
+	const entry = store.entries.get(key);
+	if (entry?.version === version) return entry.value as T;
+	const value = build();
+	put(key, { value, version, computedAt: Date.now() });
+	return value;
 }
 
 /** Forgets every value, so each is computed afresh on its next use: the admin's "clear public cache". */
