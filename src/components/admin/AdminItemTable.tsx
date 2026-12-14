@@ -18,10 +18,8 @@ import {
 	type ColumnDef,
 	type VisibilityState,
 } from "@tanstack/react-table";
-import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import {
-	useEffect,
-	useCallback,
 	forwardRef,
 	useLayoutEffect,
 	useMemo,
@@ -34,6 +32,7 @@ import {
 	type SetStateAction,
 } from "react";
 import { twMerge } from "@/lib/tw-merge";
+import { useFocusedRange } from "@/hooks/useFocusedRange";
 
 import { Button } from "@/components/nextui/Button";
 import { Checkbox } from "@/components/nextui/Checkbox";
@@ -852,34 +851,25 @@ export function AdminItemTable({
 	const activeVirtualRowIndex = tableRows.findIndex(
 		(row) => row.original.key === effectiveActiveRowKey,
 	);
-	const virtualRangeExtractor = useCallback(
-		(range: Parameters<typeof defaultRangeExtractor>[0]) => {
-			const indexes = defaultRangeExtractor(range);
-			if (
-				activeVirtualRowIndex < 0 ||
-				indexes.includes(activeVirtualRowIndex)
-			) {
-				return indexes;
-			}
-			return [...indexes, activeVirtualRowIndex].sort(
-				(left, right) => left - right,
-			);
-		},
-		[activeVirtualRowIndex],
+	const rangeExtractor = useFocusedRange(activeVirtualRowIndex);
+	// The virtualizer recalculates positions when getItemKey changes. A new
+	// estimate alone would leave the old row heights after a density change.
+	const rowLayout = useMemo(
+		() => ({
+			getItemKey: (index: number) => tableRows[index]?.original.key ?? index,
+			estimateSize: () => rowHeight,
+		}),
+		[tableRows, rowHeight],
 	);
 	const rowVirtualizer = useVirtualizer({
 		count: tableRows.length,
-		estimateSize: () => rowHeight,
-		getItemKey: (index) => tableRows[index]?.original.key ?? index,
+		...rowLayout,
 		getScrollElement: () => tableScrollRef.current,
 		initialRect: { height: 600, width: 632 },
 		overscan: 8,
-		rangeExtractor: virtualRangeExtractor,
+		rangeExtractor,
 		scrollMargin: ADMIN_ITEM_TABLE_HEADER_HEIGHT,
 	});
-	useEffect(() => {
-		rowVirtualizer.measure();
-	}, [rowHeight, rowVirtualizer]);
 	// A list that read itself again for someone else's change keeps the rows on screen where they are: rows that came
 	// or went above them move the scroll position by as much, so nobody reading further down is pushed along. The
 	// outside system is the grid's scroll position.

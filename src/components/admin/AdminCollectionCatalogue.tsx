@@ -4,7 +4,7 @@ import { HugeiconsIcon } from "@/components/icons/Hugeicon";
 import { ArchiveIcon, ArrowRight01Icon, Cancel01Icon, Delete02Icon, DragDropVerticalIcon, Folder01Icon, FolderAddIcon, FolderInputIcon, FolderOpenIcon, Loading03Icon, SquareLock01Icon, PencilIcon, Undo02Icon, Search01Icon, Settings02Icon } from "@hugeicons/core-free-icons";
 import { useDraggable, useDroppable } from "@dnd-kit/react";
 import { DropdownItem, DropdownMenu, DropdownTrigger } from "@nextui-org/react";
-import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import {
 	type KeyboardEvent,
 	useCallback,
@@ -24,6 +24,7 @@ import { useAdminSession } from "./AdminSessionProvider";
 import { SourceProviderIcon } from "./SourceProviderIcon";
 import { editableCollectionSourceKeys, itemCollectionSourceIsAssignable } from "@/lib/admin/item-collection-policy";
 import { useDebouncedValue } from "@/hooks/useDebounce";
+import { useFocusedRange } from "@/hooks/useFocusedRange";
 import type {
 	AdminCollectionCatalogEntry,
 	AdminSource,
@@ -984,23 +985,23 @@ export function AdminCollectionCatalogue({
 					pendingFocusEntry.parentCollection &&
 					row.entry.revision === pendingFocusEntry.revision)),
 	);
+	const rangeExtractor = useFocusedRange(focusedIndex, pendingFocusIndex);
+	const getItemKey = useCallback(
+		(index: number) => rowId(rows[index]!),
+		[rows, rowId],
+	);
 	// eslint-disable-next-line react-hooks/incompatible-library
 	const virtualizer = useVirtualizer({
 		count: rows.length,
 		estimateSize: () => ROW_HEIGHT,
-		getItemKey: (index) => rowId(rows[index]!),
+		getItemKey,
 		getScrollElement: () => scrollElement,
 		// Before the sidebar is measured, and on the server, the rows a sidebar this tall would show are drawn, so the
 		// tree is there with the page.
 		initialRect: { width: 0, height: 900 },
 		overscan: 8,
 		scrollMargin,
-		rangeExtractor: (range) => {
-			const indexes = new Set(defaultRangeExtractor(range));
-			if (focusedIndex >= 0) indexes.add(focusedIndex);
-			if (pendingFocusIndex >= 0) indexes.add(pendingFocusIndex);
-			return [...indexes].sort((left, right) => left - right);
-		},
+		rangeExtractor,
 	});
 	useEffect(() => {
 		if (!selectedKey || searchMode) return;
