@@ -56,7 +56,7 @@ export async function getCachedCollectionsResult(config?: LibraryServerConfig): 
 	return _getCollectionsCached(libraryConfig.revision, libraryConfig);
 }
 
-async function collectionCatalog(config?: LibraryServerConfig) {
+export async function collectionCatalog(config?: LibraryServerConfig) {
 	const result = await getCachedCollectionsResult(config);
 	if (!result.ok) {
 		throw new RuntimeCollectionConfigurationError(result.missingIds);
