@@ -6,16 +6,16 @@ import { useEffect, useRef, useState, type RefObject } from "react";
 import { useFiltersContext } from "@/context/FiltersProvider";
 import { useLibraryConfig } from "@/context/LibraryConfigProvider";
 import { twMerge } from "@/lib/tw-merge";
-import { CHECKED, type ChainEntry, type Label, type Theme } from "./data";
+import { CHECKED, type ChainEntry, type Theme } from "./data";
 import { evidenceClient, type Loaded, type More } from "./client";
 import type { EvidenceGraph, Selection } from "./graph";
 import { nameOf } from "./overlay";
 import { checkedCount, highlightedNow, type CheckCounts } from "./filter";
-import type { Found } from "./lists";
+import type { Found, OnHover } from "./lists";
 import { Controls, HoverCard, MapStatus, Missing, SearchPanel } from "./panels";
 import { STAGE } from "./palette";
 import { PhoneSheet } from "./phone-sheet";
-import { preloadRecord, useOpenedName } from "./records";
+import { useOpenedName, usePrepareRecord } from "./records";
 import { useAddress, useEvidenceGraph, useLighting, useOpened } from "./use-evidence";
 
 /**
@@ -28,10 +28,6 @@ export default function EvidenceMap({ chains, checkCounts, papers }: { chains: C
 	const filters = useFiltersContext();
 	const [types, setTypes] = useState<ReadonlySet<number>>(new Set());
 	const [verdicts, setVerdicts] = useState<ReadonlySet<number>>(new Set());
-	// Text typed into the search that has not run yet: the results on screen are already the last search's.
-	const [typing, setTyping] = useState(false);
-	// Made here, so the React Compiler keeps it the same from render to render: the search box restarts its wait when it changes.
-	const onTyped = (text: string | null) => setTyping(text !== null);
 	const address = useAddress();
 	const { loaded, more, graph, failed, incomplete } = useEvidenceGraph(theme, stage, labels, address);
 	const now = useOpened(address, more);
@@ -40,17 +36,15 @@ export default function EvidenceMap({ chains, checkCounts, papers }: { chains: C
 	const focus = useFocusName(now, shown, more);
 	const highlighted = highlightedNow({ checkCounts, types, verdicts, lit, shown });
 	useRefitOnNotice(graph, highlighted !== null);
-	const { lists, paper, checks, checked } = panelProps({ filters, found, typing, onTyped, loaded, more, chains, now, graph, shown, checkCounts, types, setTypes, verdicts, setVerdicts });
+	const { lists, paper, checks, checked } = usePanelProps({ filters, found, address, loaded, more, chains, now, graph, shown, checkCounts, types, setTypes, verdicts, setVerdicts });
 	// The opened paper as both layouts show it, slid over their list with a back arrow to it.
 	const opened = { ...paper, deep: Boolean(address.paper && address.view), back: backTo(address, found?.title, t) };
-	// A new search goes back from an opened paper to its results, even one whose point the map has not found yet.
-	const onSearch = (text: string) => { filters.handleSearchChange(text); if (address.paper || address.view) now.showAll(); };
 	// The stage's colour is set by class, which the theme sets before the first paint: the server cannot know a reader's theme.
 	return (
 		<main id="main-content" tabIndex={-1} className="relative h-dvh w-full overflow-hidden bg-[#f5f6f8] outline-none dark:bg-[#0b0e14]">
 			<Stage stage={stage} labels={labels} drawn={Boolean(graph)} failed={failed} incomplete={incomplete} />
-			<SearchPanel ref={searchPanel} {...lists} onSearch={onSearch} papers={papers} checked={checked} checks={checks} opened={opened} smallLayout={smallLayout} />
-			<PhoneSheet {...lists} onSearch={onSearch} papers={papers} checked={checked} checks={checks} opened={opened} target={now.target} focus={focus} onRefit={() => graph?.refit()} />
+			<SearchPanel ref={searchPanel} {...lists} papers={papers} checked={checked} checks={checks} opened={opened} smallLayout={smallLayout} />
+			<PhoneSheet {...lists} papers={papers} checked={checked} checks={checks} opened={opened} target={now.target} focus={focus} onRefit={() => graph?.refit()} />
 			<Controls graph={graph} />
 			<MapStatus focus={focus} highlighted={highlighted} types={types} verdicts={verdicts} onShowAll={now.showAll} onClearFilter={() => { setTypes(new Set()); setVerdicts(new Set()); }} />
 			{now.missing && <Missing onClear={now.clear} />}
@@ -129,20 +123,26 @@ function useRefitOnNotice(graph: EvidenceGraph | null, filterOn: boolean) {
 }
 
 type PanelInputs = {
-	filters: ReturnType<typeof useFiltersContext>; found: Found | undefined; typing: boolean; onTyped: (text: string | null) => void;
+	filters: ReturnType<typeof useFiltersContext>; found: Found | undefined; address: ReturnType<typeof useAddress>;
 	loaded: Loaded | null; more: More | null; chains: ChainEntry[]; now: ReturnType<typeof useOpened>; graph: EvidenceGraph | null; shown: Selection | null;
 	checkCounts: CheckCounts; types: ReadonlySet<number>; setTypes: (next: ReadonlySet<number>) => void; verdicts: ReadonlySet<number>; setVerdicts: (next: ReadonlySet<number>) => void;
 };
 
 /** What the side panels and the phone's sheet are given: the lists, the opened paper, the check switches and the checked graph. */
-function panelProps({ filters, found, typing, onTyped, loaded, more, chains, now, graph, shown, checkCounts, types, setTypes, verdicts, setVerdicts }: PanelInputs) {
-	const onHover = (i: number | null, label?: Label) => {
-		graph?.hoverHost(i ?? undefined, label);
-		// A paper pointed at in a list is likely the next opened: its record is fetched now.
-		if (i !== null) preloadRecord(more?.keyOf(i));
+function usePanelProps({ filters, found, address, loaded, more, chains, now, graph, shown, checkCounts, types, setTypes, verdicts, setVerdicts }: PanelInputs) {
+	// Text typed into the search that has not run yet: the results on screen are already the last search's.
+	const [typing, setTyping] = useState(false);
+	// Made here, so the React Compiler keeps it the same from render to render: the search box restarts its wait when it changes.
+	const onTyped = (text: string | null) => setTyping(text !== null);
+	// A new search goes back from an opened paper to its results, even one whose point the map has not found yet.
+	const onSearch = (text: string) => { filters.handleSearchChange(text); if (address.paper || address.view) now.showAll(); };
+	const prepareRecord = usePrepareRecord();
+	const onHover: OnHover = {
+		show: (i, label) => graph?.hoverHost(i ?? undefined, label),
+		prepare: (i) => prepareRecord(more?.keyOf(i)),
 	};
 	return {
-		lists: { filters, found, typing, onTyped, loaded, more, chains, selected: now.index, onOpenKey: now.openKey, onHover },
+		lists: { filters, found, typing, onTyped, onSearch, loaded, more, chains, selected: now.index, onOpenKey: now.openKey, onHover },
 		paper: { selection: shown, opening: now.target !== null && !shown, loaded, more, onOpen: now.open, onClose: now.close, onHover },
 		checks: { counts: checkCounts, types, verdicts, onTypes: setTypes, onVerdicts: setVerdicts },
 		checked: { count: checkedCount(checkCounts), open: now.target === CHECKED, onOpen: now.openChecked },

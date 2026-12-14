@@ -1,5 +1,6 @@
 "use client";
 
+import { prepareControl } from "@/lib/prepare-control";
 import { Fragment, useState, type Ref } from "react";
 import { preload } from "react-dom";
 import { getImageProps } from "next/image";
@@ -22,7 +23,12 @@ const PAGE_SIZES = "(min-width: 640px) 208px, 330px";
  * Starts loading an item's covers at the size its page draws them, when a reader points at a link to it, so the page
  * opens with the covers instead of placeholders.
  */
-export function preloadItemCovers(item: Item | ListItem | undefined) {
+export function prepareItemCovers(item: Item | ListItem | undefined) {
+	if (!item?.attachmentsData?.some(file => file.PDFCoverPageImage)) return;
+	return prepareControl(() => preloadItemCovers(item));
+}
+
+function preloadItemCovers(item: Item | ListItem | undefined) {
 	for (const { PDFCoverPageImage: src } of item?.attachmentsData ?? []) {
 		if (!src) continue;
 		const optimized = optimizedCover(src);

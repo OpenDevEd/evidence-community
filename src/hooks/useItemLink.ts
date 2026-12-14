@@ -5,7 +5,7 @@ import { useQueryState } from "nuqs";
 import { usePathname } from "@/i18n/routing";
 import { useResourceHref } from "@/hooks/useResourceHref";
 import { recordReferrer } from "@/constants/misc";
-import { preloadItemCovers } from "@/components/features/items/PdfCover";
+import { prepareItemCovers } from "@/components/features/items/PdfCover";
 import type { Item, ListItem } from "@/app/api/item/types";
 
 // Clicks that opened a record's page from a full prefetch, by record. The browser keeps such a prefetch for minutes, so
@@ -40,15 +40,12 @@ export function useItemLink(item: Item | ListItem | undefined, { fullPrefetch = 
 	const resourceHref = useResourceHref();
 	const key = item?.key;
 	const prefetched = fullPrefetch && key ? key : undefined;
-	const prepare = () => preloadItemCovers(item);
 	return {
 		href: key
 			? resourceHref(key, { set: { referrer: recordReferrer(currentPath, referrer) } })
 			: "",
 		prefetch: Boolean(prefetched) || undefined,
-		onPointerEnter: prepare,
-		onFocus: prepare,
-		onTouchStart: prepare,
+		...prepareItemCovers(item),
 		onClick: () => {
 			if (prefetched) countPrefetchedClick(prefetched);
 		},

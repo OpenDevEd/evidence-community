@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
-import useSWR, { preload } from "swr";
+import useSWR, { useSWRConfig } from "swr";
+import { preloadOnce } from "@/lib/preload-once";
 import type { LabelRecord, ListItem } from "@/app/api/item/types";
 import type { More } from "./client";
 import { labelOfRecord, yearOf, type Label } from "./data";
@@ -13,15 +14,21 @@ async function batch(keys: string[], view?: "label") {
 }
 const kept = { revalidateOnFocus: false, dedupingInterval: 600_000 };
 
-const recordOf = async ([, key]: [string, string]) => (await batch([key]))[0] ?? null;
+const recordKey = (key: string) => ["evidence-record", key] as const;
+const recordOf = async ([, key]: ReturnType<typeof recordKey>) => (await batch([key]))[0] ?? null;
 
 /** A library record's card, from the library's search index; null when the search does not return it. */
 export function useRecord(key: string | null) {
-	return useSWR<ListItem | null>(key ? ["evidence-record", key] : null, recordOf, kept);
+	return useSWR<ListItem | null>(key ? recordKey(key) : null, recordOf, kept);
 }
 
 /** Starts fetching a record a reader is pointing at, so opening it does not wait for it. */
-export const preloadRecord = (key: string | null | undefined) => void (key && preload(["evidence-record", key], recordOf));
+export function usePrepareRecord() {
+	const { cache } = useSWRConfig();
+	return (key: string | null | undefined) => {
+		if (key) void preloadOnce(cache, recordKey(key), recordOf);
+	};
+}
 
 /** Records for papers a list shows without a title of their own: one request for the lot. */
 function useRecords(keys: string[]) {

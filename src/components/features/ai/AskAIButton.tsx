@@ -1,5 +1,6 @@
 "use client";
 
+import { prepareControl } from "@/lib/prepare-control";
 import { useEffect, useState } from "react";
 import { useTranslations } from "next-intl";
 import { HugeiconsIcon } from "@/components/icons/Hugeicon";
@@ -31,8 +32,7 @@ export function AskAIButton({ hint, onAsk }: { hint: string; onAsk: () => void }
 				content breaks the one the rest of the site uses. */}
 			<button
 				type="button"
-				onPointerEnter={prepareChatText}
-				onFocus={prepareChatText}
+				{...prepareControl(prepareChatText)}
 				onMouseDown={(event) => event.preventDefault()}
 				onClick={onAsk}
 				// Smaller on a phone, where the search field is shorter and

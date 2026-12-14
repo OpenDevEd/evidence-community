@@ -1,4 +1,5 @@
 "use client";
+import { prepareControl } from "@/lib/prepare-control";
 import { DocidFact } from "./DocidFact";
 import { docidOf } from "@/lib/docid";
 import { ordinaryItemTags } from "@/lib/item-display";
@@ -1982,8 +1983,7 @@ export function AdminInspector({
 								aria-pressed={preview.open}
 								isIconOnly
 								onPress={preview.onToggle}
-								onPointerEnter={preview.onPrepare}
-								onFocus={preview.onPrepare}
+								{...prepareControl(preview.onPrepare)}
 								size="xs"
 								variant="transparent"
 								className={`${ADMIN_GROUP_BUTTON} aria-pressed:bg-accent/15 aria-pressed:text-accent`}

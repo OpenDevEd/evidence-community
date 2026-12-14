@@ -37,7 +37,7 @@ async function show(target: number | null, onRefit = vi.fn()) {
 				<PhoneSheet
 					filters={{ queryParams: { search: "" }, handleSearchChange: vi.fn(), handlePageChange: vi.fn() } as never} onSearch={vi.fn()} onTyped={vi.fn()} found={undefined} typing={false}
 					loaded={loaded as never} more={more as never} chains={[]} papers={1} checked={{ count: 0, open: false, onOpen: vi.fn() }}
-					checks={{ counts: {}, types: new Set(), verdicts: new Set(), onTypes: vi.fn(), onVerdicts: vi.fn() }} selected={target} onOpenKey={vi.fn()} onHover={vi.fn()}
+					checks={{ counts: {}, types: new Set(), verdicts: new Set(), onTypes: vi.fn(), onVerdicts: vi.fn() }} selected={target} onOpenKey={vi.fn()} onHover={{ show: vi.fn(), prepare: vi.fn() }}
 					opened={{ selection, opening: false, deep: false, back: "Starting points", onOpen: vi.fn(), onClose: vi.fn() }} target={target} focus={null} onRefit={onRefit}
 				/>
 			</SWRConfig>,

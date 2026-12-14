@@ -6,7 +6,8 @@ import { animate, MotionConfig, motion, useInView, useReducedMotion, useScroll, 
 import { useHydrated } from "@/hooks/useHydrated";
 import { getRuntimeLinkHref } from "@/config/library-config/links";
 import { useFormatter, useLocale, useTranslations } from "next-intl";
-import useSWR, { preload, useSWRConfig } from "swr";
+import useSWR, { useSWRConfig } from "swr";
+import { preloadOnce } from "@/lib/preload-once";
 import { fetcher } from "@/lib/utils";
 import { rememberListedItems } from "@/lib/listed-items";
 import type { ItemsGetResponse } from "@/app/api/items/types";
@@ -25,7 +26,7 @@ import { CountryFlag } from "@/components/statistics/CountryFlag";
 import { TextLink } from "@/components/digests/DigestPrimitives";
 import { DigestCover } from "@/components/digests/DigestCover";
 import type { DigestSummary } from "@/lib/notifications/public";
-import { PdfCover, preloadItemCovers } from "@/components/features/items/PdfCover";
+import { PdfCover, prepareItemCovers } from "@/components/features/items/PdfCover";
 import { AuthorAvatar } from "@/components/authors/AuthorAvatar";
 import type { CitationItem } from "@/lib/citation-formats";
 import { useLibraryConfig, useLibraryFeature } from "@/context/LibraryConfigProvider";
@@ -51,17 +52,13 @@ const CitationPanel = dynamic(() => loadCitationPanel().then((module) => module.
 // loads the card's code alongside it.
 const Resource = dynamic(() => import("@/components/features/items/Resource"));
 
-type ItemLinkProps = { onClick?: () => void; onPointerEnter?: () => void; onFocus?: () => void; onTouchStart?: () => void };
-
 /**
  * Props for a link to a publication. Pointing at it loads the page's covers; clicking it hands the list copy to
  * the item page, which shows it at once while the full record loads, as it does coming from a result list. Only list
  * copies are handed over: a partial record would fill in after the page opens.
  */
-function handOff(item: ListItem | undefined): ItemLinkProps {
-	if (!item) return {};
-	const start = () => preloadItemCovers(item);
-	return { onClick: () => rememberListedItems([item]), onPointerEnter: start, onFocus: start, onTouchStart: start };
+function handOff(item: ListItem | undefined) {
+	return { onClick: item ? () => rememberListedItems([item]) : undefined, ...prepareItemCovers(item) };
 }
 
 /**
@@ -1273,7 +1270,7 @@ function WarmRows({ rows, from, examples }: { rows: Row[]; from: number; example
 		.filter((key) => !examples[key])
 		.slice(0, WARM_ROWS)
 		.join("\n");
-	const warm = useCallback(() => Promise.allSettled(keys.split("\n").filter((key) => key && cache.get(key)?.data === undefined).map((key) => preload(key, fetcher))), [keys, cache]);
+	const warm = useCallback(() => Promise.allSettled(keys.split("\n").filter(Boolean).map((key) => preloadOnce(cache, key, fetcher))), [keys, cache]);
 	useIdlePreload(warm);
 	return null;
 }
