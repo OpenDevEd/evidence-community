@@ -2,7 +2,7 @@ import { NextRequest } from "next/server";
 import { beforeEach, expect, it, vi } from "vitest";
 import { GET as facets } from "@/app/api/facets/route";
 import { GET as topicTree } from "@/app/api/topics/tree/route";
-import { filterJson } from "@/lib/public-filter-response";
+import { filterJson, parseFilterJson, publicFilterResponse } from "@/lib/public-filter-response";
 import { libraryConfigSchema } from "@/config/library-config/schema";
 import { cloneLibraryConfig, maximalLibraryConfig } from "../fixtures/library-config";
 
@@ -28,6 +28,18 @@ const topics = (tag?: string) => topicTree(new NextRequest("https://example.org/
 
 beforeEach(() => {
 	config.topics.enabled = true;
+});
+
+it("keeps the same cached answer readable after another reader cancels", async () => {
+	const data = { nodes: ["العلوم", "Éducation", "学習"] };
+	const cached = filterJson(data);
+	const read = () => publicFilterResponse(request("identity"), cached, "public");
+	const first = read();
+	const second = read();
+	await first.body!.cancel();
+	expect(await second.text()).toBe(JSON.stringify(data));
+	expect(await read().json()).toEqual(data);
+	expect(parseFilterJson(cached.json)).toEqual(data);
 });
 
 it("returns the current counts when the reader has an older copy", async () => {

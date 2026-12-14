@@ -1,5 +1,5 @@
 import { publicTagRules, recordPublishTags, type PublicTagRules } from "./tags";
-import { filterJson } from "./public-filter-response";
+import { filterJson, parseFilterJson } from "./public-filter-response";
 import { collectionCatalog, getCollectionFilterNodes, getRecordCollections } from "@/app/api/cache";
 import type { FacetsGetResponse } from "@/app/api/facets/types";
 import { LABEL_FIELDS, type LabelRecord, type ListItem } from "@/app/api/item/types";
@@ -504,7 +504,7 @@ export async function getPublicFacets(
 	searchParams: Partial<inferParserType<typeof searchParamsLoader>>,
 ): Promise<FacetsGetResponse> {
 	const { json } = await getPublicFacetsJson(searchParams);
-	return JSON.parse(json);
+	return parseFilterJson<FacetsGetResponse>(json);
 }
 
 // Keep the wire representation. The API answers most requests directly from

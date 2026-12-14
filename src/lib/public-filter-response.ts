@@ -3,11 +3,17 @@ import { hash } from "node:crypto";
 import { fresh } from "fresh";
 import { NextResponse } from "next/server";
 
-// Calculate the validator once with the cached answer. A byte change to the
-// counts or either tree invalidates the reader's copy, whichever encoding Next uses.
+// Next can reuse a byte array on a cache hit. With a string, even a 304 or a
+// single folder lookup decodes the whole tree before we can check the tag.
 export function filterJson(data: object) {
-	const json = JSON.stringify(data);
+	const json = new TextEncoder().encode(JSON.stringify(data));
 	return { json, etag: `W/"${hash("sha256", json, "base64url")}"` };
+}
+
+const decoder = new TextDecoder();
+
+export function parseFilterJson<T>(json: Uint8Array): T {
+	return JSON.parse(decoder.decode(json));
 }
 
 export function publicFilterResponse(
@@ -22,5 +28,5 @@ export function publicFilterResponse(
 	}
 
 	headers.set("Content-Type", "application/json");
-	return new NextResponse(json, { headers });
+	return new NextResponse(decoder.decode(json), { headers });
 }
