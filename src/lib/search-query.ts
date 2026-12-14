@@ -4,13 +4,15 @@ import {
 	getRuntimeSearchScopeOptions,
 	normalizeRuntimeYearRange,
 	resolveRuntimeSearchScope,
+	scopeWithoutWords,
 	type RuntimeSearch,
 } from "@/config/library-config/search";
 import { ITEMS_PER_PAGE, SORT_OPTIONS } from "@/constants/items";
 import { COUNTRIES } from "@/constants/misc";
 import { findEntryByPath } from "./country";
 import { libraryResultLimit } from "./search-filter-constants";
-import { loadSearchParams, type searchParamsLoader } from "./searchParams";
+import { loadSearchParams, resultParams, type searchParamsLoader } from "./searchParams";
+import { facetTags } from "./tag-filters";
 
 export type QueryIssue = { parameter: string; message: string };
 /** The server's configuration names the library's search connections; the public one carries the limit they give. */
@@ -83,6 +85,18 @@ export const resultLimitOf = (config: ResultLimitConfig) => config.resultLimit ?
 /** Use the same filters as a visit to the listing without a query string. */
 export function defaultListingParams(config: SearchQueryConfig) {
 	return resolveSearchQuery(loadSearchParams({}), config).params;
+}
+
+const emptySearch = loadSearchParams({});
+
+/** Give the map, the public API and server reads the same cache key for the same filters. */
+export function facetParams(params: SearchParams, { search, filters }: SearchQueryConfig) {
+	return resultParams({
+		...emptySearch,
+		...params,
+		scope: params.search ? resolveRuntimeSearchScope(params.scope, search) : scopeWithoutWords(params.scope, search),
+		tags: facetTags(params.tags, filters.tagFilters),
+	});
 }
 
 /** The last page a page number reaches on its own, which depends on how many a page holds. */

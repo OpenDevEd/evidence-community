@@ -8,7 +8,7 @@ vi.mock("@/config/library-config/server", () => ({
 import { libraryConfigSchema } from "@/config/library-config/schema";
 import { projectPublicLibraryConfig } from "@/config/library-config/public";
 import { readPublicQuery, readPublicRequest } from "@/lib/public-query";
-import { resolveSearchQuery } from "@/lib/search-query";
+import { facetParams, resolveSearchQuery, type SearchQueryConfig } from "@/lib/search-query";
 import { loadSearchParams } from "@/lib/searchParams";
 import {
 	cloneLibraryConfig,
@@ -24,6 +24,37 @@ const read = (query: string, options: Parameters<typeof readPublicQuery>[2] = it
 	readPublicQuery(new URLSearchParams(query), config, options);
 const named = (query: string, options?: Parameters<typeof readPublicQuery>[2]) =>
 	read(query, options).issues.map(({ parameter }) => parameter);
+
+describe("the counts shared by a map and its filters", () => {
+	it("shares the whole library with a plain listing, but keeps searches, countries and PDF-only results apart", () => {
+		const library: SearchQueryConfig = {
+			...config,
+			search: { ...config.search, fullText: true, scopes: ["title", "authors", "documents"], defaultScope: "title" },
+			filters: { ...config.filters, tagFilters: [] },
+		};
+		const whole = facetParams({}, library);
+		const counts = (query: string) => facetParams(loadSearchParams(new URLSearchParams(query)), library);
+		expect(counts("page=3&sort=mostCited&referrer=map")).toEqual(whole);
+		expect(counts("scope=title&tags=*")).toEqual(whole);
+		const api = readPublicQuery(new URLSearchParams("scope=authors"), library);
+		expect(api.issues).toEqual([]);
+		expect(facetParams(api.params, library)).toEqual(whole);
+		expect(counts("search=tutors&scope=authors")).not.toEqual(counts("search=tutors&scope=title"));
+		expect(counts("country=KE")).not.toEqual(whole);
+		expect(counts("search=tutors")).not.toEqual(whole);
+		expect(counts("scope=documents")).not.toEqual(whole);
+	});
+
+	it("keeps reader defaults out of the whole library even when the page has no filters in its address", () => {
+		const library = libraryConfigSchema.parse(maximalLibraryConfig);
+		library.filters.tagFilters = [
+			{ id: "status", label: "Status", enabled: true, placement: "card", defaults: ["Reviewed"], options: [{ value: "Reviewed", prefix: false }] },
+		];
+		const whole = facetParams({}, library);
+		expect(facetParams({ tags: ["*"] }, library)).toEqual(whole);
+		expect(facetParams(loadSearchParams({}), library)).not.toEqual(whole);
+	});
+});
 
 describe("a request to a public list endpoint", () => {
 	it("takes a search with every option the library offers and the page size asked for", () => {

@@ -39,6 +39,12 @@ export function resolveRuntimeSearchScope(
 	return configuredDefault?.key ?? enabledScopes[0].key;
 }
 
+/** With no words to match, the choice of fields makes no difference. Only Documents filters the records. */
+export function scopeWithoutWords(requested: string | undefined, search: RuntimeSearch) {
+	const scope = resolveRuntimeSearchScope(requested, search);
+	return scope === "documents" ? scope : everyRecordScope(search) ?? scope;
+}
+
 export function getRuntimeSearchAttributes(
 	scope: PlatformSearchScope,
 	search: RuntimeSearch,
