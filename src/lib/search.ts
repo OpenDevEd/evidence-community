@@ -52,7 +52,7 @@ import { creatorFullName } from "./search-index/projection";
 import { readAuthorProfiles } from "./authors/catalog-server";
 import type { Author } from "@/app/api/item/types";
 import { selectionFrontier, selectionIndex, type SelectionIndex } from "./topics/selection";
-import { inTagFilter, tagFacetKey, tagParam, tagSelections, type TagSelections } from "./tag-filters";
+import { inTagFilter, tagFacetKey, tagParam, tagSelections, type TagFilter, type TagSelections } from "./tag-filters";
 import { collectionsMatch } from "./collections-match";
 
 /**
@@ -264,13 +264,14 @@ export function resolveSearchRequest(
 	} = resolveSearchQuery(searchParams, libraryConfig, perPage);
 	const search = searchParams.search || "";
 	const collections = searchParams.collections || [];
+	// A request with no tags parameter asks for the whole library. An empty list uses the reader's defaults.
+	const tagTicks: TagSelections = searchParams.tags === undefined ? {} : tagSelections(searchParams.tags, libraryConfig.filters.tagFilters);
 	const facetFilters = buildSearchFilters({
 		author: searchParams.author || "",
 		collections,
 		// The nodes hold the ticked collections' parents when they match any.
 		anyCollections: collectionsMatch(searchParams.match, libraryConfig.filters) === "any" ? selectionFrontier(collections, topicNodes) : undefined,
-		// Asked without the param, as a whole-library view is, no defaults apply; a reader's address always has it.
-		tags: searchParams.tags === undefined ? {} : tagSelections(searchParams.tags, libraryConfig.filters.tagFilters),
+		tags: tagTicks,
 		type: searchParams.type ?? [],
 		study,
 		studyField: studyTypeFacet(libraryConfig.filters),
@@ -306,6 +307,7 @@ export function resolveSearchRequest(
 		sortOption,
 		finalFilters,
 		facetFilters,
+		tagTicks,
 		attributesToSearchOn,
 		country,
 		authorCountry: author_country,
@@ -516,6 +518,40 @@ export async function getPublicFacetsJson(
 	return readFacets(libraryConfig.revision, libraryConfig, searchParams);
 }
 
+function filterCounts(
+	searchParams: Partial<inferParserType<typeof searchParamsLoader>>,
+	libraryConfig: LibraryServerConfig,
+	facets: readonly string[],
+	tagTicks: TagSelections,
+) {
+	// A chosen year range or item type still shows the other years and types, so each is counted without its own filter.
+	// Sources are too, and always out of the results some source holds: records made here belong to none.
+	// Collections that match any are counted without the collection ticks, so the other branches keep theirs.
+	// A ticked tag filter needs a count without its own ticks. Unticked ones share the counts for this search.
+	const { tagFilters } = libraryConfig.filters;
+	type FilterCount = {
+		facet: string;
+		without?: Partial<inferParserType<typeof searchParamsLoader>>;
+		also?: SearchFilter[];
+		tag?: TagFilter;
+	};
+	const counts: FilterCount[] = [
+		...[
+			{ facet: "year", active: Boolean(searchParams.range), without: { range: "" } },
+			{ facet: "itemType", active: Boolean(searchParams.type?.length), without: { type: [] } },
+			{ facet: studyTypeFacet(libraryConfig.filters), active: Boolean(searchParams.study?.length), without: { study: [] } },
+			{ facet: SOURCES_FIELD, active: offersSources(libraryConfig), without: { sources: [] }, also: [fieldPresent(SOURCES_FIELD)] },
+			{ facet: "collectionsAncestry", active: Boolean(searchParams.collections?.length) && collectionsMatch(searchParams.match, libraryConfig.filters) === "any", without: { collections: [] } },
+		].filter(({ facet, active }) => active && facets.includes(facet)),
+		...tagFilters.filter((filter) => filter.enabled).map((tag) => ({
+			facet: "tags",
+			tag,
+			without: tagTicks[tag.id]?.length ? { tags: tagParam({ ...tagTicks, [tag.id]: [] }, tagFilters) } : undefined,
+		})),
+	];
+	return counts;
+}
+
 /**
  * The counts beside every filter, for a search and filters. The home, list and record pages each ask for them, and
  * 98% of the asks repeat one already answered: 1.18 million requests for 22,773 addresses in the 15 days to
@@ -535,7 +571,7 @@ async function readFacets(
 		searchParams,
 		libraryConfig,
 	);
-	const { search, finalFilters, facetFilters, attributesToSearchOn, country, authorCountry } =
+	const { search, finalFilters, facetFilters, tagTicks, attributesToSearchOn, country, authorCountry } =
 		resolveSearchRequest(searchParams, libraryConfig, topicNodes);
 
 	const facets = getRuntimeSearchFacets(
@@ -544,54 +580,33 @@ async function readFacets(
 		libraryConfig.topics.enabled,
 	);
 
-	// A chosen year range or item type still shows the other years and types, so each is counted without its own filter.
-	// Sources are too, and always out of the results some source holds: records made here belong to none.
-	// Collections that match any are counted without the collection ticks, so the other branches keep theirs.
-	// Each tag filter is counted without its own ticks, under a key of its own, since they share the tags facet.
-	const { tagFilters } = libraryConfig.filters;
-	const tagTicks = tagSelections(searchParams.tags, tagFilters);
-	type OwnFilter = { facet: string; active: boolean; without: Partial<inferParserType<typeof searchParamsLoader>>; also?: SearchFilter[]; as?: string; keep?: (value: string) => boolean };
-	const ownFilters = ([
-		{ facet: "year", active: Boolean(searchParams.range), without: { range: "" } },
-		{ facet: "itemType", active: Boolean(searchParams.type?.length), without: { type: [] } },
-		{ facet: studyTypeFacet(libraryConfig.filters), active: Boolean(searchParams.study?.length), without: { study: [] } },
-		{ facet: SOURCES_FIELD, active: offersSources(libraryConfig), without: { sources: [] }, also: [fieldPresent(SOURCES_FIELD)] },
-		{ facet: "collectionsAncestry", active: Boolean(searchParams.collections?.length) && collectionsMatch(searchParams.match, libraryConfig.filters) === "any", without: { collections: [] } },
-		...tagFilters.filter((filter) => filter.enabled).map((filter) => ({
-			facet: "tags",
-			as: tagFacetKey(filter.id),
-			active: true,
-			without: searchParams.tags === undefined ? {} : { tags: tagParam({ ...tagTicks, [filter.id]: [] }, tagFilters) },
-			keep: (tag: string) => inTagFilter(filter, tag),
-		})),
-	] satisfies OwnFilter[] as OwnFilter[]).filter(({ facet, active, as }) => active && (as || facets.includes(facet)));
+	const ownFilters = filterCounts(searchParams, libraryConfig, facets, tagTicks);
 
+	const engine = await getSearchEngine(libraryConfig);
 	const count = (facetsToCount: readonly string[], filters: readonly SearchFilter[]) =>
-		searchRecords(libraryConfig, { text: search, fields: attributesToSearchOn, filters, size: 0, facets: facetsToCount });
+		engine.search({ text: search, fields: attributesToSearchOn, filters, size: 0, facets: facetsToCount });
+	// Count the untouched tag filters together, keeping their buckets out of the main response.
+	let sharedTags: ReturnType<typeof count> | undefined;
 	const [searchResults, topicResults, ...ownResults] = await Promise.all([
 		count(facets, finalFilters),
 		facets.includes("topicAncestors") && finalFilters.length !== facetFilters.length ? count(["topicAncestors"], facetFilters) : null,
-		...ownFilters.map(({ facet, without, also = [] }) =>
-			count([facet], [...resolveSearchRequest({ ...searchParams, ...without }, libraryConfig, topicNodes).finalFilters, ...also]),
-		),
+		...ownFilters.map(({ facet, without, also = [] }) => {
+			if (!without) return sharedTags ??= count([facet], finalFilters);
+			const request = resolveSearchRequest({ ...searchParams, ...without }, libraryConfig, topicNodes);
+			return count([facet], [...request.finalFilters, ...also]);
+		}),
 	]);
+
 	const totals: FacetsGetResponse["totals"] = { "*": searchResults.total };
 	if (topicResults) totals.topicAncestors = topicResults.total;
-	ownFilters.forEach(({ facet, as }, index) => {
-		totals[as ?? facet] = ownResults[index].total;
+	const distribution: FacetDistribution = { ...searchResults.facets, ...topicResults?.facets };
+	ownFilters.forEach(({ facet, tag }, index) => {
+		const { facets: counts, total } = ownResults[index];
+		const key = tag ? tagFacetKey(tag.id) : facet;
+		totals[key] = total;
+		if (tag) distribution[key] = Object.fromEntries(Object.entries(counts.tags ?? {}).filter(([value]) => inTagFilter(tag, value)));
+		else Object.assign(distribution, counts);
 	});
-	const distribution: FacetDistribution = Object.assign(
-		{},
-		searchResults.facets,
-		topicResults ? topicResults.facets : {},
-		...ownResults.map((result, index) => {
-			const { facet, as, keep } = ownFilters[index];
-			const counted = result.facets;
-			if (!as) return counted;
-			const counts = Object.entries(counted[facet] ?? {}).filter(([value]) => !keep || keep(value));
-			return { [as]: Object.fromEntries(counts) };
-		}),
-	);
 
 	return filterJson({
 		facetDistribution: publicFacetDistribution(
