@@ -3,37 +3,46 @@ export type TopicSelectionNode = {
 	parent: string | null;
 };
 
-function nodeMap(nodes: readonly TopicSelectionNode[]) {
-	return new Map(nodes.map((node) => [node.id, node]));
+/** A selection only needs to look up its own nodes and their parents. */
+export type SelectionIndex = Pick<ReadonlyMap<string, TopicSelectionNode>, "get">;
+
+export function selectionIndex(nodes: readonly TopicSelectionNode[], preferred?: SelectionIndex): SelectionIndex {
+	if (preferred && !nodes.length) return preferred;
+	const byId = new Map(nodes.map((node) => [node.id, node]));
+	return preferred ? { get: id => preferred.get(id) ?? byId.get(id) } : byId;
 }
 
 /** The IDs from the root down to `id`, as far as `nodes` knows them. */
 export function topicAncestry(
 	id: string,
-	nodes: ReadonlyMap<string, TopicSelectionNode>,
+	nodes: SelectionIndex,
 ) {
-	const path: string[] = [];
 	const visited = new Set<string>();
 	let current = nodes.get(id);
 	while (current && !visited.has(current.id)) {
 		visited.add(current.id);
-		path.unshift(current.id);
 		current = current.parent ? nodes.get(current.parent) : undefined;
 	}
-	return path;
+	return [...visited].reverse();
 }
 
-/** The deepest selected nodes on each branch. These are OR-ed by search. */
+/** Match the deepest tick on each branch. If none are known, keep the original
+ * filters so an unknown address still matches nothing instead of everything. */
 export function selectionFrontier(
 	selected: readonly string[],
-	nodes: readonly TopicSelectionNode[],
+	nodes: SelectionIndex,
 ) {
-	const byId = nodeMap(nodes);
-	const known = [...new Set(selected)].filter((id) => byId.has(id));
-	const ancestorIds = new Set(
-		known.flatMap((id) => topicAncestry(id, byId).slice(0, -1)),
-	);
-	return known.filter((id) => !ancestorIds.has(id));
+	if (!selected.length) return [];
+	const known: string[] = [];
+	const ancestors = new Set<string>();
+	for (const id of new Set(selected)) {
+		const path = topicAncestry(id, nodes);
+		if (!path.length) continue;
+		known.push(id);
+		for (const parent of path.slice(0, -1)) ancestors.add(parent);
+	}
+	const deepest = known.filter((id) => !ancestors.has(id));
+	return deepest.length ? deepest : [...selected];
 }
 
 /** Expands a new selection to its path, or removes a selected branch. */
@@ -42,8 +51,8 @@ export function toggleTopicSelection(
 	id: string,
 	nodes: readonly TopicSelectionNode[],
 ) {
-	const byId = nodeMap(nodes);
-	if (!byId.has(id)) return [...selected];
+	const byId = selectionIndex(nodes);
+	if (!byId.get(id)) return [...selected];
 
 	if (selected.includes(id)) {
 		return selected.filter(

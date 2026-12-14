@@ -4,6 +4,7 @@ vi.mock("server-only", () => ({}));
 
 import { libraryConfigSchema } from "@/config/library-config/schema";
 import { resolveSearchRequest } from "@/lib/search";
+import { selectionIndex } from "@/lib/topics/selection";
 import {
 	cloneLibraryConfig,
 	maximalLibraryConfig,
@@ -12,13 +13,13 @@ import {
 const config = libraryConfigSchema.parse(
 	cloneLibraryConfig(maximalLibraryConfig),
 );
-const nodes = [
+const nodes = selectionIndex([
 	{ id: "domains/3", parent: null },
 	{ id: "fields/17", parent: "domains/3" },
 	{ id: "subfields/1702", parent: "fields/17" },
 	{ id: "T12260", parent: "subfields/1702" },
 	{ id: "T13565", parent: "subfields/1702" },
-];
+]);
 
 describe("topic search filters", () => {
 	it("ORs only the most specific selected nodes and omits them from facet counts", () => {
