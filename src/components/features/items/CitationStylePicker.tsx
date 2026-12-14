@@ -1,9 +1,9 @@
 "use client";
 
-import { useId, useMemo, useRef, useState } from "react";
+import { useCallback, useId, useMemo, useRef, useState } from "react";
 import useSWR from "swr";
 import { useTranslations } from "next-intl";
-import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import type { InputProps } from "@nextui-org/react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/nextui/Popover";
 import {
@@ -16,12 +16,18 @@ import { Button } from "@/components/nextui/Button";
 import { Input } from "@/components/nextui/Input";
 import { Spinner } from "@/components/nextui/Spinner";
 import { twMerge } from "@/lib/tw-merge";
+import { useFocusedRange } from "@/hooks/useFocusedRange";
 import { CITATION_FORMATS, type CitationStyle } from "@/lib/citation-formats";
 import {
 	loadCitationStyles,
 	searchCitationStyles,
 } from "@/lib/citation-styles";
 import { TruncatedText } from "@/components/nextui/TruncatedText";
+
+// The common BibTeX format and the catalogue's generic style share a saved ID.
+function optionKey(style: CitationStyle) {
+	return style.asset === undefined ? `common:${style.id}` : style.id;
+}
 
 function StyleOption({
 	style,
@@ -30,16 +36,16 @@ function StyleOption({
 	onSelect,
 	onFocus,
 	id,
-	position,
+	index,
 	count,
 }: {
 	style: CitationStyle;
 	selected: boolean;
 	active: boolean;
-	onSelect: () => void;
-	onFocus: () => void;
+	onSelect: (style: CitationStyle) => void;
+	onFocus: (index: number) => void;
 	id: string;
-	position: number;
+	index: number;
 	count: number;
 }) {
 	return (
@@ -48,12 +54,12 @@ function StyleOption({
 			role="option"
 			id={id}
 			aria-selected={selected}
-			aria-posinset={position}
+			aria-posinset={index + 1}
 			aria-setsize={count}
 			tabIndex={-1}
-			onPointerMove={onFocus}
+			onPointerMove={() => onFocus(index)}
 			onMouseDown={(event) => event.preventDefault()}
-			onClick={onSelect}
+			onClick={() => onSelect(style)}
 			className={`flex min-h-10 w-full items-start gap-3 rounded-lg px-3 py-2 text-left text-sm leading-5 text-black/80 hover:bg-black/[0.04] dark:text-white/80 dark:hover:bg-white/[0.06] ${active ? "bg-black/[0.04] dark:bg-white/[0.06]" : ""}`}
 		>
 			<span className="min-w-0 flex-1 whitespace-normal break-words">
@@ -70,13 +76,13 @@ function StyleOption({
 }
 
 function StyleMenu({
-	selected,
+	selectedKey,
 	onSelect,
-  excludeBibtex,
+	excludeBibtex,
 }: {
-	selected: CitationStyle | undefined;
+	selectedKey: string | undefined;
 	onSelect: (style: CitationStyle) => void;
-  excludeBibtex: boolean;
+	excludeBibtex: boolean;
 }) {
 	// TanStack Virtual measures rows outside React; its instance must stay reactive.
 	"use no memo";
@@ -111,31 +117,27 @@ function StyleMenu({
 				: []),
 		];
 	}, [matches, query, t]);
-	const activeRow = rows.findIndex(
-		(row) => "index" in row && row.index === active,
+	const rowFor = (index: number) =>
+		rows.findIndex((row) => "index" in row && row.index === index);
+	// A new key function makes the virtualizer recalculate every row's position.
+	const getItemKey = useCallback(
+		(index: number) =>
+			"style" in rows[index] ? optionKey(rows[index].style) : rows[index].heading,
+		[rows],
 	);
+	const rangeExtractor = useFocusedRange(rowFor(active));
 	const virtualizer = useVirtualizer({
 		count: rows.length,
 		getScrollElement: () => scrollRef.current,
 		estimateSize: (index) => ("heading" in rows[index] ? 32 : 40),
-		getItemKey: (index) =>
-			"style" in rows[index] ? rows[index].style.id : rows[index].heading,
+		getItemKey,
 		overscan: 6,
-		rangeExtractor: (range) =>
-			[
-				...new Set([
-					...defaultRangeExtractor(range),
-					...(activeRow >= 0 ? [activeRow] : []),
-				]),
-			].sort((a, b) => a - b),
+		rangeExtractor,
 	});
 	const move = (index: number) => {
 		const next = Math.max(0, Math.min(matches.length - 1, index));
 		setActive(next);
-		virtualizer.scrollToIndex(
-			rows.findIndex((row) => "index" in row && row.index === next),
-			{ align: "auto" },
-		);
+		virtualizer.scrollToIndex(rowFor(next), { align: "auto" });
 	};
 	const onKeyDown = (event: Parameters<NonNullable<InputProps["onKeyDown"]>>[0]) => {
 		if (event.key === "Escape") {
@@ -166,7 +168,7 @@ function StyleMenu({
 					aria-controls={listId}
 					aria-activedescendant={
 						matches[active]
-							? `${listId}-${matches[active].id}`
+							? `${listId}-${optionKey(matches[active])}`
 							: undefined
 					}
 					value={query}
@@ -225,13 +227,13 @@ function StyleMenu({
 								) : (
 									<StyleOption
 										style={row.style}
-										selected={selected?.id === row.style.id}
+										selected={selectedKey === virtual.key}
 										active={active === row.index}
-										id={`${listId}-${row.style.id}`}
-										position={row.index + 1}
+										id={`${listId}-${virtual.key}`}
+										index={row.index}
 										count={matches.length}
-										onFocus={() => setActive(row.index)}
-										onSelect={() => onSelect(row.style)}
+										onFocus={setActive}
+										onSelect={onSelect}
 									/>
 								)}
 							</div>
@@ -314,8 +316,8 @@ export function CitationStylePicker({
 			<PopoverContent className="w-96 max-w-[calc(100vw-2rem)] max-h-[inherit] items-stretch overflow-hidden rounded-2xl border border-black/10 bg-white p-0 shadow-lg dark:border-white/10 dark:bg-secondary">
 				{open && (
 					<StyleMenu
-            excludeBibtex={excludeBibtex}
-						selected={selected}
+						excludeBibtex={excludeBibtex}
+						selectedKey={selected && optionKey(selected)}
 						onSelect={(style) => {
 							onSelect(style);
 							setOpen(false);

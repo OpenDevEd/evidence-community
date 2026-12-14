@@ -889,8 +889,19 @@ test("copies the selected citation style from a result card without opening the 
 	for (const style of ["APA 7", "BibTeX"]) {
 		await panel.getByRole("button", { name: /^Citation style/ }).click();
 		// Focusing the nested menu can scroll the page to keep it in view.
-		await expect(page.getByRole("combobox", { name: /Search styles or journals/ })).toBeFocused();
+		const field = page.getByRole("combobox", { name: /Search styles or journals/ });
+		await expect(field).toBeFocused();
 		await page.evaluate(() => window.scrollBy({ top: 64, behavior: "instant" }));
+		if (style === "BibTeX") {
+			// The common format and the catalogue style share a saved ID. A screen reader must follow the second row.
+			await field.fill(style);
+			const second = page.getByRole("option", { name: /^BibTeX/ }).nth(1);
+			await expect(second).toBeVisible();
+			await field.press("ArrowDown");
+			await expect
+				.poll(() => second.evaluate((option) => document.activeElement?.ariaActiveDescendantElement === option))
+				.toBe(true);
+		}
 		await page.getByRole("option", { name: style, exact: true }).click();
 		const copy = panel.getByRole("button", { name: "Copy citation", exact: true });
 		await expect(copy).toBeEnabled();
