@@ -113,8 +113,10 @@ it("keeps numbers across a complete bibliography and leaves the source style unc
  const first = itemToCitationData(article)!;
  const second = { ...first, id: "ARTICLE2", title: "Second study" };
  const style = assets.styles["nlm-citation-sequence"];
+ const source = structuredClone(style);
  const single = formatBibliography([first], "en-GB", style, {}, false);
  const bulk = formatBibliography([first, second], "en-GB", style, {}, true, "https://library.example.org");
+ expect(style).toEqual(source);
  expect(single.text).toMatch(/^Smith J\./);
  expect(bulk.text).toMatch(/^1\. Smith J\./);
  expect(bulk.text).toMatch(/\n\n2\. Smith J\. Second study/);
