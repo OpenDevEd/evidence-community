@@ -5,7 +5,7 @@ import { maximalLibraryConfig } from "../fixtures/library-config";
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/actions", () => ({ areLinksValid: vi.fn() }));
 vi.mock("next/cache", () => ({ cacheLife() {}, cacheTag() {} }));
-vi.mock("@/app/api/cache", () => ({ getCachedCollections: async () => [] }));
+vi.mock("@/app/api/collections/data", () => ({ getCollections: vi.fn(async () => []) }));
 vi.mock("@/config/library-config/server", () => ({ getLibraryConfig: vi.fn() }));
 const service = vi.hoisted(() => ({ search: vi.fn() }));
 vi.mock("@/lib/elasticsearch", () => ({ getSearchForConfig: async () => ({ alias: "library", client: service }) }));
@@ -20,8 +20,30 @@ function sentFields() {
 	return service.search.mock.lastCall?.[0]._source;
 }
 import { getLibraryConfig } from "@/config/library-config/server";
-import { getPublicItems } from "@/lib/search";
+import { getCollections } from "@/app/api/collections/data";
+import { getPublicItems, getPublicItemsByKeys, resolveSearchTopicNodes } from "@/lib/search";
 import { POST as readBatch } from "@/app/api/items/batch/route";
+
+it("uses the current public folders for match-any filters and records selected by key", async () => {
+	const config = libraryConfigSchema.parse(maximalLibraryConfig);
+	config.filters.collectionsMatch.default = "any";
+	vi.mocked(getLibraryConfig).mockResolvedValue(config);
+	const time = new Date("2026-08-01T00:00:00Z");
+	const parent = {
+		key: "PARENT22", parentCollection: null, name: "Health", sourceConnectionKey: "native", sourceRecordKey: "PARENT22",
+		createdAt: time, updatedAt: time, deletedAt: null, revision: 1, numItems: 2, numCollections: 1,
+		deleted: 0, sortOrder: 1024, relations: null,
+	};
+	const child = { ...parent, key: "CHILD222", sourceRecordKey: "CHILD222", parentCollection: parent.key, name: "Nutrition" };
+	vi.mocked(getCollections).mockResolvedValueOnce([parent, child]).mockResolvedValueOnce([parent, child]);
+	const keys = [child.key, "MISSING2", parent.key];
+	expect(await resolveSearchTopicNodes({ collections: keys }, config)).toEqual([
+		{ id: parent.key, parent: null }, { id: child.key, parent: parent.key },
+	]);
+	service.search.mockResolvedValue(found([{ key: "PUBAAAAA", title: "A record", collectionsAncestry: keys }]));
+	const [record] = await getPublicItemsByKeys(["PUBAAAAA"]);
+	expect(record.collectionsData).toStrictEqual([child, parent]);
+});
 
 it("removes hidden and deleted attachments, file note text and PDF full text from full search results", async () => {
 	const config = libraryConfigSchema.parse(maximalLibraryConfig);

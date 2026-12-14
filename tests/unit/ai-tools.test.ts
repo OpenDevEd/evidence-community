@@ -13,7 +13,7 @@ vi.mock("@/lib/ai/attachments", () => ({ publicationToolModelOutput }));
 // which drag in the whole authenticated app; these tests only need its
 // search filters.
 vi.mock("@/app/api/cache", () => ({
-	getCachedCollections: vi.fn(async () => []),
+	getCollectionFilterNodes: vi.fn(async () => []),
 	getCachedItem: vi.fn(),
 }));
 vi.mock("@/lib/actions", () => ({ areLinksValid: vi.fn(async () => true) }));
@@ -34,6 +34,8 @@ import { normalizeLibrarySearchContext } from "@/lib/search-context";
 import { cloneLibraryConfig } from "../fixtures/library-config";
 
 const config = libraryConfigSchema.parse(cloneLibraryConfig());
+// These tests use a local search double and don't need a live embedding service.
+config.search.embedder = null;
 
 function userMessages(text: string) {
 	return [{ role: "user" as const, content: text }];

@@ -7,14 +7,16 @@ import { isIndexOnly } from "@/lib/search-index/index-only";
 import { readIndexedStatus } from "@/lib/search-index/index-only-read";
 import { readPublicLibraryStatus, type PublicLibraryStatus } from "@/lib/library-export-records";
 import { getCollections } from "./collections/data";
-import type { CollectionsGetResponse } from "./collections/types";
+import type { Collection, CollectionsGetResponse } from "./collections/types";
+import type { Item } from "./item/types";
 import { getPublicSources } from "./sources/data";
 import { cacheLife, cacheTag } from "next/cache";
 import { getLibraryConfig } from "@/config/library-config/server";
 import type { LibraryServerConfig } from "@/config/library-config/schema";
 import { hasCollectionSections, RuntimeCollectionConfigurationError } from "@/lib/collections";
 import { filterJson } from "@/lib/public-filter-response";
-import { staleWhileRevalidate } from "@/lib/stale-while-revalidate";
+import { collectionNodes } from "@/lib/collections-match";
+import { atPublicVersion, staleWhileRevalidate } from "@/lib/stale-while-revalidate";
 import { withTopicNames } from "@/lib/topics/server";
 
 // --- Collections ---
@@ -54,21 +56,65 @@ export async function getCachedCollectionsResult(config?: LibraryServerConfig): 
 	return _getCollectionsCached(libraryConfig.revision, libraryConfig);
 }
 
-export async function getCachedCollections(config?: LibraryServerConfig) {
+async function collectionCatalog(config?: LibraryServerConfig) {
 	const result = await getCachedCollectionsResult(config);
 	if (!result.ok) {
 		throw new RuntimeCollectionConfigurationError(result.missingIds);
 	}
 
-	// The public catalog is flat. Only its three database timestamps are dates
-	// on the server. Leave strings inside arbitrary relation data alone.
-	const { collections }: CollectionsGetResponse = JSON.parse(result.data.json);
-	for (const row of collections) {
-		row.createdAt = new Date(row.createdAt);
-		row.updatedAt = new Date(row.updatedAt);
-		if (row.deletedAt) row.deletedAt = new Date(row.deletedAt);
-	}
+	return result.data;
+}
+
+function collectionRows(json: string) {
+	const { collections }: CollectionsGetResponse = JSON.parse(json);
 	return collections;
+}
+
+// Only the three database timestamps are dates. Leave strings in relation data alone.
+function withDates(row: Collection) {
+	row.createdAt = new Date(row.createdAt);
+	row.updatedAt = new Date(row.updatedAt);
+	if (row.deletedAt) row.deletedAt = new Date(row.deletedAt);
+	return row;
+}
+
+export async function getCachedCollections(config?: LibraryServerConfig) {
+	return collectionRows((await collectionCatalog(config)).json).map(withDates);
+}
+
+async function collectionIndex(config?: LibraryServerConfig) {
+	const { etag, json } = await collectionCatalog(config);
+	// Next decides freshness. Its digest covers the entire public catalog.
+	return atPublicVersion("collections", etag, () => {
+		const rows = collectionRows(json);
+		return { rows, byKey: new Map(rows.map(row => [row.key, row])) };
+	});
+}
+
+export async function getCollectionFilterNodes() {
+	return collectionNodes((await collectionIndex()).rows);
+}
+
+/** Attach the matching public folders to records in one result, in each record's own order. */
+export async function getRecordCollections(config?: LibraryServerConfig) {
+	const { byKey } = await collectionIndex(config);
+	// The response can share a folder between records, but never shares mutable
+	// dates, relations or ancestry with another response or the stored index.
+	const copies = new Map<string, Collection>();
+	function folder(key: string) {
+		const copy = copies.get(key);
+		if (copy) return copy;
+		const row = byKey.get(key);
+		if (!row) return;
+		const local = withDates(JSON.parse(JSON.stringify(row)));
+		copies.set(key, local);
+		return local;
+	}
+
+	return function withCollections<T extends Pick<Item, "collectionsAncestry" | "collectionsData">>(item: T) {
+		item.collectionsData = item.collectionsAncestry?.map(folder).filter(row => row !== undefined);
+		return item;
+	};
 }
 
 // --- Sources ---

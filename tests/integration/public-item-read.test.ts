@@ -12,9 +12,10 @@ vi.mock("server-only", () => ({}));
 vi.mock("@/lib/actions", () => ({ areLinksValid: vi.fn() }));
 vi.mock("@/db", () => ({ getDatabaseForConfig: vi.fn() }));
 vi.mock("@/config/library-config/server", () => ({ getLibraryConfig: vi.fn() }));
-vi.mock("@/app/api/cache", () => ({
+vi.mock("@/app/api/collections/data", () => ({ getCollections: async () => [] }));
+vi.mock("@/app/api/cache", async (importOriginal) => ({
+	...(await importOriginal<typeof import("@/app/api/cache")>()),
 	getCachedItem: async (key: string) => (await import("@/app/api/item/[key]/route")).getItem(key),
-	getCachedCollections: async () => [],
 }));
 vi.mock("next/cache", () => ({ cacheLife: () => {}, cacheTag: () => {} }));
 vi.mock("@/i18n/server", () => ({ getRuntimeRequestLocale: async () => "en-GB" }));

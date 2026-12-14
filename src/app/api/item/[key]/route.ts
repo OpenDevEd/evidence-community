@@ -7,11 +7,9 @@ import { getDatabaseForConfig } from "@/db";
 import type { Database } from "@/db/database-schema";
 import { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
-import { Collection } from "../../collections/types";
-import { getCachedCollections, getCachedItemPage } from "../../cache";
+import { getRecordCollections, getCachedItemPage } from "../../cache";
 import { getLibraryConfig } from "@/config/library-config/server";
 import type { LibraryServerConfig } from "@/config/library-config/schema";
-import type { Item } from "../types";
 
 /** Index-only libraries have one public document. Database reads select what the caller needs. */
 export async function getItemRaw<T>(
@@ -24,9 +22,9 @@ export async function getItemRaw<T>(
 
 export async function getItem(key: string) {
 	const libraryConfig = await getLibraryConfig();
-	const [rawResult, collections] = await Promise.all([
+	const [rawResult, withCollections] = await Promise.all([
 		getItemRaw(key, libraryConfig, readPublicItem),
-		getCachedCollections(libraryConfig),
+		getRecordCollections(libraryConfig),
 	]);
 
 	if (!rawResult.item) {
@@ -35,26 +33,7 @@ export async function getItem(key: string) {
 
 	// Index-only documents carry an empty page list for search. As before, only the raw card keeps it.
 	if (rawResult.item.fullTextPDFs) delete rawResult.item.fullTextPDFs;
-	return {
-		item: withCollectionsData(rawResult.item, collections),
-	};
-}
-
-/** Adds the data of the collections a record sits in, as its page shows them. */
-export function withCollectionsData(result: Item, collections: Collection[] | undefined) {
-	if (collections) {
-		result.collectionsData = result.collectionsAncestry
-			?.map((collection) => {
-				const collectionData = collections.find(
-					(c: Collection) => c.key === collection,
-				);
-				return collectionData;
-			})
-			.filter(
-				(collectionData) => collectionData !== undefined,
-			) as Collection[];
-	}
-	return result;
+	return { item: withCollections(rawResult.item) };
 }
 
 export async function GET(

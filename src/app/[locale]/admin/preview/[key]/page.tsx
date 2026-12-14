@@ -5,8 +5,7 @@ import { connection } from "next/server";
 import { Suspense, type ReactNode } from "react";
 import { z } from "zod";
 
-import { getCachedCollections } from "@/app/api/cache";
-import { withCollectionsData } from "@/app/api/item/[key]/route";
+import { getRecordCollections } from "@/app/api/cache";
 import ItemPage from "@/components/features/newlib/ItemPage";
 import { getLibraryConfig } from "@/config/library-config/server";
 import { getDatabaseForConfig } from "@/db";
@@ -57,11 +56,11 @@ function publishBlockers(error: unknown) {
 async function loadPreview(key: string, review?: string) {
 	const config = await getLibraryConfig();
 	try {
-		const [preview, collections] = await Promise.all([
+		const [preview, withCollections] = await Promise.all([
 			getDatabaseForConfig(config).then((db) => previewItem(db, key, config, review)),
-			getCachedCollections(config),
+			getRecordCollections(config),
 		]);
-		return { item: preview && withCollectionsData(preview, collections), blockers: [] };
+		return { item: preview && withCollections(preview), blockers: [] };
 	} catch (error) {
 		return { item: null, blockers: publishBlockers(error) };
 	}

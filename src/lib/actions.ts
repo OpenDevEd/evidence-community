@@ -6,13 +6,12 @@ import { publicTagRules } from "./tags";
 import { Item, ItemGetResponse } from "@/app/api/item/types";
 import { exportCitationItems } from "@/lib/citation-export";
 import {
-	getCachedCollections,
+	getRecordCollections,
 	getCachedItemSmall,
 } from "@/app/api/cache";
 import { getDatabaseForConfig } from "@/db";
 import { readReaderListKeys } from "@/lib/readers/data";
 import { getSignedInReader } from "@/lib/readers/session";
-import { Collection } from "@/app/api/collections/types";
 import { z } from "zod";
 import { inferParserType } from "nuqs";
 import { searchParamsLoader } from "./searchParams";
@@ -62,7 +61,6 @@ export async function getItems(
 	searchParams: Partial<inferParserType<typeof searchParamsLoader>>,
 	userId: string | null = null,
 ) {
-	const collections = searchParams.collections || [];
 	const libraryConfig = await getLibraryConfig();
 
 	let readerFilter: SearchFilter[] = [];
@@ -136,7 +134,7 @@ async function searchIndex(
 		const engine = await getSearchEngine(libraryConfig);
 		const position = pagePosition(pageNum, limitNum, searchParams, searchOrder(engine.name, { text: search, sort: sortOption }));
 
-		const [searchResults, collections] = await Promise.all([
+		const [searchResults, withCollections] = await Promise.all([
 			engine.search<Item>({
 				text: search,
 				fields: attributesToSearchOn,
@@ -147,39 +145,18 @@ async function searchIndex(
 				facets,
 				...position.start,
 			}),
-			getCachedCollections(libraryConfig),
+			getRecordCollections(libraryConfig),
 		]);
 
 		const items = searchResults.hits;
 		const totalCount = searchResults.total;
 
-		const itemPromises = items.map(async (item) => {
-			if (collections) {
-				item.collectionsData = item.collectionsAncestry
-					?.map((collection: string) => {
-						const collectionData = collections.find(
-							(c: Collection) => c.key === collection,
-						);
-						return collectionData;
-					})
-					.filter(
-						(collectionData: Collection | undefined) =>
-							collectionData !== undefined,
-					) as Collection[];
-			}
-
-			const rules = publicTagRules(libraryConfig);
+		const rules = publicTagRules(libraryConfig);
+		for (const item of items) {
+			withCollections(item);
 			item.heldPdf = heldPdf(item, rules);
 			item.attachmentsData = filterPublicAttachments(item, rules);
-
-			// await setCachedItemSmall(item.key, {
-			// 	item: item as Item,
-			// });
-
-			return item;
-		});
-
-		await Promise.all(itemPromises);
+		}
 
 		return {
 			items: items as Item[],

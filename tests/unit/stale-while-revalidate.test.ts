@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
-const { forgetStaleValues, staleWhileRevalidate } = await import("@/lib/stale-while-revalidate");
+const { atPublicVersion, forgetStaleValues, staleWhileRevalidate } = await import("@/lib/stale-while-revalidate");
 
 afterEach(() => {
 	forgetStaleValues();
@@ -42,6 +42,18 @@ it("computes afresh after the values are forgotten", async () => {
 	expect(await staleWhileRevalidate("status", 60_000, compute)).toBe("before");
 	forgetStaleValues();
 	expect(await staleWhileRevalidate("status", 60_000, compute)).toBe("after");
+});
+
+it("keeps only the current version until the owner clears the public cache", () => {
+	const build = vi.fn(() => new Map());
+	const index = atPublicVersion("catalog", "a", build);
+	expect(atPublicVersion("catalog", "a", build)).toBe(index);
+	expect(atPublicVersion("catalog", "b", build)).not.toBe(index);
+	const restored = atPublicVersion("catalog", "a", build);
+	expect(restored).not.toBe(index);
+	forgetStaleValues();
+	expect(atPublicVersion("catalog", "a", build)).not.toBe(restored);
+	expect(build).toHaveBeenCalledTimes(4);
 });
 
 it("drops a value counted before the cache was cleared", async () => {

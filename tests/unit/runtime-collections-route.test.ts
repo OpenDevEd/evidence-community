@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { getCachedCollections } from "@/app/api/cache";
+import { getCachedCollections, getRecordCollections } from "@/app/api/cache";
 import { getCollections } from "@/app/api/collections/data";
+import type { Item } from "@/app/api/item/types";
 import { GET } from "@/app/api/collections/route";
 import { RuntimeCollectionConfigurationError } from "@/lib/collections";
 
@@ -21,9 +22,19 @@ beforeEach(() => {
 });
 
 describe("runtime collections route", () => {
+	const time = new Date("2026-07-28T00:00:00.123Z");
+	const row = {
+		key: "ONECHILD", sourceConnectionKey: "native", sourceRecordKey: "ONECHILD",
+		revision: 1, name: "History", sortOrder: 1024, deleted: 0, parentCollection: null,
+		numItems: 1, numCollections: 0, createdAt: time, updatedAt: time, deletedAt: null,
+		relations: { createdAt: time.toISOString() },
+	};
+
 	it("answers both readers without loading any rows when there are no sections", async () => {
 		config.collections = [];
 		expect(await getCachedCollections()).toEqual([]);
+		const withCollections = await getRecordCollections();
+		expect(withCollections({ collectionsAncestry: ["ONECHILD"] })).toHaveProperty("collectionsData", []);
 		const response = await read();
 		expect(response.status).toBe(200);
 		expect(await response.json()).toEqual({ collections: [] });
@@ -31,13 +42,6 @@ describe("runtime collections route", () => {
 	});
 
 	it("keeps server dates and reuses the public response only while every field matches", async () => {
-		const time = new Date("2026-07-28T00:00:00.123Z");
-		const row = {
-			key: "ONECHILD", sourceConnectionKey: "native", sourceRecordKey: "ONECHILD",
-			revision: 1, name: "History", sortOrder: 1024, deleted: 0, parentCollection: null,
-			numItems: 1, numCollections: 0, createdAt: time, updatedAt: time, deletedAt: null,
-			relations: { createdAt: time.toISOString() },
-		};
 		vi.mocked(getCollections).mockResolvedValue([row]);
 		const response = await read();
 		expect(response.status).toBe(200);
@@ -58,6 +62,30 @@ describe("runtime collections route", () => {
 		expect(await getCachedCollections()).toStrictEqual([changed]);
 	});
 
+	it("joins records in ancestry order and keeps each response independent across catalog edits", async () => {
+		const other = { ...row, key: "OTHER222", name: "Science", deletedAt: time };
+		vi.mocked(getCollections).mockResolvedValue([row, other]);
+		const readRecords = await getRecordCollections();
+		const record: Pick<Item, "collectionsAncestry" | "collectionsData"> = {
+			collectionsAncestry: ["OTHER222", "MISSING1", "ONECHILD", "OTHER222"],
+		};
+		readRecords(record);
+		expect(record.collectionsData).toStrictEqual([other, row, other]);
+		const copy = record.collectionsData![0];
+		copy.name = "Local edit";
+		copy.createdAt.setTime(0);
+		Object.assign(copy.relations!, { createdAt: "local" });
+
+		const same = await getRecordCollections();
+		expect(same({ collectionsAncestry: ["OTHER222"] })).toHaveProperty("collectionsData", [other]);
+		const renamed = { ...row, name: "New name" };
+		vi.mocked(getCollections).mockResolvedValue([renamed]);
+		const edited = await getRecordCollections();
+		expect(edited({ collectionsAncestry: record.collectionsAncestry })).toHaveProperty("collectionsData", [renamed]);
+		expect(readRecords({ collectionsAncestry: ["ONECHILD"] })).toHaveProperty("collectionsData", [row]);
+		expect(edited({})).toHaveProperty("collectionsData", undefined);
+	});
+
 	it("checks disabled sections too and never reuses the old response for a missing ID", async () => {
 		config.collections = [{ id: "MISSING1", enabled: false }];
 		vi.mocked(getCollections).mockRejectedValue(new RuntimeCollectionConfigurationError(["MISSING1"]));
@@ -69,5 +97,6 @@ describe("runtime collections route", () => {
 			missingIds: ["MISSING1"],
 		});
 		await expect(getCachedCollections()).rejects.toThrow(RuntimeCollectionConfigurationError);
+		await expect(getRecordCollections()).rejects.toThrow(RuntimeCollectionConfigurationError);
 	});
 });
