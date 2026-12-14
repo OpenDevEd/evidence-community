@@ -1,4 +1,5 @@
 import { publicTagRules, recordPublishTags, type PublicTagRules } from "./tags";
+import { filterJson } from "./public-filter-response";
 import { getCachedCollections } from "@/app/api/cache";
 import type { FacetsGetResponse } from "@/app/api/facets/types";
 import { Collection } from "@/app/api/collections/types";
@@ -361,14 +362,15 @@ async function readCachedTopicTree(
 		exactTotal: false,
 		facets: ["topicAncestors"],
 	});
-	return readTopicTree(Object.keys(response.facets.topicAncestors ?? {}), {
+	const tree = await readTopicTree(Object.keys(response.facets.topicAncestors ?? {}), {
 		database: await getDatabaseForConfig(libraryConfig),
 		config: libraryConfig,
 	});
+	return filterJson(tree);
 }
 
 /** Every topic a public item carries, with its ancestors: the whole topic filter in one response. */
-export async function getPublicTopicTree(libraryConfig: LibraryServerConfig) {
+export async function getPublicTopicTreeJson(libraryConfig: LibraryServerConfig) {
 	return readCachedTopicTree(libraryConfig.revision, libraryConfig);
 }
 
@@ -506,7 +508,8 @@ export async function getPublicItemsByKeys(keys: string[]): Promise<ListItem[]> 
 export async function getPublicFacets(
 	searchParams: Partial<inferParserType<typeof searchParamsLoader>>,
 ): Promise<FacetsGetResponse> {
-	return JSON.parse(await getPublicFacetsJson(searchParams));
+	const { json } = await getPublicFacetsJson(searchParams);
+	return JSON.parse(json);
 }
 
 // Keep the wire representation. The API answers most requests directly from
@@ -528,7 +531,7 @@ async function readFacets(
 	_configRevision: string,
 	libraryConfig: LibraryServerConfig,
 	searchParams: Partial<inferParserType<typeof searchParamsLoader>>,
-): Promise<string> {
+) {
 	"use cache";
 	cacheLife({ revalidate: 60 });
 	// Cleared with every public record when an editor clears the public cache.
@@ -595,7 +598,7 @@ async function readFacets(
 		}),
 	);
 
-	return JSON.stringify({
+	return filterJson({
 		facetDistribution: publicFacetDistribution(
 			distribution,
 			facets,

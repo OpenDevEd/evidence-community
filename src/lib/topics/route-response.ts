@@ -16,12 +16,12 @@ function topicFailure(error: unknown, [message, details]: [string, Record<string
   return topicError("topics_unavailable", 503, true);
 }
 
-/** Shared status codes for the public topic routes. Errors are never cached; answers only as `cacheControl` allows. */
-export async function topicResponse<T>(
+/** Shared status codes for the public topic routes. Only successful tree reads allow caching. */
+export async function topicResponse<T, R>(
   parse: (config: LibraryServerConfig) => {success: true; data: T} | {success: false},
-  read: (input: T, context: TopicCatalogContext) => Promise<unknown>,
+  read: (input: T, context: TopicCatalogContext) => Promise<R>,
   failure: (input: T, config: LibraryServerConfig) => [string, Record<string, unknown>],
-  cacheControl = headers["Cache-Control"],
+  respond: (result: R) => NextResponse | Promise<NextResponse> = result => NextResponse.json(result, {headers}),
 ) {
   // The config exists only at runtime, so these routes must never prerender.
   await connection();
@@ -29,6 +29,9 @@ export async function topicResponse<T>(
   if (!config.topics.enabled) return topicError("topics_disabled", 404);
   const input = parse(config);
   if (!input.success) return topicError("invalid_input", 400);
-  try { return NextResponse.json(await read(input.data, {database: await getDatabase(), config}), {headers: {"Cache-Control": cacheControl}}); }
+  try {
+    const result = await read(input.data, {database: await getDatabase(), config});
+    return await respond(result);
+  }
   catch (error) { return topicFailure(error, failure(input.data, config)); }
 }
