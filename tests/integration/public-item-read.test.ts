@@ -245,6 +245,21 @@ it("walks through deleted folders and rejects cycles for public, single-batch an
 	});
 });
 
+it("orders additions by first community publication, falling back to creation for older records", async () => {
+	await withIsolatedPublicationDatabase(async (database, client) => {
+		await seedPublicRecord(client);
+		await client.query(`UPDATE item SET date = '2001', "dateAdded" = '2010-01-01', "createdAt" = '2020-01-01T00:00:00Z' WHERE key = 'PUBAAAAA'`);
+		const projection = async () => {
+			const [plan] = await Array.fromAsync(generateSearchProjectionPlans(database, config, [{ entityType: "item", entityKey: "PUBAAAAA" }]));
+			return plan.documents[0];
+		};
+		await client.query(`UPDATE "notificationItem" SET "firstPublishedAt" = '2024-02-03T10:20:30Z' WHERE "itemKey" = 'PUBAAAAA'`);
+		expect(await projection()).toMatchObject({ year: "2001", communityAddedAt: "2024-02-03T10:20:30.000Z" });
+		await client.query(`DELETE FROM "notificationItem" WHERE "itemKey" = 'PUBAAAAA'`);
+		expect((await projection()).communityAddedAt).toBe("2020-01-01T00:00:00.000Z");
+	});
+});
+
 it("finds the same ancestors for an attachment, overlapping folder edits and a full rebuild", async () => {
 	await withIsolatedPublicationDatabase(async (database, client) => {
 		await seedPublicRecord(client);

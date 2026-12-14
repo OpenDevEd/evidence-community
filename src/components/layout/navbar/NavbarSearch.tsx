@@ -1,14 +1,10 @@
 "use client";
 
-import {
-	HugeiconsIcon,
-	type IconSvgElement,
-} from "@/components/icons/Hugeicon";
+import { HugeiconsIcon } from "@/components/icons/Hugeicon";
 import {
 	BookSearchIcon,
 	CompassIcon,
 	Search01Icon,
-	Sorting01Icon,
 } from "@hugeicons/core-free-icons";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useFiltersContext } from "@/context/FiltersProvider";
@@ -32,7 +28,7 @@ import { buildItemsQuery, fetcher } from "@/lib/utils";
 import { useDebounce } from "@/hooks/useDebounce";
 import { useEarlyTyping } from "@/hooks/useEarlyTyping";
 import { followsInThisTab } from "@/lib/follows-in-this-tab";
-import { SORT_OPTIONS } from "@/constants/items";
+import { DropDownIcon, SortSelect } from "@/components/features/resources/LibrarySearchSelects";
 import { hasAnyTag } from "@/lib/tags";
 import { showsFilterChips } from "@/lib/tag-filters";
 import { findInstitutionWithLogo } from "@/config/library-config/institutions";
@@ -72,24 +68,6 @@ const NavbarFilterChips = dynamic(() => import("./NavbarFilterChips"), {
  * Visibility (runtime feature + hiding on pages that own their own search) is
  * decided by the navbar.
  */
-
-function DropDownIcon({
-	Icon,
-	label,
-}: {
-	Icon: IconSvgElement;
-	label?: string;
-}) {
-	return (
-		<div className="size-8 bg-white/10 rounded-full p-2 aspect-square shrink-0">
-			<HugeiconsIcon
-				icon={Icon}
-				className="w-full h-full"
-				aria-label={label}
-			/>
-		</div>
-	);
-}
 
 const selectClassNames = {
 	// Full width until xl (the Select's "sm" size variant caps base at max-w-52,
@@ -199,7 +177,6 @@ export default function NavbarSearch() {
 	const tLabels = useTranslations("searchControls");
 	const router = useRouter();
 	const t = useTranslations("ui");
-	const tSorts = useTranslations("sorts");
 	const tScopes = useTranslations("scopes");
 	const formatter = useFormatter();
 	const {
@@ -217,7 +194,7 @@ export default function NavbarSearch() {
 
 	// Shared URL state — the same nuqs params the /lib page uses. Every control
 	// reads/writes these, and submitting carries them to /lib unchanged.
-	const { addressParams: params, setParams, queryParams: runtimeParams, prepareExplore, exploreRequested } = useFiltersContext();
+	const { addressParams: params, setParams, queryParams: runtimeParams, prepareExplore, exploreRequested, handleSortChange } = useFiltersContext();
 	const scopeOptions = useMemo(
 		() => getRuntimeSearchScopeOptions(search),
 		[search],
@@ -403,11 +380,6 @@ export default function NavbarSearch() {
 	const handleScopeChange = (keys: any) => {
 		const value = (keys as Set<string>).values().next().value;
 		if (value) setParams({ scope: value });
-	};
-
-	const handleSortChange = (keys: any) => {
-		const value = (keys as Set<string>).values().next().value;
-		if (value) setParams({ sort: value });
 	};
 
 	return (
@@ -658,32 +630,7 @@ export default function NavbarSearch() {
 						)}
 					</Select>
 
-					{/* Sort */}
-					<Select
-						aria-label={tLabels("sortBy")}
-						startContent={
-							<DropDownIcon
-								Icon={Sorting01Icon}
-								label={tLabels("sortIcon")}
-							/>
-						}
-						selectedKeys={[sort]}
-						onSelectionChange={handleSortChange}
-						items={SORT_OPTIONS}
-						selectorIcon={<div className="hidden"></div>}
-						classNames={selectClassNames}
-						label={tLabels("sortBy")}
-						labelPlacement="outside"
-					>
-						{(item: any) => (
-							<SelectItem
-								aria-label={tSorts(item.key)}
-								key={item.key}
-							>
-								{tSorts(item.key)}
-							</SelectItem>
-						)}
-					</Select>
+					<SortSelect sort={sort} onChange={handleSortChange} classNames={selectClassNames} />
 
 					{/* Explore — opens the full filter panel wired to the same params */}
 					<Button

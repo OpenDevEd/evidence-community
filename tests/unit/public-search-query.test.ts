@@ -57,6 +57,19 @@ describe("the counts shared by a map and its filters", () => {
 });
 
 describe("a request to a public list endpoint", () => {
+	it.each(["dateAddedDesc", "dateAddedAsc"])("keeps %s in a shared search link", (sort) => {
+		const query = read(`sort=${sort}`);
+		expect(query.issues).toEqual([]);
+		expect(query.params.sort).toBe(sort);
+	});
+
+	it("refuses addition dates when the community has no publication history", () => {
+		const indexOnly = { ...config, search: { ...config.search, indexOnly: true as const } };
+		const query = readPublicQuery(new URLSearchParams("sort=dateAddedDesc"), indexOnly, items);
+		expect(query.issues.map(issue => issue.parameter)).toEqual(["sort"]);
+		expect(readPublicQuery(new URLSearchParams("sort=desc"), indexOnly, items).issues).toEqual([]);
+	});
+
 	it("takes a search with every option the library offers and the page size asked for", () => {
 		const query = read(
 			"search=%22tutor+copilot%22&scope=title&range=2024-2026&country=QA&type=JournalArticle,Preprint&sort=mostCited&page=3&perPage=100&includeHeavyFields=false",

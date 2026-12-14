@@ -10,6 +10,7 @@ import { openScholarSessionCookie } from "@/lib/readers/openscholar";
 import { sourcePublishTags } from "@/lib/tags";
 import { offersSources } from "@/lib/search-query";
 import { libraryResultLimit } from "@/lib/search-filter-constants";
+import { isIndexOnly } from "@/lib/search-index/index-only";
 
 /** The most funders a footer holds (`footerSchema`). */
 const FUNDERS_MAX = 40;
@@ -71,7 +72,7 @@ export function projectPublicLibraryConfig(
 		contact: config.contact,
 		legal: config.legal,
 		localization: config.localization,
-		search: projectPublicSearch(config.search),
+		search: { ...projectPublicSearch(config.search), ...(isIndexOnly(config) && { indexOnly: true }) },
 		resultLimit: libraryResultLimit(config.services),
 		filters: { ...config.filters, sources: { ...config.filters.sources, enabled: offersSources(config) } },
 		topics: config.topics,

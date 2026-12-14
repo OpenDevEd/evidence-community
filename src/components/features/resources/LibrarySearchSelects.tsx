@@ -7,12 +7,12 @@ import { useTranslations } from "next-intl";
 import { twMerge } from "@/lib/tw-merge";
 import { Select } from "@/components/nextui/Select";
 import { SelectItem } from "@/components/nextui/SelectItem";
-import { SORT_OPTIONS } from "@/constants/items";
+import { offeredSorts } from "@/lib/search-query";
 import { useLibraryConfig } from "@/context/LibraryConfigProvider";
 import { getRuntimeSearchScopeOptions } from "@/config/library-config/search";
 import type { useItemsList } from "@/hooks/useItemsList";
 
-function DropDownIcon({
+export function DropDownIcon({
 	Icon,
 	className,
 	label,
@@ -38,58 +38,56 @@ const genericSelectClassNames = {
 	label: "hidden",
 };
 
-/** Sort in the one-line layout, where it shares the row with the search. */
-const oneLineSelectClassNames = {
-	base: twMerge(
-		"flex-1 max-w-full min-w-0 lg:min-w-56",
-		genericSelectClassNames.base,
-	),
-	mainWrapper: twMerge("", genericSelectClassNames.mainWrapper),
-	label: twMerge("", genericSelectClassNames.label),
-};
-
 export function SortComponent({
 	itemsContext,
 }: {
 	itemsContext: ReturnType<typeof useItemsList>;
 }) {
+	return (
+		<SortSelect
+			sort={itemsContext.queryParams.sort}
+			onChange={itemsContext.handleSortChange}
+			classNames={{
+				...genericSelectClassNames,
+				base: twMerge(genericSelectClassNames.base, itemsContext.config.interactionsStyle === "one-line"
+					? "flex-1 max-w-full min-w-0 lg:min-w-56"
+					: "flex-1 max-w-full lg:flex-none lg:w-56 lg:max-w-56 shrink-0"),
+			}}
+		/>
+	);
+}
+
+export function SortSelect({ sort, onChange, classNames }: {
+	sort: string;
+	onChange: (keys: Set<string>) => void;
+	classNames: typeof genericSelectClassNames;
+}) {
 	const t = useTranslations("searchControls");
 	const tSorts = useTranslations("sorts");
+	const config = useLibraryConfig();
 
 	return (
 		<Select
 			startContent={<DropDownIcon label={t("sortIcon")} Icon={Sorting01Icon} />}
-			selectedKeys={
-				itemsContext.queryParams.sort && [itemsContext.queryParams.sort]
-			}
-			onSelectionChange={itemsContext.handleSortChange as any}
-			items={SORT_OPTIONS}
-			selectorIcon={<div className="hidden"></div>}
-			classNames={
-				itemsContext.config.interactionsStyle !== "one-line"
-					? {
-							base: twMerge(
-								"flex-1 max-w-full lg:flex-none lg:w-56 lg:max-w-56 shrink-0",
-								genericSelectClassNames.base,
-							),
-							mainWrapper: twMerge(
-								"h-full",
-								genericSelectClassNames.mainWrapper,
-							),
-							label: twMerge("", genericSelectClassNames.label),
-						}
-					: oneLineSelectClassNames
-			}
+			selectedKeys={[sort]}
+			onSelectionChange={(keys) => {
+				if (keys !== "all") onChange(new Set(Array.from(keys, String)));
+			}}
+			selectorIcon={<div className="hidden" />}
+			classNames={{
+				...classNames,
+				// Use the hidden arrow's space and let a long translation wrap.
+				innerWrapper: "w-full",
+				value: "whitespace-normal leading-tight",
+			}}
 			label={t("sortBy")}
 			labelPlacement="outside"
 		>
-			{(item: any) => {
-				return (
-					<SelectItem aria-label={tSorts(item.key)} key={item.key}>
-						{tSorts(item.key)}
-					</SelectItem>
-				);
-			}}
+			{offeredSorts(config).map(({ key }) => (
+				<SelectItem aria-label={tSorts(key)} key={key}>
+					{tSorts(key)}
+				</SelectItem>
+			))}
 		</Select>
 	);
 }

@@ -38,9 +38,10 @@ it("counts the same public records that citations and the Atom feed expose", asy
 		expect(await publicRecordCounter(database, { hiddenTags: config.content.tags.hidden })()).toBe(status.totalItems);
 		const keys = (await buildPublicLibraryKeysQuery(database, config, 250)).map(record => record.key);
 		expect(keys).toEqual(["PUBAAAAA", "PUBBBBBB"]);
-		// The feed uses the same visibility rules but orders by addition date, with undated records last.
+		// The feed uses community arrival order even when only the older record has a source date.
 		await client.query(`UPDATE item SET "dateAdded" = '2026-09-08' WHERE key = 'PUBAAAAA'`);
-		expect((await buildNewestRecordsQuery(database, config, 50)).map(record => record.key)).toEqual(keys);
+		await client.query(`UPDATE "notificationItem" SET "firstPublishedAt" = '2020-01-01' WHERE "itemKey" = 'PUBAAAAA'`);
+		expect((await buildNewestRecordsQuery(database, config, 50)).map(record => record.key)).toEqual(["PUBBBBBB", "PUBAAAAA"]);
 		// The sitemaps list only public records with an abstract: one that is blank once its markup is taken out counts as none.
 		await client.query('UPDATE "item" SET "abstractNote" = \'What the study found.\' WHERE "key" IN (\'PUBAAAAA\', \'HIDDENNN\')');
 		await client.query('UPDATE "item" SET "abstractNote" = \'<p>&nbsp;</p>\n\t\' WHERE "key" = \'PUBBBBBB\'');

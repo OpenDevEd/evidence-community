@@ -15,7 +15,7 @@ import {
 } from "@/db/cancellable-transaction";
 import { collection } from "@/db/schema/tables/collection";
 import { item } from "@/db/schema/tables/item";
-import { itemColumns, itemMetadataColumns } from "@/db/item-columns";
+import { communityAddedAt, itemColumns, itemMetadataColumns, publicationReceipt } from "@/db/item-columns";
 import { itemInstitution } from "@/db/schema/tables/itemInstitution";
 import { institutionCountry } from "@/db/schema/tables/institutionCountry";
 import {
@@ -339,6 +339,7 @@ async function readProjectionRows(database: SearchProjectionDatabase, topLevelKe
 	const itemRows = await database
 		.select({
 			item: itemMetadataColumns,
+			addedAt: communityAddedAt,
 			reading: {
 				screenedOut: itemReading.screenedOut, studyType: itemReading.studyType,
 				typeConfidence: itemReading.typeConfidence, typedBy: itemReading.typedBy,
@@ -353,6 +354,7 @@ async function readProjectionRows(database: SearchProjectionDatabase, topLevelKe
 			eq(item.sourceConnectionKey, sourceConnection.key),
 		)
 		.leftJoin(itemReading, eq(itemReading.itemKey, item.key))
+		.leftJoin(...publicationReceipt)
 		.where(matchesItemKeys(item.key, topLevelKeys))
 		.orderBy(asc(item.key))
 		.prepare("projection_parents").execute();
@@ -465,7 +467,7 @@ async function buildSearchProjectionPlanForKeys(
 	};
 
 	const documents = activeParents.map(
-		({ item: parent, reading, provider, sourceExternalScopeKey }) => {
+		({ item: parent, addedAt, reading, provider, sourceExternalScopeKey }) => {
 			const parentChildren = childrenByParent.get(parent.key) ?? [];
 			const citationMetrics = citationMetricsByItem.get(parent.key) ?? [];
 			const links = linksByItem.get(parent.key) ?? {
@@ -496,6 +498,7 @@ async function buildSearchProjectionPlanForKeys(
 				// apply, because the search filter cannot see attachment tags.
 				[PDF_PRESENCE_ATTRIBUTE]: readablePdf(filesHidden, parentChildren, (child) => tagsByItem.get(child.key), hiddenTags),
 				...bibliographicDateSearchFields(parent.date),
+				communityAddedAt: addedAt.toISOString(),
 				attachmentsData: attachments,
 				citationMetrics,
 				// What the citation sorts order by: the higher of the library's

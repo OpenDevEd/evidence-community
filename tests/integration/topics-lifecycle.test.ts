@@ -264,13 +264,10 @@ it("rebuilds existing search documents when topic visibility changes and retains
     expect(await prepareSearchProjection(db, "meilisearch", false, false, [])).toBe(false);
     // Hidden tags decide which records have a PDF, so changing them rebuilds too.
     expect(await prepareSearchProjection(db, "meilisearch", false, false, ["hidden"])).toBe(true);
-    // An index an older runtime built keeps its old documents unless it rebuilds.
-    await db.update(status).set({searchProjectionSignature: JSON.stringify({topics: false, fullText: false})}).where(eq(status.id, 1));
+    // Version 13 lacks the community addition date. Refresh once, even with unchanged settings.
+    await db.update(status).set({searchProjectionSignature: JSON.stringify({version: 13, topics: false, fullText: false, hiddenTags: ["hidden"]})}).where(eq(status.id, 1));
     await setSearchIndexRebuildPending(db, false);
     expect(await prepareSearchProjection(db, "meilisearch", false, false, ["hidden"])).toBe(true);
-    // A Meilisearch library keeps the signature it stored before engines were configurable, so upgrading doesn't
-    // rebuild it; Elasticsearch adds its index definition.
-    await db.update(status).set({searchProjectionSignature: JSON.stringify({version: 13, topics: false, fullText: false, hiddenTags: ["hidden"]})}).where(eq(status.id, 1));
     await setSearchIndexRebuildPending(db, false);
     expect(await prepareSearchProjection(db, "meilisearch", false, false, ["hidden"])).toBe(false);
     expect(await prepareSearchProjection(db, "elasticsearch", false, false, ["hidden"])).toBe(true);
@@ -282,7 +279,7 @@ it("rebuilds existing search documents when topic visibility changes and retains
     expect(await prepareSearchProjection(db, "elasticsearch", false, false, ["hidden"], "model-b")).toBe(true);
     await setSearchIndexRebuildPending(db, false);
     expect(await prepareSearchProjection(db, "elasticsearch", false, false, ["hidden"], null)).toBe(true);
-    await db.update(status).set({searchProjectionSignature: JSON.stringify({version: 13, topics: false, fullText: false, hiddenTags: ["hidden"]})}).where(eq(status.id, 1));
+    expect(await prepareSearchProjection(db, "meilisearch", false, false, ["hidden"])).toBe(true);
     await setSearchIndexRebuildPending(db, false);
     expect(await prepareSearchProjection(db, "meilisearch", false, false, ["hidden"], "model-a")).toBe(false);
   });
