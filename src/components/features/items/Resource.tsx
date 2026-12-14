@@ -286,14 +286,12 @@ function CountTooltip({
 
 function ResourceInteractions({
 	itemData,
-	isLoading,
 	revalidateResults,
 	collectionId,
 	itemHref,
 	linksInNewTab,
 }: {
 	itemData: Item | ListItem | undefined;
-	isLoading: boolean;
 	revalidateResults?: any;
 	collectionId?: string;
 	itemHref?: string;
@@ -303,55 +301,51 @@ function ResourceInteractions({
 	const t = useTranslations("ui");
 
 	return (
-		<div className="p-2 bg-black/[4%] dark:bg-secondary rounded-b-xl shrink-0">
-			<Skeleton isLoaded={!isLoading} className="w-full rounded-2xl">
-				<div className="w-full rounded-2xl flex flex-row items-center">
-					<CitationCounts itemData={itemData} linksInNewTab={linksInNewTab} />
-					<div className="ml-auto flex shrink-0 items-center justify-end z-10 gap-2 pl-2">
-						{itemHref && (
-							<Button
-								as={Link}
-								href={itemHref}
-								{...(linksInNewTab ? NEW_TAB : {})}
-								onPointerEnter={() => preloadItemCovers(itemData)}
-								onFocus={() => preloadItemCovers(itemData)}
-								onTouchStart={() => preloadItemCovers(itemData)}
-								size="sm"
-								startContent={
-									<HugeiconsIcon
-										icon={ArrowRight01Icon}
-										className="size-3.5"
-									/>
-								}
-							>
-								{t("viewDetails")}
-							</Button>
-						)}
-						<AddButton
-							itemData={itemData}
-							revalidateResults={revalidateResults}
-							collectionId={collectionId}
-							linksInNewTab={linksInNewTab}
-						/>
-						<LikeButton
-							itemData={itemData}
-							revalidateResults={revalidateResults}
-						/>
-						<AskAboutButton item={itemData} />
-						<VisualizeButton item={itemData} compact />
-						<CitationControl item={itemData} />
-						<CopyButton
-							itemData={itemData}
-							text={t("copyLink")}
-							textOnCopy={t("linkCopied")}
-							classNames={{
-								button: "px-0 min-w-0 aspect-square @[720px]:aspect-auto @[720px]:px-3",
-								text: "hidden @[720px]:block",
-							}}
-						/>
-					</div>
-				</div>
-			</Skeleton>
+		<div className="w-full rounded-2xl flex flex-row items-center">
+			<CitationCounts itemData={itemData} linksInNewTab={linksInNewTab} />
+			<div className="ml-auto flex shrink-0 items-center justify-end z-10 gap-2 pl-2">
+				{itemHref && (
+					<Button
+						as={Link}
+						href={itemHref}
+						{...(linksInNewTab ? NEW_TAB : {})}
+						onPointerEnter={() => preloadItemCovers(itemData)}
+						onFocus={() => preloadItemCovers(itemData)}
+						onTouchStart={() => preloadItemCovers(itemData)}
+						size="sm"
+						startContent={
+							<HugeiconsIcon
+								icon={ArrowRight01Icon}
+								className="size-3.5"
+							/>
+						}
+					>
+						{t("viewDetails")}
+					</Button>
+				)}
+				<AddButton
+					itemData={itemData}
+					revalidateResults={revalidateResults}
+					collectionId={collectionId}
+					linksInNewTab={linksInNewTab}
+				/>
+				<LikeButton
+					itemData={itemData}
+					revalidateResults={revalidateResults}
+				/>
+				<AskAboutButton item={itemData} />
+				<VisualizeButton item={itemData} compact />
+				<CitationControl item={itemData} />
+				<CopyButton
+					itemData={itemData}
+					text={t("copyLink")}
+					textOnCopy={t("linkCopied")}
+					classNames={{
+						button: "px-0 min-w-0 aspect-square @[720px]:aspect-auto @[720px]:px-3",
+						text: "hidden @[720px]:block",
+					}}
+				/>
+			</div>
 		</div>
 	);
 }
@@ -376,13 +370,8 @@ function ResourceTitle({
 	);
 }
 
-function ResourcePublishedDate({
-	value,
-	format,
-}: {
-	value: string;
-	format: ReturnType<typeof useFormatter>;
-}) {
+function ResourcePublishedDate({ value }: { value: string }) {
+	const format = useFormatter();
 	const date = new Date(value);
 	const isFuture = isFuturePublication({ datePublished: value });
 	const published = (
@@ -412,16 +401,24 @@ function ResourcePublishedDate({
 	);
 }
 
+type LoadState = "empty" | "refreshing" | "ready";
+
+// Reserve one line for the title, byline and small buttons. Keep a previous record mounted while it refreshes.
+function ResourceLine({ state, children, height = "min-h-8" }: { state: LoadState; children: React.ReactNode; height?: string }) {
+	return (
+		<Skeleton isLoaded={state === "ready"} className={twMerge("w-full rounded-2xl", height)}>
+			{state !== "empty" && children}
+		</Skeleton>
+	);
+}
+
 type ArticleProps = {
+	state: LoadState;
 	titleId: string;
 	finalItemData: Item | ListItem | undefined;
-	finalIsLoading: boolean;
 	gapMapHref: string | null;
 	abstract: boolean;
 	abstractText: string | false | null | undefined;
-	t: ReturnType<typeof useTranslations<"ui">>;
-	tNav: ReturnType<typeof useTranslations<"nav">>;
-	format: ReturnType<typeof useFormatter>;
 };
 
 /**
@@ -443,19 +440,20 @@ function ResourceFacts({ item, isLoading }: { item: Item | ListItem | undefined;
 }
 
 /** The record's date, when it has one a reader can read. */
-function ResourceDate({ item, format }: { item: Item | ListItem | undefined; format: ArticleProps["format"] }) {
+function ResourceDate({ item }: { item: Item | ListItem | undefined }) {
 	const value = item?.datePublished;
 	if (!value || isNaN(new Date(value).getTime())) return null;
 	return (
 		<>
-			<ResourcePublishedDate value={value} format={format} />
+			<ResourcePublishedDate value={value} />
 			<ResourceDivider />
 		</>
 	);
 }
 
 /** The record's in-progress, internal and retracted marks. */
-function ResourceFlags({ item, t }: { item: Item | ListItem | undefined; t: ArticleProps["t"] }) {
+function ResourceFlags({ item }: { item: Item | ListItem | undefined }) {
+	const t = useTranslations("ui");
 	const tLabels = useTranslations("item");
 	const { content } = useLibraryConfig();
 	return (
@@ -481,7 +479,8 @@ function ResourceFlags({ item, t }: { item: Item | ListItem | undefined; t: Arti
 }
 
 /** Who wrote it, when, and whether it can be read, with the gap map it belongs to and its marks. */
-function ResourceByline({ titleId, finalItemData, gapMapHref, t, tNav, format }: ArticleProps) {
+function ResourceByline({ titleId, finalItemData, gapMapHref }: ArticleProps) {
+	const tNav = useTranslations("nav");
 	return (
 		<div className="flex w-full gap-1 items-center flex-wrap text-black/70 dark:text-white/70">
 			{gapMapHref && (
@@ -492,19 +491,19 @@ function ResourceByline({ titleId, finalItemData, gapMapHref, t, tNav, format }:
 			)}
 			<ResourceAuthors itemData={finalItemData} />
 			<ResourceDivider />
-			<ResourceDate item={finalItemData} format={format} />
+			<ResourceDate item={finalItemData} />
 			<OpenAccessLabel openAccess={finalItemData?.openAccess} />
-			<ResourceFlags item={finalItemData} t={t} />
+			<ResourceFlags item={finalItemData} />
 		</div>
 	);
 }
 
-function ResourceAbstract({ finalItemData, finalIsLoading, abstract, abstractText }: ArticleProps) {
+function ResourceAbstract({ finalItemData, state, abstract, abstractText }: ArticleProps) {
 	if (!abstract || !(abstractText || !finalItemData)) return null;
 	return (
-		<Skeleton isLoaded={!finalIsLoading} className={twMerge("w-full min-h-0 rounded-2xl ", !finalItemData ? "min-h-20" : "min-h-0")}>
+		<ResourceLine state={state} height={finalItemData ? "min-h-0" : "min-h-20"}>
 			<p className="text-black/60 dark:text-white/60 line-clamp-3 text-lg w-full">{abstractText}</p>
-		</Skeleton>
+		</ResourceLine>
 	);
 }
 
@@ -516,21 +515,17 @@ const WITH_COVER =
 	"grid grid-cols-[minmax(0,1fr)_auto] grid-rows-[auto_1fr] gap-x-4 gap-y-4 [grid-template-areas:'head_head'_'body_cover'] @[640px]:[grid-template-areas:'head_cover'_'body_cover'] @[720px]:gap-x-6";
 
 function ResourceArticle(props: ArticleProps) {
-	const { titleId, finalItemData, finalIsLoading, abstract, abstractText } = props;
+	const { titleId, finalItemData, state, abstract, abstractText } = props;
 	const pdfs = resourcePdfs(finalItemData);
 	return (
 		<article className={pdfs.length ? WITH_COVER : "flex flex-col gap-4"}>
 			{/* Without a cover the two halves are no boxes of their own, and the card is the plain column it always was. */}
 			<div className={pdfs.length ? "flex flex-col gap-4 [grid-area:head]" : "contents"}>
-				<ResourceFacts item={finalItemData} isLoading={finalIsLoading} />
-				<Skeleton isLoaded={!finalIsLoading} className="w-full min-h-8 rounded-2xl">
-					<ResourceTitle id={titleId} item={finalItemData} />
-				</Skeleton>
+				<ResourceFacts item={finalItemData} isLoading={state !== "ready"} />
+				<ResourceLine state={state}><ResourceTitle id={titleId} item={finalItemData} /></ResourceLine>
 			</div>
 			<div className={pdfs.length ? "flex flex-col gap-4 [grid-area:body]" : "contents"}>
-				<Skeleton isLoaded={!finalIsLoading} className="w-full min-h-8 rounded-2xl">
-					<ResourceByline {...props} />
-				</Skeleton>
+				<ResourceLine state={state}><ResourceByline {...props} /></ResourceLine>
 				<ResourceAbstract {...props} />
 			</div>
 			{pdfs.length > 0 && <ResourceCover pdfs={pdfs} title={finalItemData?.title ?? undefined} parentType={finalItemData?.itemType} short={!abstract || !abstractText} />}
@@ -570,9 +565,6 @@ export default function Resource({
 	position?: number;
 }) {
 	const titleId = useId();
-	const t = useTranslations("ui");
-	const tNav = useTranslations("nav");
-	const format = useFormatter();
 
 	const { data: fetchedItemData, isLoading: fetchedItemDataLoading } =
 		useSWR<ItemGetResponse>(itemKey ? `/item/${itemKey}` : null, fetcher, {
@@ -599,18 +591,20 @@ export default function Resource({
 	const itemLink = useItemLink(finalItemData, {
 		fullPrefetch: !finalIsLoading && !openLinksInNewTab && (position ?? Infinity) < FULL_PREFETCH_CARDS,
 	});
-	const itemTargetHref = itemLink.href;
+	const state: LoadState = !finalIsLoading ? "ready" : finalItemData ? "refreshing" : "empty";
+	const linkClassName = twMerge(
+		CARD_LINK,
+		!finalItemData?.key && "!pointer-events-none",
+		state === "ready" && (finalItemData?.key ? "has-data" : "no-data"),
+	);
 	const article = (
 		<ResourceArticle
+			state={state}
 			titleId={titleId}
 			finalItemData={finalItemData}
-			finalIsLoading={finalIsLoading}
 			gapMapHref={gapMapHref}
 			abstract={abstract}
 			abstractText={abstractText}
-			t={t}
-			tNav={tNav}
-			format={format}
 		/>
 	);
 
@@ -636,18 +630,13 @@ export default function Resource({
 				<abbr className="unapi-id" title={finalItemData.key}></abbr>
 			)}
 			<div className={CARD}>
-				{gapMapHref ? (
+				{state === "empty" ? null : gapMapHref ? (
 					<a
 						aria-labelledby={`${titleId} ${titleId}-gap-map`}
 						href={gapMapHref}
 						target="_blank"
 						rel="noopener noreferrer"
-						className={twMerge(
-							CARD_LINK,
-							!finalItemData?.key && "!pointer-events-none",
-							!finalIsLoading && !finalItemData?.key && "no-data",
-							!finalIsLoading && finalItemData?.key && "has-data",
-						)}
+						className={linkClassName}
 					/>
 				) : (
 					<Link
@@ -655,24 +644,22 @@ export default function Resource({
 						target={openLinksInNewTab ? "_blank" : undefined}
 						rel={openLinksInNewTab ? "noopener noreferrer" : undefined}
 						{...itemLink}
-						className={twMerge(
-							CARD_LINK,
-							!finalItemData?.key && "!pointer-events-none",
-							!finalIsLoading && !finalItemData?.key && "no-data",
-							!finalIsLoading && finalItemData?.key && "has-data",
-						)}
+						className={linkClassName}
 					/>
 				)}
 				<div className={CARD_CONTENT}>{article}</div>
 			</div>
-			<ResourceInteractions
-				itemData={finalItemData}
-				isLoading={finalIsLoading}
-				revalidateResults={revalidateResults}
-				collectionId={collectionId}
-				itemHref={gapMapHref ? itemTargetHref : undefined}
-				linksInNewTab={openLinksInNewTab}
-			/>
+			<div className="p-2 bg-black/[4%] dark:bg-secondary rounded-b-xl shrink-0">
+				<ResourceLine state={state}>
+					<ResourceInteractions
+						itemData={finalItemData}
+						revalidateResults={revalidateResults}
+						collectionId={collectionId}
+						itemHref={gapMapHref ? itemLink.href : undefined}
+						linksInNewTab={openLinksInNewTab}
+					/>
+				</ResourceLine>
+			</div>
 		</ResourceWrapper>
 	);
 }

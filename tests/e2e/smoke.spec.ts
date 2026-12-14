@@ -1002,16 +1002,25 @@ test("shows a search failure and lets the reader retry without losing the query"
 for (const missingTitle of [false, true]) {
 	test(`names ${missingTitle ? "titleless" : "titled"} publication card links and opens them with the keyboard`, async ({ page }) => {
 		test.skip(!expectedSearchItemKey, "This library has no search fixture.");
-		if (missingTitle) {
-			await page.route("**/api/items?**", async route => {
-				const response = await route.fetch();
-				const data: ItemsGetResponse = await response.json();
-				for (const item of data.items) if (item.key === expectedSearchItemKey) item.title = "";
-				await route.fulfill({ response, json: data });
-			});
-		}
+		const results = Promise.withResolvers<void>();
+		await page.route("**/api/items?**", async route => {
+			await results.promise;
+			if (!missingTitle) return route.continue();
+			const response = await route.fetch();
+			const data: ItemsGetResponse = await response.json();
+			for (const item of data.items) if (item.key === expectedSearchItemKey) item.title = "";
+			await route.fulfill({ response, json: data });
+		});
 		await page.goto(`/en-GB/lib?search=${encodeURIComponent(expectedSearchItemTitle)}&scope=title`);
 		await dismissConsent(page);
+		// Before a record arrives, tabbing through the list must not land on links back to this page.
+		const cards = page.getByRole("listitem").filter({ has: page.getByRole("article") });
+		try {
+			await expect(cards.first()).toBeVisible();
+			await expect(cards.getByRole("link")).toHaveCount(0);
+		} finally {
+			results.resolve();
+		}
 		const heading = page.getByRole("heading", { level: 3 }).filter({ hasText: missingTitle ? expectedSearchItemKey : expectedSearchItemTitle }).first();
 		await expect(heading).toBeVisible();
 		// The card's link is named by its heading, wherever the heading sits.
