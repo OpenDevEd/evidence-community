@@ -1,3 +1,5 @@
+import type { ListItem } from "@/app/api/item/types";
+
 type TagsInput = readonly string[] | null | undefined;
 
 export function hasTag(tags: TagsInput, tag: string): boolean {
@@ -6,10 +8,18 @@ export function hasTag(tags: TagsInput, tag: string): boolean {
 }
 
 export function hasAnyTag(tags: TagsInput, expectedTags: readonly string[]): boolean {
-	const normalizedTags = new Set(tags?.map((value) => value.toLowerCase()) ?? []);
+	if (!tags?.length || !expectedTags.length) return false;
+	const normalizedTags = new Set(tags.map((value) => value.toLowerCase()));
 	return expectedTags.some((tag) => normalizedTags.has(tag.toLowerCase()));
 }
 
+/** Key lookups for batches and citations check visibility after the index cuts the page. */
+export const VISIBILITY_FIELDS = ["tags", "deleted"] as const;
+export type RecordVisibility = Pick<ListItem, (typeof VISIBILITY_FIELDS)[number]>;
+
+export function visibleSearchRecord(record: RecordVisibility, hidden: readonly string[]) {
+	return !record.deleted && !hasAnyTag(record.tags, hidden);
+}
 
 /** The publish tags of each source's records, by source key. */
 export type SourcePublishTags = Readonly<Record<string, readonly string[]>>;

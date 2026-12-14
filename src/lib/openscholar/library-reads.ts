@@ -18,8 +18,7 @@ import { LibraryExportError } from "@/lib/library-export-request";
 import { readSearchKeys } from "@/lib/library-export-selection";
 import { publicKeys, publicParentVisibility } from "@/lib/public-item-visibility";
 import { readCollectionFor, readerIdOfClerkUser, readReaderListKeys } from "@/lib/readers/data";
-import { publicFields, publicRecordFilters, searchRecords } from "@/lib/search";
-import { fieldIn } from "@/lib/search-engine";
+import { publicFields, publicRecordFilters, searchPublicKeys, searchRecords } from "@/lib/search";
 import { getCachedCollections } from "@/app/api/cache";
 import { normalizeLibrarySearchContext } from "@/lib/search-context";
 import { loadSearchParams } from "@/lib/searchParams";
@@ -276,14 +275,7 @@ export async function readRecords(config: LibraryServerConfig, database: Databas
 	const unique = await publicKeys(config, database, keys);
 	if (!unique.length) return { records: [], unread: [] };
 	// The index keeps hidden and deleted records too: a record hidden since the source was resolved isn't read.
-	const found = await searchRecords(config, {
-		text: "",
-		fields: [],
-		filters: [fieldIn("key", unique), ...publicRecordFilters(config.content.tags.hidden)],
-		size: unique.length,
-		exactTotal: false,
-		returned: publicFields(config),
-	});
+	const found = await searchPublicKeys(config, unique, publicFields(config));
 	const rules = publicTagRules(config);
 	const byKey = new Map(found.hits.map((record) => [String(record.key), record]));
 	const records: OpenScholarRecord[] = [];

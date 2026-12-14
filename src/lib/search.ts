@@ -1,8 +1,8 @@
 import { publicTagRules, recordPublishTags, type PublicTagRules } from "./tags";
 import { filterJson } from "./public-filter-response";
-import { getCollectionFilterNodes, getRecordCollections } from "@/app/api/cache";
+import { collectionCatalog, getCollectionFilterNodes, getRecordCollections } from "@/app/api/cache";
 import type { FacetsGetResponse } from "@/app/api/facets/types";
-import { ListItem } from "@/app/api/item/types";
+import { LABEL_FIELDS, type LabelRecord, type ListItem } from "@/app/api/item/types";
 import {
 	EXCLUDED_ITEM_TYPES,
 	ITEMS_PER_PAGE,
@@ -126,7 +126,7 @@ function hiddenFields(libraryConfig: Pick<LibraryServerConfig, "topics">) {
 }
 
 /** Every public field a search sends. */
-export function publicFields(libraryConfig: Pick<LibraryServerConfig, "topics">): SearchRequest["returned"] {
+export function publicFields(libraryConfig: Pick<LibraryServerConfig, "topics">) {
 	return { except: hiddenFields(libraryConfig) };
 }
 
@@ -139,16 +139,16 @@ export async function searchRecords<T = ListItem>(
 }
 
 /** A page of the records with these keys. */
-export function searchKeys(
+export function searchKeys<T = ListItem>(
 	libraryConfig: Pick<LibraryServerConfig, "revision" | "search" | "services" | "updatedAt">,
 	keys: readonly string[],
 	page: { number: number; size: number },
-	request: Pick<SearchRequest, "returned" | "facets" | "exactTotal"> = {},
+	{ filters = [], ...request }: Partial<Pick<SearchRequest, "returned" | "facets" | "exactTotal" | "filters">> = {},
 ) {
-	return searchRecords(libraryConfig, {
+	return searchRecords<T>(libraryConfig, {
 		text: "",
 		fields: [],
-		filters: [fieldIn("key", keys)],
+		filters: [fieldIn("key", keys), ...filters],
 		from: (page.number - 1) * page.size,
 		size: page.size,
 		...request,
@@ -468,20 +468,32 @@ export async function getPublicItemKeys(
 export const publicRecordFilters = (hiddenTags: readonly string[]) =>
 	buildSearchFilters({ author: "", collections: [], country: [], hiddenTags, institution: [], range: null, scope: "" });
 
+/** Search by key with the same visibility filters as a public listing. */
+export function searchPublicKeys<T = ListItem>(config: LibraryServerConfig, keys: readonly string[], returned: NonNullable<SearchRequest["returned"]>) {
+	return searchKeys<T>(config, keys, { number: 1, size: keys.length }, {
+		filters: publicRecordFilters(config.content.tags.hidden),
+		returned,
+		exactTotal: false,
+	});
+}
+
+/** Map labels still check the library's folder settings, but need no folder rows or files. */
+export async function getPublicLabelsByKeys(keys: string[]): Promise<LabelRecord[]> {
+	if (!keys.length) return [];
+	const config = await getLibraryConfig();
+	const [response] = await Promise.all([
+		searchPublicKeys<LabelRecord>(config, keys, { only: LABEL_FIELDS }),
+		collectionCatalog(config),
+	]);
+	return response.hits;
+}
+
 /** The public list copies of these records, as a result list holds them, in one search; hidden and deleted ones are left out. */
 export async function getPublicItemsByKeys(keys: string[]): Promise<ListItem[]> {
 	if (keys.length === 0) return [];
 	const libraryConfig = await getLibraryConfig();
-	const { tags } = libraryConfig.content;
 	const [response, withCollections] = await Promise.all([
-		searchRecords(libraryConfig, {
-			text: "",
-			fields: [],
-			filters: [fieldIn("key", keys), ...publicRecordFilters(tags.hidden)],
-			size: keys.length,
-			returned: { only: [...LIST_ITEM_FIELDS] },
-			exactTotal: false,
-		}),
+		searchPublicKeys(libraryConfig, keys, { only: LIST_ITEM_FIELDS }),
 		getRecordCollections(libraryConfig),
 	]);
 	const rules = publicTagRules(libraryConfig);

@@ -72,6 +72,15 @@ export type ListItem = Omit<Item, "attachmentsData"> & {
 	attachmentsData?: ListAttachment[];
 };
 
+/** What a line on the evidence map uses, before a reader opens the record. */
+export const LABEL_FIELDS = ["key", "title", "date", "creators"] as const;
+export type LabelRecord = Pick<ListItem, (typeof LABEL_FIELDS)[number]>;
+
+/** A batch also reads fields for the visibility check. Only the label goes to the browser. */
+export function labelRecord(row: LabelRecord): LabelRecord {
+	return Object.fromEntries(LABEL_FIELDS.map((field) => [field, row[field]])) as LabelRecord;
+}
+
 export type ItemGetResponse = {
 	item: Item | undefined;
 	/** Names for the record's topics, sent with the item page's record. */

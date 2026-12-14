@@ -3,7 +3,7 @@ import path from "node:path";
 import { connection, NextRequest, NextResponse } from "next/server";
 import { EVIDENCE_DATA, labelOfRecord } from "@/components/pages/evidence/data";
 import { evidenceMetadata, hasEvidenceMap } from "@/components/pages/evidence/server-data";
-import { getPublicItemKeys, getPublicItemsByKeys } from "@/lib/search";
+import { getPublicItemKeys, getPublicLabelsByKeys } from "@/lib/search";
 import { readPublicRequest } from "@/lib/public-query";
 
 /** Most records one answer lights up: more than any search here finds. */
@@ -40,7 +40,7 @@ export async function GET(request: NextRequest) {
 	if (query instanceof NextResponse) return query;
 	const [{ keys, total }, { byKey }] = await Promise.all([getPublicItemKeys(query.params, limit, request.signal), mapPoints()]);
 	const onMap = keys.filter((key) => byKey.has(key));
-	const records = await getPublicItemsByKeys(onMap.slice(0, LINED));
+	const records = await getPublicLabelsByKeys(onMap.slice(0, LINED));
 	const lines = records.map((record) => { const { who, year, title } = labelOfRecord(record); return [byKey.get(record.key)!, who, year, title ?? null]; });
 	return NextResponse.json({ total, found: keys.length, order: onMap.map((key) => byKey.get(key)!), lines });
 }

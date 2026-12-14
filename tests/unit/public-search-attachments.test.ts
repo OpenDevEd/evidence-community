@@ -21,7 +21,8 @@ function sentFields() {
 }
 import { getLibraryConfig } from "@/config/library-config/server";
 import { getCollections } from "@/app/api/collections/data";
-import { getPublicItems, getPublicItemsByKeys, resolveSearchTopicNodes } from "@/lib/search";
+import { getPublicItems, getPublicItemsByKeys, getPublicLabelsByKeys, resolveSearchTopicNodes } from "@/lib/search";
+import { RuntimeCollectionConfigurationError } from "@/lib/collections";
 import { POST as readBatch } from "@/app/api/items/batch/route";
 
 it("uses the current public folders for match-any filters and records selected by key", async () => {
@@ -91,6 +92,41 @@ it("gives list results only the attachments the item page shows, without unpubli
 	expect(sentFields()).toContain("attachmentsData");
 });
 
+it("looks up map labels under the same public filters and folder settings as cards", async () => {
+	const config = libraryConfigSchema.parse(maximalLibraryConfig);
+	config.content.tags.hidden = ["private"];
+	vi.mocked(getLibraryConfig).mockResolvedValue(config);
+	const keys = ["VISIBLEA", "HIDDENAA"];
+	service.search.mockResolvedValue(found([]));
+	await getPublicItemsByKeys(keys);
+	const cardQuery = service.search.mock.lastCall?.[0].query;
+	await getPublicLabelsByKeys(keys);
+	expect(service.search.mock.lastCall?.[0].query).toEqual(cardQuery);
+	expect(new Set(sentFields())).toEqual(new Set(["key", "title", "date", "creators"]));
+	vi.mocked(getCollections).mockRejectedValueOnce(new RuntimeCollectionConfigurationError(["MISSING1"]));
+	await expect(getPublicLabelsByKeys([])).resolves.toEqual([]);
+	await expect(getPublicLabelsByKeys(keys)).rejects.toThrow(RuntimeCollectionConfigurationError);
+});
+
+it("sends only label fields for visible map rows and keeps the original batch page count", async () => {
+	const config = libraryConfigSchema.parse(maximalLibraryConfig);
+	config.content.tags.hidden = ["hidden"];
+	vi.mocked(getLibraryConfig).mockResolvedValue(config);
+	const label = { key: "VISIBLEA", title: "A paper", date: "May 2024", creators: [{ lastName: "Ali" }, { name: "Science Group" }] };
+	service.search.mockResolvedValue(found([
+		{ ...label, tags: ["keep"], deleted: 0, abstractNote: "Not a label", attachmentsData: [{ key: "FILEAAAA" }] },
+		{ ...label, key: "DELETEDD", deleted: 1 },
+		{ ...label, key: "HIDDENAA", tags: ["hidden"] },
+	]));
+	const response = await readBatch(new Request("http://localhost/api/items/batch", {
+		method: "POST",
+		body: JSON.stringify({ keys: [label.key, "DELETEDD", "HIDDENAA"], perPage: 3, view: "label" }),
+	}) as never);
+	expect(await response.json()).toEqual({ items: [label], page: 1, perPage: 3, total: 3, totalPages: 1 });
+	// The index paginates before the batch route filters these two visibility fields.
+	expect(new Set(sentFields())).toEqual(new Set(["key", "title", "date", "creators", "tags", "deleted"]));
+});
+
 it("removes hidden and deleted attachments from full batch results used by the assistant", async () => {
 	const config = libraryConfigSchema.parse(maximalLibraryConfig);
 	config.content.tags.hidden = ["hidden"];
@@ -104,7 +140,7 @@ it("removes hidden and deleted attachments from full batch results used by the a
 	}]));
 	const response = await readBatch(new Request("http://localhost/api/items/batch", {
 		method: "POST",
-		body: JSON.stringify({ keys: ["PUBAAAAA"], includeHeavyFields: true }),
+		body: JSON.stringify({ keys: ["PUBAAAAA"], view: "label", includeHeavyFields: true }),
 	}) as never);
 	const { items } = await response.json();
 	expect(items[0].attachmentsData.map((attachment: { key: string }) => attachment.key)).toEqual(["VISIBLEA"]);

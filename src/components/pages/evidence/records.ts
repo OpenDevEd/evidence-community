@@ -1,14 +1,16 @@
 import { useMemo, useState } from "react";
 import useSWR, { preload } from "swr";
-import type { ListItem } from "@/app/api/item/types";
+import type { LabelRecord, ListItem } from "@/app/api/item/types";
 import type { More } from "./client";
 import { labelOfRecord, yearOf, type Label } from "./data";
 import type { Selection } from "./graph";
 
-const batch = async (keys: string[]): Promise<ListItem[]> => {
-	const response = await fetch("/api/items/batch", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ keys, page: 1, perPage: keys.length }) });
+function batch(keys: string[]): Promise<ListItem[]>;
+function batch(keys: string[], view: "label"): Promise<LabelRecord[]>;
+async function batch(keys: string[], view?: "label") {
+	const response = await fetch("/api/items/batch", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ keys, page: 1, perPage: keys.length, view }) });
 	return (await response.json()).items ?? [];
-};
+}
 const kept = { revalidateOnFocus: false, dedupingInterval: 600_000 };
 
 const recordOf = async ([, key]: [string, string]) => (await batch([key]))[0] ?? null;
@@ -24,12 +26,12 @@ export const preloadRecord = (key: string | null | undefined) => void (key && pr
 /** Records for papers a list shows without a title of their own: one request for the lot. */
 function useRecords(keys: string[]) {
 	const wanted = keys.slice(0, 40);
-	const { data } = useSWR<ListItem[]>(wanted.length ? ["evidence-records", ...wanted] : null, () => batch(wanted), kept);
+	const { data } = useSWR<LabelRecord[]>(wanted.length ? ["evidence-records", ...wanted] : null, () => batch(wanted, "label"), kept);
 	return useMemo(() => new Map((data ?? []).map((item) => [item.key, item])), [data]);
 }
 
 /** A paper's line: the labels file's name and year, and its title from the evidence map or else the record. */
-export function lineOf(index: number, more: More, records: Map<string, ListItem>): Label | undefined {
+export function lineOf(index: number, more: More, records: ReadonlyMap<string, LabelRecord>): Label | undefined {
 	const label = more.labels.get(index), record = records.get(more.keyOf(index) ?? "");
 	if (!label) return record ? labelOfRecord(record) : undefined;
 	return { who: label.who, year: label.year ?? yearOf(record), title: label.title ?? record?.title ?? undefined };

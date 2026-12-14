@@ -11,7 +11,7 @@ import { getLibraryConfig } from "@/config/library-config/server";
 import type { LibraryServerConfig } from "@/config/library-config/schema";
 import { filterPublicAttachments } from "@/lib/attachment-visibility";
 import { isIndexOnly } from "@/lib/search-index/index-only";
-import { hasAnyTag, publicTagRules } from "@/lib/tags";
+import { publicTagRules, visibleSearchRecord } from "@/lib/tags";
 import { publicFields, readSearchDocument, searchKeys } from "@/lib/search";
 
 export type CitationYearData = {
@@ -39,7 +39,7 @@ async function getSourceItem(
 		const result = await readSearchDocument(libraryConfig, key);
 		const { tags } = libraryConfig.content;
 
-		if (!result || result.deleted || hasAnyTag(result.tags, tags.hidden)) {
+		if (!result || !visibleSearchRecord(result, tags.hidden)) {
 			return null;
 		}
 
@@ -83,16 +83,16 @@ async function getCitingItems(
 		};
 
 	try {
-		const result = await searchKeys(libraryConfig, keys, { number: page, size: perPage }, {
+		const result = await searchKeys<Item>(libraryConfig, keys, { number: page, size: perPage }, {
 			returned: publicFields(libraryConfig),
 			facets: ["country", "year"],
 		});
 		const counts = result.facets;
 
-		const { tags } = libraryConfig.content;
-		const filteredItems = (result.hits as unknown as Item[])
-			.filter((item) => !item.deleted && !hasAnyTag(item.tags, tags.hidden))
-			.map((item) => ({ ...item, attachmentsData: filterPublicAttachments(item, publicTagRules(libraryConfig)) }));
+		const rules = publicTagRules(libraryConfig);
+		const filteredItems = result.hits
+			.filter((item) => visibleSearchRecord(item, rules.hidden))
+			.map((item) => ({ ...item, attachmentsData: filterPublicAttachments(item, rules) }));
 
 		return {
 			items: filteredItems,

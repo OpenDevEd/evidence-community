@@ -15,7 +15,6 @@ vi.mock("@/db", () => ({ getDatabaseForConfig: mocks.database }));
 vi.mock("@/lib/links/item-links", () => ({ getPublicItemLinks: mocks.links }));
 vi.mock("@/lib/links/citation-metrics", () => ({ getSourceCitationMetrics: mocks.metrics }));
 vi.mock("@/lib/attachment-visibility", () => ({ filterPublicAttachments: () => [] }));
-vi.mock("@/lib/tags", () => ({ hasAnyTag: () => false, publicTagRules: () => ({}) }));
 vi.mock("@/lib/search", () => ({
 	publicFields: () => ({}),
 	readSearchDocument: mocks.readSearchDocument,
@@ -26,7 +25,7 @@ import { GET } from "@/app/api/citations/[key]/route";
 
 const metric = { provider: "openalex", workId: "W1", citedByCount: 7, referencedWorksCount: 30 };
 const record = { key: "ABCD2345", deleted: 0, tags: [], links: { cites: [], citedBy: ["EFGH6789"], related: [] }, citationMetrics: [metric] };
-const configFor = (search: object) => ({ services: { search }, content: { tags: { hidden: [] } } });
+const configFor = (search: object) => ({ services: { search }, sources: [], content: { tags: { hidden: [], publish: [] } } });
 const read = async () => {
 	const response = await GET(new NextRequest("http://library.test/api/citations/ABCD2345"), { params: Promise.resolve({ key: "ABCD2345" }) });
 	return response.json();
@@ -53,6 +52,18 @@ describe("a record's citing records", () => {
 		mocks.readSearchDocument.mockResolvedValue({ ...record, links: { ...record.links, citedBy: ["EFGH6789", "REFUSED2"] } });
 
 		await expect(read()).resolves.toMatchObject({ libraryCitationCount: 1 });
+	});
+
+	it("checks hidden tags on the source and its citing records after paging", async () => {
+		const config = configFor({ engine: "elasticsearch", indexOnly: true });
+		mocks.config.mockResolvedValue({ ...config, content: { tags: { hidden: ["Private"], publish: [] } } });
+		const hidden = { ...record, tags: ["PRIVATE"] };
+		mocks.searchKeys.mockResolvedValue({ hits: [hidden, { ...record, deleted: 1 }], total: 2, facets: {} });
+		await expect(read()).resolves.toMatchObject({ citingItems: [], totalPages: 1 });
+
+		mocks.readSearchDocument.mockResolvedValue(hidden);
+		await expect(read()).resolves.toMatchObject({ sourceItem: null, citingItems: [], totalPages: 0 });
+		expect(mocks.searchKeys).toHaveBeenCalledTimes(1);
 	});
 
 	it("come from the database in any other library", async () => {
