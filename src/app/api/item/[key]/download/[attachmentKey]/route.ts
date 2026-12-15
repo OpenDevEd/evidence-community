@@ -28,6 +28,27 @@ async function modifyPDFMetadata(
 	}
 }
 
+type SourceAnswer = Awaited<ReturnType<typeof publicRequest>>;
+
+/** Whether a source's answer can pass through as a saved file: it came, and its source doesn't save it already. */
+function passable(response: SourceAnswer) {
+	if (!response.ok || !response.body) return false;
+	return !/^\s*attachment/iu.test(response.headers.get("content-disposition") ?? "");
+}
+
+/** The headers a passed-through file is saved with, under its own name. */
+function savedHeaders(source: Pick<Headers, "get">, filename: string | null | undefined) {
+	const headers = new Headers({
+		"Content-Type": source.get("content-type") ?? "application/octet-stream",
+		"Content-Disposition": filename ? fileDisposition(filename, "attachment") : "attachment",
+		"X-Content-Type-Options": "nosniff",
+	});
+	// The body arrives decoded: a compressed answer's length is not what passes through.
+	const length = source.get("content-length");
+	if (length && !source.get("content-encoding")) headers.set("Content-Length", length);
+	return headers;
+}
+
 /**
  * A file saved rather than shown: the source's own answer when it already says so, otherwise its bytes passed through
  * with this address's name on them, so a picture or a text file a browser would show still saves and the reader stays
@@ -35,19 +56,12 @@ async function modifyPDFMetadata(
  */
 async function savedFile(url: string, filename: string | null | undefined) {
 	const response = await publicRequest(new URL(url), { method: "GET" }).catch(() => null);
-	if (!response?.ok || !response.body || /^\s*attachment/iu.test(response.headers.get("content-disposition") ?? "")) {
-		await response?.body?.cancel();
+	if (!response) return NextResponse.redirect(url);
+	if (!passable(response)) {
+		await response.body?.cancel();
 		return NextResponse.redirect(url);
 	}
-	const headers = new Headers({
-		"Content-Type": response.headers.get("content-type") ?? "application/octet-stream",
-		"Content-Disposition": filename ? fileDisposition(filename, "attachment") : "attachment",
-		"X-Content-Type-Options": "nosniff",
-	});
-	// The body arrives decoded: a compressed answer's length is not what passes through.
-	const length = response.headers.get("content-length");
-	if (length && !response.headers.get("content-encoding")) headers.set("Content-Length", length);
-	return new NextResponse(response.body as ReadableStream<Uint8Array>, { status: 200, headers });
+	return new NextResponse(response.body as ReadableStream<Uint8Array>, { status: 200, headers: savedHeaders(response.headers, filename) });
 }
 
 export async function GET(
