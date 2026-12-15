@@ -39,7 +39,11 @@ export function confirmedAuthor(author: Author, candidates: z.infer<typeof candi
 	if (!name) return null;
 	const matching = new Set(candidates.filter((row) => nameOf(row.display_name) === name && supportedBy(author, row, published)).map((row) => idOf(row.id)));
 	const [id] = matching;
-	return matching.size === 1 && id && (!author.openalexId || idOf(author.openalexId) === id) ? id : null;
+	if (matching.size !== 1 || !id) return null;
+	// An Openscholar author ID and an OpenAlex ID are independent. For an OSA profile the
+	// exact name and ORCID above must stand on their own. Conflicting OpenAlex IDs still veto it.
+	if (author.orcid && id.startsWith("OSA")) return id;
+	return !author.openalexId || idOf(author.openalexId) === id ? id : null;
 }
 
 async function candidatesFor(author: Author, key: string, request?: typeof fetch) {
@@ -51,28 +55,35 @@ async function candidatesFor(author: Author, key: string, request?: typeof fetch
 	return meta.count > results.length ? [] : results;
 }
 
-const verified = z.array(z.object({ name: z.string(), id: z.string().regex(/^(?:OSA|A|I)\d{1,20}$/u).nullable(), organisation: z.boolean() }));
+const verified = z.array(z.object({ name: z.string(), id: z.string().regex(/^(?:OSA|A|I)\d{1,20}$/u).nullable(), organisation: z.boolean(), editorial: z.literal(true).optional() }));
 type Byline = z.infer<typeof verified>;
-export type ReportLinks = { previous?: Byline; current?: Byline };
+const evidence = z.object({ byline: verified, version: z.string(), retryAt: z.number().nullable() });
+type Evidence = z.infer<typeof evidence>;
+export type ReportLinks = { previous?: Evidence; current?: Evidence };
 type Live = HeldReport & { report: LiveOpenscholarReport };
 
 function automaticLink(creator: AdminCreator, prior?: Byline) {
 	return creator.indexId && prior?.some((old) => old.id === creator.indexId && old.name === creator.name);
 }
 
+function canLink(creator: AdminCreator, link?: Byline[number]): link is Byline[number] {
+	return !!link && !link.editorial && creator.name === link.name && !creator.indexId && !creator.authorProfileId;
+}
+
 /** Only the report adapter supplies these matches. Arbitrary source metadata cannot supply a profile link. */
 export function linkReportCreators<T extends AdminCreator>(creators: T[] | null | undefined, links?: ReportLinks) {
-	if (!links || !creators) return creators;
+	const current = links?.current;
+	if (!current || !creators) return creators;
 	return creators.map((creator, i) => {
 		const next = { ...creator };
 		// Recheck a previous automatic match even if an ORCID was corrected without changing the name.
 		// An editor's different link stays, and explicit creator field overrides still apply after this step.
-		if (automaticLink(next, links.previous)) {
+		if (automaticLink(next, links.previous?.byline)) {
 			delete next.indexId;
 			delete next.organization;
 		}
-		const link = links.current?.[i];
-		if (!link || next.name !== link.name || next.indexId || next.authorProfileId) return next;
+		const link = current.byline[i];
+		if (!canLink(next, link)) return next;
 		return { ...next, ...(link.organisation && { organization: true as const }), ...(link.id && { indexId: link.id }) };
 	});
 }
@@ -89,34 +100,62 @@ async function previousBylines(context: SourceAdapterContext, keys: string[]) {
 	return new Map(rows.map(({ key, payload, creators }) => [key, { snapshot: payload as Record<string, unknown> | null, creators }]));
 }
 
-// A pre-existing picker link can agree with a lookup. It still belongs to the editor, including after a correction.
-function keepEditorialLinks(checked: Byline, creators: AdminCreator[] | null | undefined, previous?: Byline) {
-	const manual = new Set(creators?.filter((creator) => creator.indexId && !automaticLink(creator, previous)).map((creator) => creator.indexId));
-	return checked.map((entry) => entry.id && manual.has(entry.id) ? { ...entry, id: null } : entry);
+/** Remember both picker links and explicit removals, even when the next lookup agrees with an editor. */
+function editorialNames(creators: AdminCreator[], previous: Byline) {
+	const names = new Set(previous.filter((entry) => entry.editorial).map((entry) => entry.name));
+	for (const creator of creators) {
+		if (!creator.name || automaticLink(creator, previous)) continue;
+		const removed = previous.some((entry) => entry.name === creator.name && entry.id);
+		if (creator.authorProfileId || creator.indexId || removed) names.add(creator.name);
+	}
+	return names;
 }
 
-function cachedLinks(prior: Record<string, unknown> | undefined, report: LiveOpenscholarReport): ReportLinks {
-	const previous = verified.safeParse(prior?.verifiedAuthors).data;
-	return { previous, current: prior?.version === report.version && prior.doi === report.doi ? previous : undefined };
+const RETRY_AFTER_MS = 24 * 60 * 60 * 1000;
+
+function protectEditorialChoices(byline: Byline, manual: Set<string>) {
+	return byline.map((entry) => manual.has(entry.name) ? { ...entry, id: null, editorial: true as const } : entry);
 }
 
-/** Cache completed checks in the same source snapshot as the byline. Failed lookups are retried on the next sync. */
+function cachedLinks(prior: Record<string, unknown> | null | undefined, report: LiveOpenscholarReport, manual: Set<string>, previous?: Evidence): ReportLinks {
+	if (!previous || prior?.doi !== report.doi) return {};
+	const byline = protectEditorialChoices(previous.byline, manual);
+	const saved = { ...previous, byline };
+	const fresh = saved.version === report.version && (saved.retryAt === null || saved.retryAt > Date.now());
+	return { previous: saved, current: fresh ? saved : undefined };
+}
+
+function completedCheck(version: string, checked: Byline, manual: Set<string>): Evidence {
+	const byline = protectEditorialChoices(checked, manual);
+	const missing = byline.some((entry) => !entry.id && !entry.editorial);
+	return { byline, version, retryAt: missing ? Date.now() + RETRY_AFTER_MS : null };
+}
+
+function bylineState(prior: { snapshot: Record<string, unknown> | null; creators: AdminCreator[] | null } | undefined, report: LiveOpenscholarReport) {
+	const previous = evidence.safeParse(prior?.snapshot?.verifiedAuthors).data;
+	const manual = editorialNames(prior?.creators ?? [], previous?.byline ?? []);
+	const entry = cachedLinks(prior?.snapshot, report, manual, previous);
+	return { entry, manual };
+}
+
+/** Keep the last completed check through an outage, including its own version so a correction retries. */
 export async function reportLinks(context: SourceAdapterContext, batch: Live[], options: OpenAlexSourceOptions) {
 	const links = new Map<string, ReportLinks>();
 	const current = batch.filter(({ report }) => report.authors.some((author) => author.organisation !== undefined));
 	if (!current.length) return links;
 	const snapshots = await previousBylines(context, current.flatMap(({ itemKey }) => itemKey ?? []));
 	const key = await context.credentialResolver?.(context.sourceConnection.key).catch(() => null);
+	if (!key) console.warn("[reports] profile index credential unavailable, retrying next sync", { source: context.sourceConnection.key });
 	const client = key ? new OpenAlexClient({ apiKey: key, fetch: options.fetch, sleep: options.sleep }) : null;
 	for (const { report, recordKey, itemKey } of current) {
 		const prior = itemKey ? snapshots.get(itemKey) : undefined;
-		const entry = cachedLinks(prior?.snapshot ?? undefined, report);
+		const { entry, manual } = bylineState(prior, report);
 		links.set(recordKey, entry);
 		if (entry.current || !key || !client) continue;
 		await context.heartbeat();
 		try {
 			const checked = await checkByline(report, client, key, options.fetch);
-			entry.current = keepEditorialLinks(checked, prior?.creators, entry.previous);
+			entry.current = completedCheck(report.version, checked, manual);
 		} catch (error) {
 			console.warn("[reports] author lookup incomplete, retrying next sync", { report: report.key, error: error instanceof Error ? error.message : "unavailable" });
 		}

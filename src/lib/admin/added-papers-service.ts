@@ -386,7 +386,7 @@ async function sendRecords(db: Database, storage: EvidenceFileStorage, config: L
 
 /** The record's latest review, if it has one. */
 export async function latestReview(db: Database, itemKey: string) {
-	const [latest] = await db.select({ id: itemReview.id, revision: itemReview.revision, state: itemReview.state }).from(itemReview).where(eq(itemReview.itemKey, itemKey)).orderBy(desc(itemReview.submittedAt)).limit(1);
+	const [latest] = await db.select({ id: itemReview.id, revision: itemReview.revision, state: itemReview.state, submittedBy: itemReview.submittedBy }).from(itemReview).where(eq(itemReview.itemKey, itemKey)).orderBy(desc(itemReview.submittedAt)).limit(1);
 	return latest;
 }
 
@@ -405,6 +405,12 @@ const submitAgain = (db: Database, config: LibraryServerConfig, itemKey: string,
 		if (reviewedBefore) await noteResend(transaction, itemKey, input.requestId);
 	});
 
+// Delivery can resume only an untouched review submitted by the service. The paper's original
+// sender survives a return and a manual resubmission, so check the actual review before approval.
+function mayApprove(input: AddPapersInput, review: Pick<typeof itemReview.$inferSelect, "submittedBy" | "revision">) {
+	return input.publish && (!input.reportKey || (review.submittedBy === input.actor.userId && review.revision === 1));
+}
+
 /**
  * Sends one record on, and answers where it got to. A review returned or withdrawn stays so when its own request is
  * replayed; a new request submits the record again.
@@ -414,7 +420,7 @@ async function sendRecord(db: Database, storage: EvidenceFileStorage, config: Li
 	if (latest?.state === "published") return "added";
 	if (latest && latest.state !== "pending" && !again) return "returned";
 	const review = latest?.state === "pending" ? latest : await submitAgain(db, config, itemKey, latest !== undefined, input);
-	if (!input.publish) return "queued";
+	if (!mayApprove(input, review)) return "queued";
 	await approveItemReview(db, storage, { reviewId: review.id, expectedRevision: review.revision }, reviewerOf(input.actor), config);
 	return "added";
 }

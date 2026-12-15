@@ -1042,3 +1042,71 @@ it("retains a pre-existing picker link even if an automatic match agrees and the
 		expect((await record(db, key))?.creators).toEqual(byline);
 	});
 });
+
+it("doesn't approve a manual resubmission of an interrupted automatic delivery", async () => {
+	await withIsolatedPublicationDatabase(async (db) => {
+		const doi = "10.53832/openscholar-r.r100042";
+		const reportKey = "R100042";
+		const storage = new MemoryFileStorage();
+		const { lookup } = services([], {}, new Map([[doi, liveReport(doi, reportKey)]]));
+		const delivery = automaticReport({ reportKey, doi });
+		const { results } = await addPapers(db, storage, config, { ...delivery, publish: false }, lookup);
+		const itemKey = results[0]!.itemKey!;
+		const [first] = await db.select().from(itemReview).where(eq(itemReview.itemKey, itemKey));
+		await resolveItemReview(db, { reviewId: first!.id, expectedRevision: first!.revision, action: "returned", note: "Check the abstract" }, editor);
+		await addPapers(db, storage, config, { requestId: "manual-resubmission", actor: creator, publish: false, papers: [{ doi }] }, lookup);
+		expect((await addPapers(db, storage, config, delivery, lookup)).results[0]?.outcome).toBe("queued");
+		const [pending] = await db.select().from(itemReview).where(eq(itemReview.state, "pending"));
+		expect(pending?.submittedBy).toBe(creator.userId);
+		expect(await publicWithDoi(db, doi)).toEqual([]);
+	});
+});
+
+it("retries missing evidence, keeps good links through outages and respects an editor unlinking a match", async () => {
+	await withIsolatedPublicationDatabase(async (db) => {
+		const doi = "10.53832/openscholar-r.r100043";
+		const reportKey = "R100043";
+		const author = { name: "Chikondi Banda", organisation: false, orcid: "0000-0002-1825-0097", openalexId: "A123", affiliations: [] };
+		const report = { ...liveReport(doi, reportKey), pdfUrl: null, authors: [author] };
+		const reports = new Map<string, OpenscholarReport>([[doi, report]]);
+		const world = services([], {}, reports);
+		const { results } = await addPapers(db, new MemoryFileStorage(), config, automaticReport({ reportKey, doi }), world.lookup);
+		const key = results[0]!.itemKey!;
+		const current = async () => (await record(db, key))?.creators?.[0]?.indexId;
+		let available = false;
+		let outage = false;
+		const profile = vi.fn(() => {
+			if (outage) return new Response(null, { status: 429 });
+			const rows = available ? [{ id: "A123", display_name: author.name, orcid: author.orcid }] : [];
+			return Response.json({ meta: { count: rows.length }, results: rows });
+		});
+		const request: typeof fetch = async (input, init) => new URL(String(input)).pathname === "/authors" ? profile() : world.fetch(input, init);
+		await sync(db, request);
+		available = true;
+		await sync(db, request);
+		expect(profile).toHaveBeenCalledTimes(1);
+		expect(await current()).toBeUndefined();
+		const now = Date.now();
+		const clock = vi.spyOn(Date, "now").mockReturnValue(now + 86_400_001);
+		try {
+			await sync(db, request);
+			expect(await current()).toBe("A123");
+			reports.set(doi, { ...report, version: "2026-11-12T08:00:00.000Z", title: "New title" });
+			outage = true;
+			await sync(db, request);
+			expect(await current()).toBe("A123");
+			expect((await record(db, key))?.title).toBe("New title");
+			outage = false;
+			await sync(db, request);
+			expect(profile).toHaveBeenCalledTimes(4);
+			await db.update(item).set({ creators: [{ creatorType: "author", name: author.name }] }).where(eq(item.key, key));
+			for (const day of [13, 14]) {
+				reports.set(doi, { ...report, version: `2026-11-${day}T08:00:00.000Z`, title: `Correction ${day}` });
+				await sync(db, request);
+				expect(await current()).toBeUndefined();
+			}
+		} finally {
+			clock.mockRestore();
+		}
+	});
+});

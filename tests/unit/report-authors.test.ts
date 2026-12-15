@@ -6,6 +6,9 @@ const candidate = { id: "https://openalex.org/A5055396137", display_name: "Jessi
 
 it("requires a compatible name even for an ORCID hit and refuses conflicting or ambiguous identities", () => {
 	expect(confirmedAuthor(author, [candidate])).toBe("A5055396137");
+	expect(confirmedAuthor(author, [{ ...candidate, id: "OSA771" }])).toBe("OSA771");
+	expect(confirmedAuthor(author, [{ ...candidate, id: "A771" }])).toBeNull();
+	expect(confirmedAuthor(author, [{ ...candidate, id: "OSA771", orcid: null }])).toBeNull();
 	expect(confirmedAuthor({ ...author, openalexId: "A5078477692" }, [{ ...candidate, id: "A5078477692", display_name: "Júlia Brito de Medeiros" }])).toBeNull();
 	expect(confirmedAuthor(author, [{ ...candidate, orcid: null }])).toBeNull();
 	expect(confirmedAuthor({ ...author, openalexId: null }, [candidate, { ...candidate, id: "A88" }])).toBeNull();

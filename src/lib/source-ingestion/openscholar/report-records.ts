@@ -74,7 +74,8 @@ export async function keepReports(context: SourceAdapterContext, held: readonly 
 				reportSourceItems(report, recordKey, !itemKey || !unpublished.has(itemKey)),
 			).map((record) => itemUpsertSchema.parse(record));
 			for (const record of items) {
-				const checked = links.get(record.sourceRecordKey)?.current;
+				const entry = links.get(record.sourceRecordKey);
+				const checked = entry?.current ?? entry?.previous;
 				if (checked) record.raw.verifiedAuthors = checked;
 			}
 			// A report's PDF is hosted here; its supplements stay linked from Openscholar.
