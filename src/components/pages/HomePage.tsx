@@ -10,6 +10,7 @@ import useSWR, { useSWRConfig } from "swr";
 import { preloadOnce } from "@/lib/preload-once";
 import { fetcher } from "@/lib/utils";
 import { rememberListedItems } from "@/lib/listed-items";
+import { escapePattern } from "@/lib/regexp";
 import type { ItemsGetResponse } from "@/app/api/items/types";
 import { exampleQuestions } from "./home-content";
 import { Link, useRouter } from "@/i18n/routing";
@@ -1525,8 +1526,7 @@ function readNumber(text: string, locale: string) {
 	const parts = new Intl.NumberFormat(locale).formatToParts(1234567.8);
 	const group = parts.find((part) => part.type === "group")?.value ?? "";
 	const decimal = parts.find((part) => part.type === "decimal")?.value ?? ".";
-	const escape = (mark: string) => mark.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-	const match = text.match(new RegExp(`\\d[\\d${escape(group)}]*(?:${escape(decimal)}\\d+)?`));
+	const match = text.match(new RegExp(`\\d[\\d${escapePattern(group)}]*(?:${escapePattern(decimal)}\\d+)?`));
 	if (!match) return null;
 	const plain = match[0].replaceAll(group || "\u0000", "").replace(decimal, ".");
 	return { value: Number(plain), decimals: plain.split(".")[1]?.length ?? 0, before: text.slice(0, match.index), after: text.slice(match.index! + match[0].length) };
