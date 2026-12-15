@@ -5,9 +5,11 @@ import {
 	EMPTY_ADMIN_DRAFT_DIFF,
 } from "@/components/admin/admin-diff";
 import {
+	attachmentFileKind,
 	editablePayloadFromDetail,
 	type AdminSchemaDefinition,
 } from "@/components/admin/admin-schema";
+import { canBeSupplement } from "@/lib/attachment-visibility";
 import type { AdminItemDetail } from "@/lib/admin/types";
 
 const definition: AdminSchemaDefinition = {
@@ -101,6 +103,21 @@ describe("computeAdminDraftDiff", () => {
 			expect(payload.countryFocus).toEqual(countries);
 		},
 	);
+	it("offers the supplement switch for a published PDF or web link attachment the form doesn't describe", () => {
+		const attachment: AdminSchemaDefinition = {
+			creatorTypes: [],
+			fields: [{ field: "title" }, { field: "accessDate" }, { field: "url" }],
+			itemType: "attachment",
+		};
+		const offered = (published: Record<string, unknown>) => {
+			const opened = detail({ draft: null, itemType: "Attachment", parentItem: "PARENT01", published: { itemType: "attachment", title: "File", ...published } });
+			return canBeSupplement(attachmentFileKind(opened, editablePayloadFromDetail(opened, [attachment])));
+		};
+		expect(offered({ linkMode: "linked_url", contentType: "application/pdf" })).toBe(true);
+		expect(offered({ linkMode: "imported_url", contentType: "application/pdf" })).toBe(true);
+		expect(offered({ linkMode: "linked_url", contentType: "" })).toBe(true);
+		expect(offered({ linkMode: "imported_file", contentType: "text/csv" })).toBe(false);
+	});
 	it("shows a published record's topics in the editor and duplicate payload", () => {
 		const payload = editablePayloadFromDetail(
 			detail({

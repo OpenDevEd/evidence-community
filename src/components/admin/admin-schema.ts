@@ -63,6 +63,20 @@ export function definitionFor(
 	);
 }
 
+/**
+ * What kind of file an attachment is: a web link or a stored file, and its type. The form edits only the attachment's
+ * schema fields (title, URL, access date), so a published attachment's editable payload never carries these; they
+ * come from its published row unless the working draft says otherwise.
+ */
+export function attachmentFileKind(
+	detail: Pick<AdminItemDetail, "published">,
+	payload: Record<string, unknown>,
+) {
+	const read = (field: "linkMode" | "contentType") =>
+		String(payload[field] ?? detail.published?.[field] ?? "");
+	return { linkMode: read("linkMode"), contentType: read("contentType") };
+}
+
 export function editablePayloadFromDetail(
 	detail: AdminItemDetail,
 	definitions: readonly AdminSchemaDefinition[],

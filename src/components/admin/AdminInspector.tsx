@@ -3,7 +3,7 @@ import { prepareControl } from "@/lib/prepare-control";
 import { DocidFact } from "./DocidFact";
 import { docidOf } from "@/lib/docid";
 import { ordinaryItemTags } from "@/lib/item-display";
-import { canBeSupplement } from "@/lib/attachment-visibility";
+import { canBeSupplement, hasSupplementTag } from "@/lib/attachment-visibility";
 import { hasTag, recordPublishTags } from "@/lib/tags";
 import { AdminItemDisplay, AttachmentDisplay } from "./AdminItemDisplay";
 import { PdfFileInput } from "./PdfFileInput";
@@ -126,6 +126,7 @@ import {
 } from "./admin-diff";
 import {
 	adminFieldDescriptors,
+	attachmentFileKind,
 	type AdminSchemaDefinition,
 	definitionFor,
 	humanizeAdminField,
@@ -1465,11 +1466,14 @@ function PublishedAttachmentFile({
 
 /**
  * A note or an ordinary link, which readers see only when it carries one of its record's publish tags; read from
- * the payload being edited, so a draft that makes an attachment a link shows the link's rule.
+ * the payload being edited, so a draft that makes an attachment a link shows the link's rule. A link marked as a
+ * supplement is listed without one (attachment-visibility.ts `isSupplement`).
  */
 function taggedForPublic(detail: AdminItemDetail, payload: Record<string, unknown>) {
 	if (detail.itemType === "Note") return true;
-	return payload.linkMode === "linked_url" && String(payload.contentType ?? "").toLowerCase() !== "application/pdf";
+	if (hasSupplementTag(Array.isArray(payload.tags) ? payload.tags : [])) return false;
+	const file = attachmentFileKind(detail, payload);
+	return file.linkMode === "linked_url" && file.contentType.toLowerCase() !== "application/pdf";
 }
 
 /** Uploads a PDF the library keeps. A Zotero PDF is Zotero's file: a new one is added there, never uploaded here. */
@@ -2269,7 +2273,7 @@ export function AdminInspector({
 								readOnly={readOnly}
 								onChange={(tags) => patchPayload({ tags })}
 								publishTags={taggedForPublic(detail, payload) ? recordPublishTags(libraryConfig.sourcePublishTags, detail.sourceConnectionKey) : undefined}
-								supplement={isAttachment && canBeSupplement({ linkMode: String(payload.linkMode ?? ""), contentType: String(payload.contentType ?? "") })}
+								supplement={isAttachment && canBeSupplement(attachmentFileKind(detail, payload))}
 							/>
 						)}
 						{detail.parentItem && (
