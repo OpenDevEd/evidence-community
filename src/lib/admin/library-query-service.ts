@@ -81,6 +81,7 @@ import type {
 	AdminLinkRow,
 	AdminRecordState,
 } from "./types";
+import { hasSupplementTag } from "@/lib/attachment-visibility";
 
 function dateString(value: Date | string | null | undefined) {
 	if (!value) return "";
@@ -271,6 +272,7 @@ async function getAdminAttachments(
 				parentItem: effectiveParentItem,
 				sourceFileUrl: publishedSourceFileUrl(published, filePublication, sourcePdf),
 				sourcePdf: sourcePdf?.sourcePdf ?? null,
+				supplement: hasSupplementTag(payloadStringList(effectivePayload, "tags")),
 			},
 		];
 	});

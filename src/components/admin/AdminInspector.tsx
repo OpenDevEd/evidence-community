@@ -3,6 +3,7 @@ import { prepareControl } from "@/lib/prepare-control";
 import { DocidFact } from "./DocidFact";
 import { docidOf } from "@/lib/docid";
 import { ordinaryItemTags } from "@/lib/item-display";
+import { canBeSupplement } from "@/lib/attachment-visibility";
 import { hasTag, recordPublishTags } from "@/lib/tags";
 import { AdminItemDisplay, AttachmentDisplay } from "./AdminItemDisplay";
 import { PdfFileInput } from "./PdfFileInput";
@@ -113,7 +114,7 @@ import {
 	adminCollectionPath,
 	AdminCollectionPicker,
 } from "./AdminCollectionPicker";
-import { FileStateChip, RecordStateChip } from "./AdminStatus";
+import { FileStateChip, RecordStateChip, SupplementChip } from "./AdminStatus";
 import type { AdminSearchIndexMutationResult } from "@/lib/admin/search-index-contract";
 import { isOpenAlexWorkProvider } from "@/lib/source-providers";
 
@@ -1270,6 +1271,7 @@ function AttachmentList({
 								<>
 									{!readOnlyVersion && <RecordStateChip state={attachment.state} withdrawn={attachment.withdrawn} />}
 									{attachment.fileState !== "none" && <FileStateChip state={attachment.fileState} snapshot={readOnlyVersion} />}
+									{attachment.supplement && <SupplementChip />}
 								</>
 							}
 						/>
@@ -2267,6 +2269,7 @@ export function AdminInspector({
 								readOnly={readOnly}
 								onChange={(tags) => patchPayload({ tags })}
 								publishTags={taggedForPublic(detail, payload) ? recordPublishTags(libraryConfig.sourcePublishTags, detail.sourceConnectionKey) : undefined}
+								supplement={isAttachment && canBeSupplement({ linkMode: String(payload.linkMode ?? ""), contentType: String(payload.contentType ?? "") })}
 							/>
 						)}
 						{detail.parentItem && (

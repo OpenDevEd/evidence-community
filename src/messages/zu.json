@@ -250,6 +250,8 @@
     "itemCountryFocusDescription": "Lokhu kushicilelwa kugxile emazweni alandelayo.",
     "itemAttachmentsTitle": "Izinamathiselo",
     "itemAttachmentsDescription": "Izinamathiselo ezilandelayo ziyatholakala kalokhu kushicilelwa.",
+    "supplementaryMaterials": "Izinto ezengeziwe",
+    "openSupplement": "Vula",
     "pdfPrivate": "I-PDF iyimfihlo",
     "pdfPrivateUntil": "I-PDF iyimfihlo kuze kube ngu-{date}",
     "pdfOpensOnItsDay": "Izovuleka lapha ngalolo suku. Kuze kube yileso sikhathi, abahleli balo mphakathi kuphela abangayivula.",

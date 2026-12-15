@@ -12,6 +12,7 @@ import { keyArray, readingKey, refreshScreenedOut, screeningSubjects, settleScre
 import { SURE, type StudyTypeKey } from "./study-types";
 import { ruledOutTypes } from "./type-words";
 import { abstractPlainText } from "@/lib/abstract-text";
+import { SUPPLEMENT_TAG } from "@/lib/attachment-visibility";
 
 /** Records claimed at once, and how many of them are read at the same time. */
 const BATCH = 32;
@@ -128,7 +129,9 @@ async function recordFacts(database: Database, keys: string[]) {
 				JOIN "itemSourceLink" held ON held."itemKey" = s."itemKey" AND held."sourceConnectionKey" = s."sourceConnectionKey" AND NOT held."remoteDeleted"
 				WHERE s."itemKey" = i.key AND s.payload ? 'type' ORDER BY s."fetchedAt" DESC LIMIT 1) AS "openAlexType",
 			ARRAY(SELECT l."sourceConnectionKey" FROM "itemSourceLink" l WHERE l."itemKey" = i.key AND NOT l."remoteDeleted") AS sources,
+			-- The record's own PDF, never a supplement's (attachment-visibility.ts).
 			(SELECT left(c."fullTextPDF", ${PDF_CHARS}) FROM "item" c WHERE c."parentItem" = i.key AND coalesce(c.deleted, 0) <> 1 AND c."fullTextPDF" <> ''
+				AND NOT EXISTS (SELECT 1 FROM "itemToTag" t WHERE t."itemKey" = c.key AND lower(trim(t."tagName")) = ${SUPPLEMENT_TAG})
 				ORDER BY c.key LIMIT 1) AS pdf
 		FROM "item" i WHERE i.key = ANY(${list}) AND coalesce(i.deleted, 0) <> 1 AND coalesce(i."parentItem", '') = ''`);
 	const readings = await database.execute<NonNullable<Stored["reading"]> & { itemKey: string }>(sql`

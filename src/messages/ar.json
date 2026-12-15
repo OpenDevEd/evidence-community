@@ -250,6 +250,8 @@
     "itemCountryFocusDescription": "تركز هذه المنشورات على البلدان التالية.",
     "itemAttachmentsTitle": "المرفقات",
     "itemAttachmentsDescription": "المرفقات التالية متاحة لهذا المنشور.",
+    "supplementaryMaterials": "مواد تكميلية",
+    "openSupplement": "فتح",
     "pdfPrivate": "ملف PDF خاص",
     "pdfPrivateUntil": "ملف PDF خاص حتى {date}",
     "pdfOpensOnItsDay": "يُتاح هنا في ذلك اليوم. وحتى ذلك الحين، لا يفتحه إلا محررو هذا المجتمع.",

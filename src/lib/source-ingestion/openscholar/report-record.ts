@@ -1,7 +1,7 @@
 import { importPayloadFromZoteroItem } from "@/lib/admin/item-import-service";
 import { reportZoteroItem } from "@/lib/openscholar-report";
 import type { LiveOpenscholarReport } from "@/lib/openscholar-service";
-import { REPORT_SUPPLEMENT_TAG } from "@/lib/attachment-visibility";
+import { SUPPLEMENT_TAG } from "@/lib/attachment-visibility";
 
 import type { JsonValue } from "../batch-schema";
 import { reportPdfRecordKey, reportSupplementRecordKey } from "./record-keys";
@@ -31,8 +31,8 @@ export function reportSourceItems(report: LiveOpenscholarReport, recordKey: stri
 		sourceRecordKey: reportSupplementRecordKey(report.doi, supplement.id),
 		remoteVersion: report.version,
 		raw: { openscholarReport: report.key, doi: report.doi, supplement: supplement.id, url: supplement.url },
-		// Tagged so the record's page shows it as the report's (attachment-visibility.ts `isReportSupplement`).
-		metadata: { itemType: "Attachment", title: supplement.title, url: supplement.url, tags: [REPORT_SUPPLEMENT_TAG] },
+		// Tagged so the record's page shows it as the report's (attachment-visibility.ts `isSupplement`).
+		metadata: { itemType: "Attachment", title: supplement.title, url: supplement.url, tags: [SUPPLEMENT_TAG] },
 		parentSourceRecordKey: recordKey,
 		// A type or name Openscholar doesn't know is none, never an empty one.
 		file: { url: supplement.url, contentType: supplement.file?.type.trim() || null, filename: supplement.file?.name.trim() || null, linkMode: "linked_url" },

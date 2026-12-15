@@ -1,4 +1,5 @@
 import type { Item } from "@/app/api/item/types";
+import { coveredPdf } from "@/lib/attachment-visibility";
 import { creatorDisplayName } from "@/lib/creator-display-name";
 import { buildSiteUrl } from "@/lib/site-url";
 import { convertToImageURL, getExtraValues } from "@/lib/utils";
@@ -42,7 +43,7 @@ const named = (type: string, name: string | null | undefined) => (name ? { "@typ
  */
 export function recordStructuredData(item: Item, baseUrl: string) {
 	const url = buildSiteUrl(`/lib/${item.key}`, baseUrl);
-	const cover = item.attachmentsData?.find((attachment) => attachment.PDFCoverPageImage)?.PDFCoverPageImage;
+	const cover = coveredPdf(item.attachmentsData)?.PDFCoverPageImage;
 	// Authors are people unless an editor picked Organisation for one: OpenAlex, Openscholar and Zotero keep a person's whole name in one field too.
 	const authors = (item.creators ?? []).filter((creator) => creator.creatorType === "author" && creatorDisplayName(creator)).map((creator) => named(creator.organization ? "Organization" : "Person", creatorDisplayName(creator)));
 	const licence = completeRecordLicence(item.licence);

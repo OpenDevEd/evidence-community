@@ -250,6 +250,8 @@
     "itemCountryFocusDescription": "Chapisho hili linazingatia nchi zifuatazo.",
     "itemAttachmentsTitle": "Viambatisho",
     "itemAttachmentsDescription": "Viambatisho vifuatavyo vinapatikana kwa chapisho hili.",
+    "supplementaryMaterials": "Nyenzo za ziada",
+    "openSupplement": "Fungua",
     "pdfPrivate": "PDF ni ya faragha",
     "pdfPrivateUntil": "PDF ni ya faragha hadi {date}",
     "pdfOpensOnItsDay": "Itafunguliwa hapa siku hiyo. Hadi wakati huo, ni wahariri wa jumuiya hii pekee wanaoweza kuifungua.",

@@ -1,5 +1,6 @@
 import type { LibraryPublicConfig } from "@/config/library-config/schema";
 import { hasAnyTag } from "./tags";
+import { SUPPLEMENT_TAG } from "./attachment-visibility";
 
 export const ITEM_DISPLAY_OPTIONS = [
 	{
@@ -19,9 +20,9 @@ export const ITEM_DISPLAY_OPTIONS = [
 	},
 ] as const;
 
-/** A tag the library itself reads: display state, publication marker, category marker. Controls manage these, never chips. */
+/** A tag the library itself reads: display state, publication marker, category marker, supplement. Controls manage these, never chips. */
 function isSystemTag(tag: string, config: Pick<LibraryPublicConfig, "content" | "sourcePublishTags">) {
-	return [...Object.values(config.content.tags), ...Object.values(config.sourcePublishTags)].some((aliases) => hasAnyTag([tag], aliases));
+	return [...Object.values(config.content.tags), ...Object.values(config.sourcePublishTags), [SUPPLEMENT_TAG]].some((aliases) => hasAnyTag([tag], aliases));
 }
 
 export function ordinaryItemTags(tags: readonly string[], config: Pick<LibraryPublicConfig, "content" | "sourcePublishTags">) {

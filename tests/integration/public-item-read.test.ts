@@ -142,6 +142,42 @@ it("serves the requested PDF with its title while record links are locked", asyn
 	});
 });
 
+// A supplement's Download (#1039 review): a picture its source would show in the tab still saves, and the reader stays on the record.
+it("saves a file a browser would show when Download asks, and leaves one its source already saves to the source", async () => {
+	await withIsolatedPublicationDatabase(async (database, client) => {
+		await seedPublicRecord(client);
+		const url = "https://example.org/figure.png";
+		await client.query(`UPDATE item SET url = $1, "contentType" = 'image/png', "linkMode" = 'linked_url', filename = 'figure.png' WHERE key = 'CHILDDDD'`, [url]);
+		const bytes = new Uint8Array([137, 80, 78, 71]);
+		const request = vi.spyOn(publicFetch, "publicRequest").mockResolvedValue(new Response(bytes, { headers: { "Content-Type": "image/png", "Content-Length": "4" } }) as never);
+		const reader = await database.$client.connect();
+		const saved = (key: string) => downloadFile(new NextRequest(`https://library.example.org/lib/PUBAAAAA/download/${key}?download`), { params: Promise.resolve({ key: "PUBAAAAA", attachmentKey: key }) });
+		try {
+			vi.mocked(getLibraryConfig).mockResolvedValue(config);
+			vi.mocked(getDatabaseForConfig).mockResolvedValue(databaseFor(reader));
+			const response = await saved("CHILDDDD");
+			expect(response.status).toBe(200);
+			expect(response.headers.get("content-disposition")).toMatch(/^attachment; filename="figure.png"/u);
+			expect(response.headers.get("content-type")).toBe("image/png");
+			expect(new Uint8Array(await response.arrayBuffer())).toEqual(bytes);
+			// Without Download it opens from its source, as before.
+			expect((await download("CHILDDDD")).headers.get("location")).toBe(url);
+			// A compressed answer arrives decoded, so its length isn't passed on.
+			request.mockResolvedValueOnce(new Response(bytes, { headers: { "Content-Type": "image/png", "Content-Encoding": "gzip", "Content-Length": "2" } }) as never);
+			const decoded = await saved("CHILDDDD");
+			expect(decoded.headers.get("content-length")).not.toBe("2");
+			expect(new Uint8Array(await decoded.arrayBuffer())).toEqual(bytes);
+			request.mockResolvedValueOnce(new Response("a,b", { headers: { "Content-Disposition": "attachment; filename=data.csv" } }) as never);
+			expect((await saved("CHILDDDD")).headers.get("location")).toBe(url);
+		} finally {
+			vi.mocked(getDatabaseForConfig).mockReset();
+			vi.mocked(getLibraryConfig).mockReset();
+			request.mockRestore();
+			reader.release();
+		}
+	});
+});
+
 it("checks the public parent and the requested attachment again on each download", async () => {
 	await withIsolatedPublicationDatabase(async (database, client) => {
 		await seedPublicRecord(client);

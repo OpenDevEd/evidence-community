@@ -36,7 +36,7 @@ import type { FacetsGetResponse } from "@/app/api/facets/types";
 import { defaultListingParams } from "@/lib/search-query";
 import { twMerge } from "@/lib/tw-merge";
 import { CountryDisplay } from "@/components/features/newlib/CountryDisplay";
-import Attachment, { HeldPdf } from "@/components/features/items/Attachment";
+import Attachment, { HeldPdf, SupplementList } from "@/components/features/items/Attachment";
 import VectorRelations from "@/components/features/newlib/VectorRelations";
 import {
 	buildFacetsQuery,
@@ -79,6 +79,7 @@ import { COUNTRIES, getSafeReferrer } from "@/constants/misc";
 import { useInstitutionCountryCodes } from "@/lib/use-institution-countries";
 import {
 	isListedAttachment,
+	isSupplement,
 	isPublishedLink,
 	isPublishedNote,
 	isVisiblePdfAttachment,
@@ -1212,30 +1213,38 @@ function ItemCountry({ item }: { item: Item | undefined }) {
 
 function ItemAttachments({ item }: { item: Item | undefined }) {
 	const t = useTranslations("ui");
-	const validAttachments = item?.attachmentsData?.filter(isListedAttachment);
+	const listed = item?.attachmentsData?.filter(isListedAttachment) ?? [];
+	// The record's own files first, as cards; its supplements under them, as a quieter list.
+	const validAttachments = listed.filter((attachment) => !isSupplement(attachment));
+	const supplements = listed.filter(isSupplement);
 
 	// A PDF kept from readers for now is named where the file would be, with the day it opens, beside any they can open.
 	const held = item?.heldPdf;
-	if (!validAttachments?.length && !held) return null;
+	if (!listed.length && !held) return null;
 
 	return (
 		<ItemPropertyRowWrapper title={t("itemAttachmentsTitle")}>
-			{validAttachments?.length ? (
+			{listed.length ? (
 				<p className="text-black/60 dark:text-white/60">
 					{t("itemAttachmentsDescription")}
 				</p>
 			) : null}
-			<div className="flex flex-col gap-4">
-				{validAttachments?.map((attachment) => (
-					<Attachment
-						key={attachment.key}
-						data={attachment}
-						item={item!}
-					/>
-				))}
-				{held ? <HeldPdf until={held.until} /> : null}
-			</div>
+			<OwnFiles files={validAttachments} held={held} item={item!} />
+			{supplements.length ? <SupplementList supplements={supplements} item={item!} /> : null}
 		</ItemPropertyRowWrapper>
+	);
+}
+
+/** The record's own files, as cards, and the one it keeps from readers for now. */
+function OwnFiles({ files, held, item }: { files: Item[]; held: Item["heldPdf"]; item: Item }) {
+	if (!files.length && !held) return null;
+	return (
+		<div className="flex flex-col gap-4">
+			{files.map((attachment) => (
+				<Attachment key={attachment.key} data={attachment} item={item} />
+			))}
+			{held ? <HeldPdf until={held.until} /> : null}
+		</div>
 	);
 }
 
@@ -1361,7 +1370,8 @@ function ItemNotes({ item }: { item: Item | undefined }) {
 	const links = item?.attachmentsData?.filter(
 		(attachment) =>
 			isPublishedLink(attachment, publishTags) &&
-			!isVisiblePdfAttachment(attachment),
+			!isVisiblePdfAttachment(attachment) &&
+			!isSupplement(attachment),
 	);
 
 	const notesDescription = useNotesDescription();

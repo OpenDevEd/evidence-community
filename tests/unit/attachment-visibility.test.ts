@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { filesHiddenFor, filterPublicAttachments, heldPdf, isListedAttachment, isVisiblePdfAttachment, itemPageAttachments, REPORT_SUPPLEMENT_TAG } from "@/lib/attachment-visibility";
+import { coveredPdf, filesHiddenFor, filterPublicAttachments, heldPdf, isListedAttachment, isVisiblePdfAttachment, itemPageAttachments, SUPPLEMENT_TAG } from "@/lib/attachment-visibility";
 
 const pdfLink = {
 	linkMode: "linked_url",
@@ -37,7 +37,7 @@ it("keeps a record's own files from readers while it keeps them private, and its
 });
 
 it("shows a report's supplements, links of any kind of file, by their tag, and no other untagged link (#949)", () => {
-	const supplement = { key: "SUPP0001", parentItem: "REPORT01", deleted: 0, itemType: "Attachment", linkMode: "linked_url", contentType: "text/csv", url: "https://openscholar.test/papers/R100002/supplements/s1", tags: [REPORT_SUPPLEMENT_TAG] };
+	const supplement = { key: "SUPP0001", parentItem: "REPORT01", deleted: 0, itemType: "Attachment", linkMode: "linked_url", contentType: "text/csv", url: "https://openscholar.test/papers/R100002/supplements/s1", tags: [SUPPLEMENT_TAG] };
 	const untagged = { ...supplement, key: "LINK0002", tags: [] };
 	const rules = { hidden: [], publishBySource: {} };
 	expect(filterPublicAttachments({ attachmentsData: [supplement, untagged], sourceConnectionKey: "openscholar-c1" }, rules)?.map(({ key }) => key)).toEqual(["SUPP0001"]);
@@ -48,10 +48,28 @@ it("shows a report's supplements, links of any kind of file, by their tag, and n
 
 // The QA of 3 December found a report's search cover opening its PDF supplement, listed before the report's own PDF.
 it("never takes a report's PDF supplement for its record's PDF, and still lists it", () => {
-	const supplement = { ...pdfLink, url: "https://openscholar.test/papers/R100002/supplements/s1", tags: [REPORT_SUPPLEMENT_TAG] };
+	const supplement = { ...pdfLink, url: "https://openscholar.test/papers/R100002/supplements/s1", tags: [SUPPLEMENT_TAG] };
 	expect(isVisiblePdfAttachment(supplement)).toBe(false);
 	expect(isListedAttachment(supplement)).toBe(true);
 	expect(isVisiblePdfAttachment({ ...pdfLink, tags: [] })).toBe(true);
+});
+
+// An editor marks any attachment as a supplement in the admin, a file the community keeps as well as a link.
+it("lists a kept file an editor marked as a supplement under its record's own, never as its PDF, and keeps it private with them", () => {
+	const marked = { key: "SUPP0002", deleted: 0, itemType: "Attachment", linkMode: "imported_file", filename: "translation.pdf", url: "https://files.example/translation.pdf", PDFCoverPageImage: "https://files.example/cover.png", tags: [SUPPLEMENT_TAG] };
+	expect(isVisiblePdfAttachment(marked)).toBe(false);
+	expect(isListedAttachment(marked)).toBe(true);
+	// Its cover never stands for the record, wherever the record's picture shows.
+	const own = { ...marked, key: "PDF00002", tags: [], PDFCoverPageImage: "https://files.example/own.png" };
+	expect(coveredPdf([marked, own])?.key).toBe("PDF00002");
+	expect(coveredPdf([marked])).toBeUndefined();
+	// A file the community never published lists nothing: a name is no file readers can get (#1039 review).
+	expect(isListedAttachment({ ...marked, url: null, PDFCoverPageImage: null })).toBe(false);
+	expect(isListedAttachment({ linkMode: "imported_file", contentType: "text/csv", filename: "data.csv", url: null, tags: [SUPPLEMENT_TAG] })).toBe(false);
+	const rules = { hidden: [], publishBySource: {} };
+	const record = { licence: { kind: "zenodo", id: "cc-by-4.0" }, attachmentsData: [marked], sourceConnectionKey: "native" };
+	expect(filterPublicAttachments({ ...record, fileAccess: { mode: "private" } }, rules)).toEqual([]);
+	expect(filterPublicAttachments({ ...record, fileAccess: { mode: "open" } }, rules)?.map(({ key }) => key)).toEqual(["SUPP0002"]);
 });
 
 // The QA of 20 November found an embargoed record's page silent about its PDF: nothing said there was one, or when it opens.

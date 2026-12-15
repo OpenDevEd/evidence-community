@@ -4,6 +4,7 @@ import { adminPanelTabState } from "./admin-tab-styles";
 import { useState, type ReactNode } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { AdminStatusAccordion } from "./AdminStatusAccordion";
+import { SUPPLEMENT_ICON } from "./AdminStatus";
 import {
 	Clock01Icon,
 	FileViewIcon,
@@ -21,6 +22,7 @@ import { PublicationStatusBadges } from "@/components/features/items/Publication
 import { useLibraryConfig } from "@/context/LibraryConfigProvider";
 import { hasAnyTag } from "@/lib/tags";
 import { ITEM_DISPLAY_OPTIONS, setItemDisplayTag } from "@/lib/item-display";
+import { SUPPLEMENT_TAG, hasSupplementTag } from "@/lib/attachment-visibility";
 import type { AdminItemDetail } from "@/lib/admin/types";
 
 const displayIcons = {
@@ -101,6 +103,12 @@ export function AdminItemDisplay({
 	);
 }
 
+const toggleClassNames = {
+	base: "flex h-10 w-full max-w-none justify-between rounded-lg px-1 py-2",
+	label: "ms-0 flex items-center gap-2 text-xs font-medium text-black/75 dark:text-white/75",
+	wrapper: "shrink-0",
+};
+
 type DisplayKey = (typeof ITEM_DISPLAY_OPTIONS)[number]["key"];
 
 function DisplayToggles({
@@ -108,11 +116,14 @@ function DisplayToggles({
 	readOnly,
 	onChange,
 	keys = ITEM_DISPLAY_OPTIONS.map(({ key }) => key),
+	children,
 }: {
 	tags: readonly string[];
 	readOnly: boolean;
 	onChange: (tags: string[]) => void;
 	keys?: readonly DisplayKey[];
+	/** Further switches of the same kind, after the display ones. */
+	children?: ReactNode;
 }) {
 	const { content } = useLibraryConfig();
 	return (
@@ -130,17 +141,14 @@ function DisplayToggles({
 						isSelected={hasAnyTag(tags, content.tags[key])}
 						isDisabled={readOnly || !content.tags[key].length}
 						onValueChange={(enabled) => onChange(setItemDisplayTag(tags, content.tags[key], enabled))}
-						classNames={{
-							base: "flex h-10 w-full max-w-none justify-between rounded-lg px-1 py-2",
-							label: "ms-0 flex items-center gap-2 text-xs font-medium text-black/75 dark:text-white/75",
-							wrapper: "shrink-0",
-						}}
+						classNames={toggleClassNames}
 					>
 						<HugeiconsIcon icon={displayIcons[key]} size={15} />
 						{label}
 					</Switch>
 				</Tooltip>
 			))}
+			{children}
 		</div>
 	);
 }
@@ -150,28 +158,56 @@ function DisplayToggles({
  * An attachment's place in the public record. A note or an ordinary link is public only with one of its record's
  * publish tags, so it says which tags those are.
  */
-export function AttachmentDisplay({ tags, readOnly, onChange, publishTags }: {
+export function AttachmentDisplay({ tags, readOnly, onChange, publishTags, supplement = false }: {
 	tags: readonly string[];
 	readOnly: boolean;
 	onChange: (tags: string[]) => void;
 	/** The tags that make this note or link public; omitted for attachments shown without one. */
 	publishTags?: readonly string[];
+	/**
+	 * Whether readers could get it as a supplement of its record (attachment-visibility.ts `canBeSupplement`); a note
+	 * may not be one. One already marked keeps its switch so the mark can be undone.
+	 */
+	supplement?: boolean;
 }) {
 	const { content } = useLibraryConfig();
 	const hidden = hasAnyTag(tags, content.tags.hidden);
 	const unpublished = Boolean(publishTags) && !hasAnyTag(tags, publishTags ?? []);
+	const isSupplement = hasSupplementTag(tags);
+	const offered = supplement || isSupplement;
 	return (
 		<section aria-label="Community display">
 			<AdminStatusAccordion
 				title="Community display"
 				summary={
-					<span className="inline-flex items-center gap-1">
-						<HugeiconsIcon icon={hidden || unpublished ? displayIcons.hidden : ViewIcon} size={12} />
-						{hidden ? "Hidden" : unpublished ? "Private" : "Visible"}
+					<span className="flex flex-wrap gap-x-3 gap-y-1">
+						<span className="inline-flex items-center gap-1">
+							<HugeiconsIcon icon={hidden || unpublished ? displayIcons.hidden : ViewIcon} size={12} />
+							{hidden ? "Hidden" : unpublished ? "Private" : "Visible"}
+						</span>
+						{isSupplement ? (
+							<span className="inline-flex items-center gap-1">
+								<HugeiconsIcon icon={SUPPLEMENT_ICON} size={12} />
+								Supplement
+							</span>
+						) : null}
 					</span>
 				}
 			>
-				<DisplayToggles tags={tags} readOnly={readOnly} onChange={onChange} keys={["hidden"]} />
+				<DisplayToggles tags={tags} readOnly={readOnly} onChange={onChange} keys={["hidden"]}>
+					{offered ? (
+						<Switch
+							color="accent"
+							isSelected={isSupplement}
+							isDisabled={readOnly}
+							onValueChange={(on) => onChange(on ? [...tags.filter((tag) => !hasSupplementTag([tag])), SUPPLEMENT_TAG] : tags.filter((tag) => !hasSupplementTag([tag])))}
+							classNames={toggleClassNames}
+						>
+							<HugeiconsIcon icon={SUPPLEMENT_ICON} size={15} />
+							Supplementary material
+						</Switch>
+					) : null}
+				</DisplayToggles>
 				{publishTags ? (
 					<p className="mb-3 flex flex-wrap items-center gap-1 px-1 text-xs text-black/55 dark:text-white/55">
 						{publishTags.length ? "Public with one of these tags" : "Its source has no publish tags, so it stays private"}

@@ -8,6 +8,7 @@ type AttachmentVisibilityFields = {
 	contentType?: string | null;
 	linkMode?: string | null;
 	url?: string | null;
+	filename?: string | null;
 	tags?: readonly string[] | null;
 };
 
@@ -18,13 +19,13 @@ type ItemPageAttachmentFields = AttachmentVisibilityFields & {
 };
 
 /**
- * The record's own PDF: a stored one has a cover, a link has a URL only once its source publishes it. A report's
- * supplement is never its record's PDF, even a PDF: covers, the AI's reading and the PDF filter keep to the report's.
+ * The record's own PDF: a stored one has a cover, a link has a URL only once its source publishes it. A supplement is
+ * never its record's PDF, even a PDF: covers, the AI's reading and the PDF filter keep to the record's own.
  */
 export function isVisiblePdfAttachment(
 	attachment: AttachmentVisibilityFields,
 ) {
-	return !isReportSupplement(attachment) && Boolean(
+	return !isSupplement(attachment) && Boolean(
 		attachment.PDFCoverPageImage ||
 			(attachment.linkMode === "linked_url" &&
 				attachment.contentType?.toLowerCase() === "application/pdf" &&
@@ -32,22 +33,46 @@ export function isVisiblePdfAttachment(
 	);
 }
 
+/** The record's own PDF with a cover, which stands for it wherever its picture shows: never a supplement's. */
+export function coveredPdf<T extends AttachmentVisibilityFields>(attachments: readonly T[] | null | undefined) {
+	return attachments?.find((attachment) => attachment.PDFCoverPageImage && isVisiblePdfAttachment(attachment));
+}
+
 /** Readers see a PDF with a cover first, then the first linked PDF. */
 export function frontPdf<T extends AttachmentVisibilityFields>(pdfs: readonly T[]) {
 	return pdfs.find(pdf => pdf.PDFCoverPageImage) ?? pdfs[0];
 }
 
-/** The tag a supplement of an Openscholar Report carries (source-ingestion/openscholar/report-record.ts): readers never see it. */
-export const REPORT_SUPPLEMENT_TAG = "_r:supplement";
+/**
+ * The tag that makes an attachment a supplement of its record: an Openscholar Report's supplements carry it when they
+ * arrive (source-ingestion/openscholar/report-record.ts), and the admin's Supplementary material switch sets it on any
+ * other attachment. A control manages it, never a tag chip, and readers never see it.
+ */
+export const SUPPLEMENT_TAG = "_r:supplement";
 
-/** A supplement Openscholar offers with a report, linked from where it is kept: listed with the report's PDF, under its own title. */
-export function isReportSupplement(attachment: AttachmentVisibilityFields) {
-	return attachment.linkMode === "linked_url" && /^https?:\/\//u.test(attachment.url ?? "") && Boolean(attachment.tags?.some((tag) => tag.trim().toLowerCase() === REPORT_SUPPLEMENT_TAG));
+export const hasSupplementTag = (tags: readonly string[] | null | undefined) =>
+	Boolean(tags?.some((tag) => tag.trim().toLowerCase() === SUPPLEMENT_TAG));
+
+/**
+ * A supplement of its record, listed under the record's own files once readers can get it: a file the community has
+ * published, or a link. A stored file's name alone is no file: the community publishes only PDFs (a source's other
+ * files stay with it), and a PDF only once it is published.
+ */
+export function isSupplement(attachment: AttachmentVisibilityFields) {
+	return hasSupplementTag(attachment.tags) && /^https?:\/\//u.test(attachment.url ?? "");
 }
 
-/** What a record's page lists under Attachments: the PDFs readers get, and a report's supplements. */
+/**
+ * Whether readers could get this attachment as a supplement once its record is published: a link, or a PDF, which the
+ * community publishes. Another kind of stored file stays in its source, so the admin offers no switch for it.
+ */
+export function canBeSupplement(attachment: Pick<AttachmentVisibilityFields, "linkMode" | "contentType">) {
+	return attachment.linkMode === "linked_url" || attachment.contentType?.toLowerCase() === "application/pdf";
+}
+
+/** What a record's page lists under Attachments: the PDFs readers get, then its supplements. */
 export function isListedAttachment(attachment: AttachmentVisibilityFields) {
-	return isVisiblePdfAttachment(attachment) || isReportSupplement(attachment);
+	return isVisiblePdfAttachment(attachment) || isSupplement(attachment);
 }
 
 export function isPublishedNote(
@@ -88,7 +113,7 @@ export function itemPageAttachments(
 				isPublishedNote(attachment, publishTags) ||
 				isPublishedLink(attachment, publishTags) ||
 				isIdentifierAttachment(attachment) ||
-				isReportSupplement(attachment),
+				isSupplement(attachment),
 		)
 		.map((attachment) => ({
 			key: attachment.key,
@@ -179,9 +204,9 @@ export function filterPublicAttachments<T extends FileCandidate>(
 		.map(attachment => attachment.itemType === "Note" || attachment.note == null ? attachment : { ...attachment, note: null });
 }
 
-/** Whether a link reaches readers: a published PDF, an identifier, a report's supplement, or one its source publishes. */
+/** Whether a link reaches readers: a published PDF, an identifier, a supplement, or one its source publishes. */
 function shownLink(attachment: AttachmentVisibilityFields, publish: readonly string[]) {
-	return attachment.linkMode !== "linked_url" || isVisiblePdfAttachment(attachment) || isIdentifierAttachment(attachment) || isReportSupplement(attachment) || hasAnyTag(attachment.tags, publish);
+	return attachment.linkMode !== "linked_url" || isVisiblePdfAttachment(attachment) || isIdentifierAttachment(attachment) || isSupplement(attachment) || hasAnyTag(attachment.tags, publish);
 }
 
 /**

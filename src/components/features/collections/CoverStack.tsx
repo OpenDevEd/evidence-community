@@ -1,6 +1,7 @@
 "use client";
 
 import useSWR from "swr";
+import { coveredPdf } from "@/lib/attachment-visibility";
 
 import type { ItemsGetResponse } from "@/app/api/items/types";
 import { PdfCover } from "@/components/features/items/PdfCover";
@@ -70,7 +71,7 @@ export function CoverStack({
 							{record ? (
 								<span className="absolute inset-0 animate-fade-in motion-reduce:animate-none">
 									<PdfCover
-										src={record.attachmentsData?.find((attachment) => attachment.PDFCoverPageImage)?.PDFCoverPageImage}
+										src={coveredPdf(record.attachmentsData)?.PDFCoverPageImage}
 										alt=""
 										title={record.title ?? undefined}
 										className="aspect-[3/4] w-full rounded-md object-cover shadow-[0_1px_3px_rgba(0,0,0,0.18)]"
