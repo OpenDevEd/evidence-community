@@ -12,6 +12,7 @@ import { keyArray, readingKey, refreshScreenedOut, screeningSubjects, settleScre
 import { SURE, type StudyTypeKey } from "./study-types";
 import { ruledOutTypes } from "./type-words";
 import { abstractPlainText } from "@/lib/abstract-text";
+import { withoutPdfPageMarks } from "@/lib/pdf-text";
 import { SUPPLEMENT_TAG } from "@/lib/attachment-visibility";
 
 /** Records claimed at once, and how many of them are read at the same time. */
@@ -21,7 +22,6 @@ const AT_ONCE = 16;
 const CYCLE_MS = 20_000;
 /** Jev reads a PDF at its opening pages, well inside its 32K tokens. */
 const PDF_CHARS = 12_000;
-const PDF_PAGE_MARK = /\*\*\|\|\s*PAGE\s+\d+\s*\|\|\*\*/giu;
 /** Grades asked in one call, so a record many sources hold stays inside Jev's context; the rest are asked next. */
 const GRADES_PER_CALL = 8;
 
@@ -141,7 +141,7 @@ async function recordFacts(database: Database, keys: string[]) {
 	return rows.map((row) => ({
 		record: {
 			key: row.key, ...readingText(row.title, row.abstractNote), wholeAbstract: abstractPlainText(row.abstractNote),
-			pdf: (row.pdf ?? "").replace(PDF_PAGE_MARK, "\n").trim(),
+			pdf: withoutPdfPageMarks(row.pdf ?? ""),
 			itemType: row.itemType, openAlexType: row.openAlexType, doi: row.DOI, sources: row.sources,
 		},
 		stored: {
