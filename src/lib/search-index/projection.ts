@@ -36,6 +36,7 @@ import { sourceCitationMetrics } from "@/lib/links/citation-metrics";
 import { readOpenAccess } from "./open-access";
 import { readItemSources } from "./item-sources";
 import { getPublicItemLinksForKeys } from "@/lib/links/item-links";
+import { pdfPages } from "@/lib/pdf-text";
 import { filterPublicAttachments, filesHiddenFor, heldPdf, ownOpenAccess, shownFile } from "@/lib/public-attachments";
 import { hasAnyTag, publicRecordTagRules } from "@/lib/tags";
 import { isVisiblePdfAttachment } from "@/lib/attachment-visibility";
@@ -147,28 +148,11 @@ export function creatorNames(creators: ItemRow["creators"]) {
 	return uniqueSorted((creators ?? []).map(creatorFullName).filter(Boolean));
 }
 
-function fullTextPages(value: string | null) {
-	if (!value?.trim()) return [];
-	const pages: Array<{ page: number; text: string }> = [];
-	const pagePattern =
-		/\*\*\|\|\s*PAGE\s+(\d+)\s*\|\|\*\*([\s\S]*?)(?=\*\*\|\|\s*PAGE\s+\d+\s*\|\|\*\*|$)/giu;
-	for (const match of value.matchAll(pagePattern)) {
-		const text = match[2]?.trim();
-		if (text) pages.push({ page: Number(match[1]), text });
-	}
-	return pages.length > 0 ? pages : [{ page: 1, text: value.trim() }];
-}
-
-// A search document still needs page numbers when full-text search is off.
-// In a metadata response even those are omitted.
 function projectedText(children: ItemRow[], filesHidden: boolean, content: RecordContent, fullText: boolean) {
 	if (content === "metadata") return {};
 	const fullTextPDFs = children
 		.filter(child => child.deleted !== 1 && shownFile(child, filesHidden))
-		.map(child => {
-			const pages = fullTextPages(child.fullTextPDF);
-			return { key: child.key, fullTextPDF: fullText ? pages : pages.map(({ page }) => ({ page })) };
-		})
+		.map(child => ({ key: child.key, fullTextPDF: pdfPages(child.fullTextPDF, fullText) }))
 		.filter(entry => entry.fullTextPDF.length > 0);
 	return { fullTextPDFs };
 }
