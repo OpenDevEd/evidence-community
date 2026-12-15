@@ -8,6 +8,7 @@ import { describeZoteroItemTypeFields } from "@opendeved/evidence-library-core/z
 import { languageTag } from "@/lib/languages";
 import { fileAccessOf, licenceOpen, publicationFileAccess, publicationLicence, type FileAccess, type RecordLicence } from "@/lib/licences";
 import { studyType } from "@/lib/readings/study-types";
+import { singleLine } from "@/lib/whitespace";
 import { institutionNameKey } from "@/config/library-config/institutions";
 import type { PublicationRecordExtras } from "./record-extras";
 type EvidenceLibraryCreator = {
@@ -64,8 +65,7 @@ const TOP_LEVEL_PUBLICATION_FIELDS = new Set([
 ]);
 
 function normalizeText(value: string | null | undefined) {
-	const normalized = value?.replace(/\s+/gu, " ").trim();
-	return normalized || null;
+	return value == null ? null : singleLine(value) || null;
 }
 
 function normalizeCreators(

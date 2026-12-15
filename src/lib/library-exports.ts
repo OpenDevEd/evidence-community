@@ -13,6 +13,7 @@ import { exportTooLarge } from "./library-export-request";
 import { buildSiteUrl } from "@/lib/site-url";
 import { itemToCitationData } from "@/lib/citation-data";
 import type { CitationData } from "@/lib/citation-formats";
+import { singleLine } from "@/lib/whitespace";
 
 // How many records are read from the database per round trip while the file
 // is being written.
@@ -142,7 +143,7 @@ function toRfc3339(value: unknown, fallback: Date) {
 function toPlainSummary(record: Item) {
 	const abstract =
 		typeof record.abstractNote === "string" ? record.abstractNote : "";
-	const summary = abstract.replace(/\s+/gu, " ").trim();
+	const summary = singleLine(abstract);
 
 	return summary.length > 1000 ? `${summary.slice(0, 999)}…` : summary;
 }

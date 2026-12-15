@@ -3,17 +3,17 @@ import { COUNTRIES } from "@/constants/misc";
 import { COUNTRY_ALIASES, NOT_COUNTRY_PHRASES } from "@/constants/country-aliases";
 import { abstractPlainText } from "@/lib/abstract-text";
 import { escapePattern } from "@/lib/regexp";
+import { singleLine } from "@/lib/whitespace";
 
 function normalizeCountryText(text: string) {
-	return text
+	const normalized = text
 		.toLowerCase()
 		.normalize("NFKD")
 		.replace(/\p{M}/gu, "")
 		.replace(/[’‘ʼ]/g, "'")
 		.replace(/\p{Pd}/gu, " ")
-		.replace(/&/g, " and ")
-		.replace(/\s+/g, " ")
-		.trim();
+		.replace(/&/g, " and ");
+	return singleLine(normalized);
 }
 
 export const countryFocusOptions = Object.entries(COUNTRIES)
@@ -33,16 +33,19 @@ export const countryFocusNames = Object.fromEntries(
 	countryFocusOptions.map(({ code, name }) => [code, name]),
 );
 
+// Normalisation turns line breaks into spaces, so a match cannot span two aliases.
+const pickerTerms = countryFocusOptions.map(({ code, terms }) =>
+	[code.toLowerCase(), ...terms].join("\n"),
+);
+
 export function findCountryFocusOptions(
 	query: string,
 	selected: readonly string[] = [],
 ) {
 	const term = normalizeCountryText(query);
 	return countryFocusOptions.filter(
-		({ code, terms }) =>
-			!selected.includes(code) &&
-			(code.toLowerCase().includes(term) ||
-				terms.some((name) => name.includes(term))),
+		({ code }, index) =>
+			!selected.includes(code) && pickerTerms[index].includes(term),
 	);
 }
 

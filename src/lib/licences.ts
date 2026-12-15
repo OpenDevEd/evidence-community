@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { collapseWhitespace } from "@/lib/whitespace";
 
 // Every licence Zenodo takes for a record, by its id, English title and the link to its terms (empty where Zenodo has none;
 // ncgl-uk-2.0's is corrected, Zenodo links it to Apache 2.0's): Zenodo's licence vocabulary,
@@ -490,8 +491,8 @@ function creativeCommons([, terms, version, after]: RegExpExecArray) {
  * names none, or one without its version or in a jurisdiction Zenodo doesn't list, which is left for a person to pick.
  */
 export function licenceFromRights(rights: string | null | undefined): string | null {
-	const text = rights?.toLowerCase().replace(/\s+/gu, " ") ?? "";
-	if (!text) return null;
+	if (rights == null || rights === "") return null;
+	const text = collapseWhitespace(rights.toLowerCase());
 	if (CC_ZERO.test(text)) return "cc0-1.0";
 	const cc = CC_URL.exec(text) ?? CC_NAME.exec(text);
 	if (cc) return creativeCommons(cc);
