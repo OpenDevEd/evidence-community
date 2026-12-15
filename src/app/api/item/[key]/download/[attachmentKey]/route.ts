@@ -44,8 +44,9 @@ async function savedFile(url: string, filename: string | null | undefined) {
 		"Content-Disposition": filename ? fileDisposition(filename, "attachment") : "attachment",
 		"X-Content-Type-Options": "nosniff",
 	});
+	// The body arrives decoded: a compressed answer's length is not what passes through.
 	const length = response.headers.get("content-length");
-	if (length) headers.set("Content-Length", length);
+	if (length && !response.headers.get("content-encoding")) headers.set("Content-Length", length);
 	return new NextResponse(response.body as ReadableStream<Uint8Array>, { status: 200, headers });
 }
 

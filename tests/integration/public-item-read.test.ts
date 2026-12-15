@@ -162,6 +162,11 @@ it("saves a file a browser would show when Download asks, and leaves one its sou
 			expect(new Uint8Array(await response.arrayBuffer())).toEqual(bytes);
 			// Without Download it opens from its source, as before.
 			expect((await download("CHILDDDD")).headers.get("location")).toBe(url);
+			// A compressed answer arrives decoded, so its length isn't passed on.
+			request.mockResolvedValueOnce(new Response(bytes, { headers: { "Content-Type": "image/png", "Content-Encoding": "gzip", "Content-Length": "2" } }) as never);
+			const decoded = await saved("CHILDDDD");
+			expect(decoded.headers.get("content-length")).not.toBe("2");
+			expect(new Uint8Array(await decoded.arrayBuffer())).toEqual(bytes);
 			request.mockResolvedValueOnce(new Response("a,b", { headers: { "Content-Disposition": "attachment; filename=data.csv" } }) as never);
 			expect((await saved("CHILDDDD")).headers.get("location")).toBe(url);
 		} finally {
