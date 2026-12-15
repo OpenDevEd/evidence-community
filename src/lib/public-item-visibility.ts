@@ -1,7 +1,7 @@
 import type { LibraryServerConfig } from "@/config/library-config/schema";
 import { and, eq, inArray, isNull, notExists, notInArray, sql, type AnyColumn } from "drizzle-orm";
 import type { Database } from "@/db/database-schema";
-import { prepareSingleRecord } from "@/db/record-queries";
+import { recordRead } from "@/db/record-queries";
 import { item } from "@/db/schema/tables/item";
 import { itemToTag } from "@/db/schema/tables/itemToTag";
 import { itemReading } from "@/db/schema/readings";
@@ -58,11 +58,12 @@ export function projectedParentVisibility(database: Reader, hiddenTags: readonly
 /** The keys given that name a public record now, each once, in the order given: what the database says, which the search index follows a moment later. */
 export async function publicKeys(config: LibraryServerConfig, database: Pick<Database, "select">, keys: string[], { lock = false } = {}) {
 	const unique = [...new Set(keys)];
+	const records = recordRead(unique);
 	const hidden = config.content.tags.hidden;
-	const query = database.select({ key: item.key }).from(item).where(and(publicParentVisibility(database, hidden), inArray(item.key, unique)));
+	const query = database.select({ key: item.key }).from(item).where(and(publicParentVisibility(database, hidden), records.match(item.key)));
 	// Locked, a record read as public can't be deleted before the caller's transaction ends.
-	const rows = await (lock ? query.for("share", { of: item }) : prepareSingleRecord(unique, `public_key_${hidden.length}`, query));
-	if (unique.length === 1) return rows.length ? unique : [];
+	const rows = await (lock ? query.for("share", { of: item }) : records.prepareSingle(`public_key_${hidden.length}`, query));
+	if (records.one) return rows.length ? unique : [];
 	const live = new Set(rows.map((row) => row.key));
 	return unique.filter((key) => live.has(key));
 }

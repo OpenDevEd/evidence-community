@@ -1,7 +1,7 @@
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 
 import type { Database, DatabaseTransaction } from "@/db/database-schema";
-import { matchesItemKeys } from "@/db/record-queries";
+import { recordRead } from "@/db/record-queries";
 import { itemSourceLink, sourceConnection } from "@/db/schema/source";
 import { itemCitationMetric } from "@/db/schema/tables/itemCitationMetric";
 import { chunkValues } from "@/lib/chunk-values";
@@ -42,6 +42,7 @@ export function readSourceCounts(database: Reader, key: string) {
 
 /** A record keeps all its source links. Each can have at most one set of counts. */
 function readSourceLinks(database: Reader, keys: readonly string[]) {
+	const records = recordRead(keys);
 	return database.select({
 		...counts,
 		itemKey: itemSourceLink.itemKey,
@@ -51,9 +52,9 @@ function readSourceLinks(database: Reader, keys: readonly string[]) {
 		.from(itemSourceLink)
 		.innerJoin(...linkedSource)
 		.leftJoin(...linkCounts)
-		.where(matchesItemKeys(itemSourceLink.itemKey, keys))
+		.where(records.match(itemSourceLink.itemKey))
 		.orderBy(asc(itemSourceLink.itemKey), asc(itemSourceLink.sourceConnectionKey))
-		.prepare("record_sources").execute();
+		.prepare(records.name("record_sources")).execute();
 }
 
 type SourceLink = Awaited<ReturnType<typeof readSourceLinks>>[number];
