@@ -48,8 +48,9 @@ function pageText(pageNumber, items) {
 
 /** @param {string} text */
 function cleanExtractedText(text) {
+	// PostgreSQL rejects unpaired surrogates in JSON. In Unicode mode, \p{Cs} leaves valid pairs intact.
 	return text.replace(
-		/[\u0000�￾￿\u0001-\u0008\u000B-\u000C\u000E-\u001F]/gu,
+		/[\p{Cs}\u0000�￾￿\u0001-\u0008\u000B-\u000C\u000E-\u001F]/gu,
 		"",
 	);
 }
