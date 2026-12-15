@@ -7,11 +7,12 @@ import { createServer, type AddressInfo } from "node:net";
 import {
 	deleteLibrarySearch,
 	deriveLibrarySearchName,
+	parseSearchAdminUrl,
 	reconcileLibrarySearch,
 } from "@/lib/deployment/library-search";
 
 const ADMIN_PASSWORD = "integration-admin-password";
-let origin: string;
+let admin: ReturnType<typeof parseSearchAdminUrl>;
 let adminUrl: string;
 let ownedContainer: string | undefined;
 
@@ -32,14 +33,16 @@ beforeAll(async () => {
 		]);
 		adminUrl = `http://elastic:${ADMIN_PASSWORD}@127.0.0.1:${port}`;
 	}
-	const url = new URL(adminUrl);
-	origin = url.origin;
-	const password = decodeURIComponent(url.password);
-	// Ready once the cluster answers yellow in time and the security index answers a lookup (404, not 503).
+	admin = parseSearchAdminUrl(adminUrl);
 	await vi.waitFor(async () => {
-		const health = await as("elastic", password, "GET", "/_cluster/health?wait_for_status=yellow&timeout=1s");
+		const health = await adminRead("/_cluster/health?wait_for_status=yellow&timeout=1s");
 		expect(health.status === 200 && JSON.parse(health.body).timed_out === false).toBe(true);
-		expect((await as("elastic", password, "GET", "/_security/role/readiness_probe")).status).toBe(404);
+		// An empty cluster can be green and return 404 for a role before the security index starts.
+		// During its first allocation the same lookup returns 503.
+		const security = await adminRead("/_cluster/health/.security?wait_for_active_shards=1&wait_for_status=yellow&timeout=3s");
+		expect(security.status).toBe(200);
+		expect(JSON.parse(security.body).active_primary_shards).toBeGreaterThan(0);
+		expect((await adminRead("/_security/role/readiness_probe")).status).toBe(404);
 	}, { timeout: 120_000, interval: 1_000 });
 }, 150_000);
 
@@ -47,12 +50,19 @@ afterAll(() => {
 	if (ownedContainer) execFileSync("docker", ["rm", "--force", ownedContainer]);
 }, 60_000);
 
-/** One request to Elasticsearch as this login. */
-async function as(user: string, password: string, method: string, path: string, body?: unknown) {
-	const response = await fetch(`${origin}${path}`, {
+function adminRead(path: string) {
+	return request(admin.authorization, "GET", path);
+}
+
+function as(user: string, password: string, method: string, path: string, body?: unknown) {
+	return request(`Basic ${Buffer.from(`${user}:${password}`).toString("base64")}`, method, path, body);
+}
+
+async function request(authorization: string, method: string, path: string, body?: unknown) {
+	const response = await fetch(`${admin.origin}${path}`, {
 		method,
 		headers: {
-			authorization: `Basic ${Buffer.from(`${user}:${password}`).toString("base64")}`,
+			authorization,
 			"content-type": "application/json",
 		},
 		body: body === undefined ? undefined : JSON.stringify(body),
@@ -88,8 +98,7 @@ it("gives each library a login that reaches only its own indexes, and deletes it
 
 	expect(await deleteLibrarySearch({ adminUrl, libraryId: first.libraryId })).toEqual({ outcome: "deleted", deletedIndexes: [`${firstName}_1`] });
 	expect((await as(firstName, first.password, "GET", "/_security/_authenticate")).status).toBe(401);
-	const password = decodeURIComponent(new URL(adminUrl).password);
-	expect((await as("elastic", password, "GET", `/${firstName}_1`)).status).toBe(404);
+	expect((await adminRead(`/${firstName}_1`)).status).toBe(404);
 	expect(await deleteLibrarySearch({ adminUrl, libraryId: first.libraryId })).toEqual({ outcome: "absent", deletedIndexes: [] });
 	await deleteLibrarySearch({ adminUrl, libraryId: second.libraryId });
 }, 120_000);
