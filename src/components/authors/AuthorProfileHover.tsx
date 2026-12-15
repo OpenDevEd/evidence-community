@@ -13,10 +13,12 @@ import type { AuthorProfile } from "@/lib/authors/profiles";
 
 export function AuthorProfileHover({
 	profile,
+	placement,
 	details,
 	children,
 }: {
 	profile: AuthorProfile;
+	placement: "left" | "top-start";
 	/** Anything the page knows about this author that the profile does not. */
 	details?: ReactNode;
 	children: ReactElement;
@@ -32,7 +34,7 @@ export function AuthorProfileHover({
 			onOpenChange={setOpen}
 			delay={HOVER_CARD_DELAY}
 			closeDelay={HOVER_CARD_CLOSE_DELAY}
-			placement="left"
+			placement={placement}
 			offset={12}
 			disableAnimation={Boolean(reducedMotion)}
 			className="w-max min-w-64 max-w-[min(352px,calc(100vw-32px))] items-stretch overflow-hidden rounded-2xl border border-black/10 bg-card_light p-0 shadow-xl dark:border-white/10 dark:bg-card"

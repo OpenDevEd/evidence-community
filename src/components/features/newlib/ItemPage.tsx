@@ -100,6 +100,7 @@ import BrandIcon from "@/components/icons/BrandIcon";
 import { useAuthorProfiles } from "@/lib/authors/use-author-profiles";
 import { linkedId, type AuthorProfile } from "@/lib/authors/profiles";
 import { AuthorProfileHover } from "@/components/authors/AuthorProfileHover";
+import useBreakpoint from "@/hooks/useBreakpoint";
 import { creatorDisplayName } from "@/lib/creator-display-name";
 import { isOpenAlexWorkProvider } from "@/lib/source-providers";
 import { ItemTopics } from "@/components/topics/ItemTopics";
@@ -294,10 +295,12 @@ function AuthorAffiliation({
 function ItemAuthor({
 	author,
 	profile,
+	placement,
 	countryOf,
 }: {
 	author?: Author;
 	profile?: AuthorProfile;
+	placement: "left" | "top-start";
 	countryOf?: (institution: string) => string | undefined;
 }) {
 	const [referrer] = useQueryState("referrer");
@@ -373,6 +376,7 @@ function ItemAuthor({
 		return (
 			<AuthorProfileHover
 				profile={profile}
+				placement={placement}
 				// The profile says where the author works now. The record says
 				// where they worked when they wrote it.
 				details={
@@ -394,7 +398,7 @@ function ItemAuthor({
 			isDisabled={affiliationCount === 0}
 			key={author?.name}
 			className="rounded-2xl bg-card_light dark:bg-card"
-			placement="left"
+			placement={placement}
 			content={
 				<div className="py-2 px-1 min-w-author-popover">
 					{/* Author Header */}
@@ -442,6 +446,8 @@ function ItemAuthor({
 
 function ItemAuthors({ item }: { item: Item | undefined }) {
 	const { loading } = use(LoadingContext);
+	// Below the record's lg grid, the author row occupies the full width.
+	const placement = useBreakpoint("lg") ? "left" : "top-start";
 	const t = useTranslations("ui");
 	const authors = item?.creators as Author[] | undefined;
 	const { profiles } = useAuthorProfiles(authors);
@@ -459,12 +465,13 @@ function ItemAuthors({ item }: { item: Item | undefined }) {
 		<SidebarCard title={t("itemAuthorsTitle")} count={authors?.length}>
 			{loading
 				? Array.from({ length: 3 }).map((_, index) => (
-						<ItemAuthor key={index} author={undefined} />
+						<ItemAuthor key={index} author={undefined} placement={placement} />
 					))
 				: authors?.map((author: Author, index: number) => (
 						<ItemAuthor
 							key={index}
 							author={author}
+							placement={placement}
 							countryOf={countryOf}
 							profile={
 								linkedId(author)
