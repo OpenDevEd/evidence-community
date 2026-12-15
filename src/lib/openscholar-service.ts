@@ -132,6 +132,8 @@ const liveReportSchema = z.object({
 	authors: z.array(z.object({
 		name: z.string(),
 		orcid: z.string().nullable(),
+		openalexId: z.string().nullable().optional(),
+		organisation: z.boolean().optional(),
 		/** Where the author was for this work: OpenAlex's institution (I…) where it has one, its country, its ROR ID. An Openscholar older than these sends none. */
 		affiliations: z.array(z.object({ id: z.string().nullable(), name: z.string(), country: z.string(), ror: z.string().optional() })).max(50).default([]),
 	})).max(1_000),
@@ -141,6 +143,7 @@ const liveReportSchema = z.object({
 	series: z.string(),
 	pageUrl: z.string().url().max(2048),
 	pdfUrl: z.string().url().max(2048).nullable(),
+	pdfFilename: z.string().min(1).max(255).regex(/^[^/\\\r\n]+\.pdf$/u).optional(),
 	/**
 	 * Its supplements (#949): each a file kept on Openscholar, at an address that lasts, or a link to one elsewhere. A
 	 * file comes only while this community gets the report's files. An Openscholar older than these sends none.

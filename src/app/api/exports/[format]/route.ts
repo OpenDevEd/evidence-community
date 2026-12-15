@@ -1,3 +1,4 @@
+import { fileDisposition } from "@/lib/file-disposition";
 import { getLibraryConfig } from "@/config/library-config/server";
 import {
 	getLibraryExportContentType,
@@ -105,7 +106,7 @@ async function exportResponse(
 	);
 	headers.set(
 		"Content-Disposition",
-		`attachment; filename="${filename}"; filename*=UTF-8''${encodeURIComponent(filename)}`,
+		fileDisposition(filename, "attachment"),
 	);
 
 	const prepared = await prepareLibraryExport(config, selection, request);

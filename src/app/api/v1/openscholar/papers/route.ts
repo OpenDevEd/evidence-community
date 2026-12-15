@@ -5,7 +5,7 @@ import { fromError } from "zod-validation-error";
 
 import { actorSchema, addedPapersSettings, papersSchema, setAddedPapersSettings } from "@/lib/admin/added-papers-manage";
 import { listAddedPapers, previewPapers } from "@/lib/admin/added-papers-reads";
-import { addPapers } from "@/lib/admin/added-papers-service";
+import { addPapers, automaticReport } from "@/lib/admin/added-papers-service";
 import { AdminValidationError } from "@/lib/admin/errors";
 import { getNativeFileRuntime } from "@/lib/admin/file-runtime";
 import { answerOpenScholar, refusals } from "@/lib/openscholar/library-reads";
@@ -13,7 +13,15 @@ import { answerOpenScholar, refusals } from "@/lib/openscholar/library-reads";
 /** What adding these papers would find, saving nothing: the add dialog shows it before the person confirms. */
 const previewRequestSchema = z.object({ preview: z.literal(true), papers: papersSchema }).strict();
 
+const deliverySchema = z.object({ reportKey: z.string().regex(/^R[0-9]+$/u), doi: z.string().trim().toLowerCase().max(512).regex(/^10\.\d{4,9}\/\S+$/u) }).strict();
+
 const addPapersRequestSchema = z.object({ requestId: z.string().min(1).max(128), publish: z.boolean(), actor: actorSchema, papers: papersSchema }).strict();
+const submissionSchema = z.union([
+	deliverySchema.transform(automaticReport),
+	addPapersRequestSchema.transform(({ actor, ...input }) => ({
+		...input, actor: { userId: actor.clerkUserId, name: actor.name, email: actor.email, role: actor.role },
+	})),
+]);
 
 /** Pauses or resumes the source, or turns its PDFs on or off. */
 const settingsRequestSchema = z
@@ -63,12 +71,11 @@ export async function POST(request: Request) {
 
 /** Adds the papers the request names, as the person OpenScholar says sent them. */
 async function add(json: unknown, config: LibraryServerConfig) {
-	const body = addPapersRequestSchema.safeParse(json);
+	const body = submissionSchema.safeParse(json);
 	if (!body.success) return refusals.invalid(fromError(body.error).toString());
-	const { actor, ...input } = body.data;
 	const { db, storage } = await getNativeFileRuntime();
 	try {
-		return { body: await addPapers(db, storage, config, { ...input, actor: { userId: actor.clerkUserId, name: actor.name, email: actor.email, role: actor.role } }) };
+		return { body: await addPapers(db, storage, config, body.data) };
 	} catch (error) {
 		if (error instanceof AdminValidationError) return refusals.invalid(error.message);
 		throw error;

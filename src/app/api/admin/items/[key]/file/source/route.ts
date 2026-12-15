@@ -1,3 +1,4 @@
+import { fileDisposition } from "@/lib/file-disposition";
 import { NextResponse, type NextRequest } from "next/server";
 
 import { getNativeFileRuntime } from "@/lib/admin/file-runtime";
@@ -18,7 +19,7 @@ export async function GET(request: NextRequest, { params }: Context) {
 			headers: {
 				...ADMIN_RESPONSE_HEADERS,
 				"Content-Type": "application/pdf",
-				"Content-Disposition": `inline; filename*=UTF-8''${encodeURIComponent(filename)}`,
+				"Content-Disposition": fileDisposition(filename, "inline"),
 			},
 		});
 	} catch (error) {

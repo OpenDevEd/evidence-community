@@ -1,3 +1,4 @@
+import { fileDisposition } from "@/lib/file-disposition";
 import { NextResponse, type NextRequest } from "next/server";
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
@@ -32,7 +33,7 @@ export async function GET(
 			headers: {
 				...ADMIN_RESPONSE_HEADERS,
 				"Content-Type": "application/pdf",
-				"Content-Disposition": `inline; filename*=UTF-8''${encodeURIComponent(file.file.filename)}`,
+				"Content-Disposition": fileDisposition(file.file.filename, "inline"),
 				"X-Content-Type-Options": "nosniff",
 			},
 		});

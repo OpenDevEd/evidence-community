@@ -53,7 +53,16 @@ export async function suggestionsLeft(transaction: Database | DatabaseTransactio
 /** A paper by its OpenAlex work, its DOI, or a `link`: any address that names one (lib/paper-links.ts). */
 export type PaperReference = { openalexId?: string | null; doi?: string | null; link?: string | null };
 
+/** Only a service-to-service delivery can request this. Never trust an actor, title or file from the delivery. */
+export function automaticReport({ reportKey, doi }: { reportKey: string; doi: string }): AddPapersInput {
+	return {
+		reportKey, requestId: `openscholar-report:${reportKey}`, publish: true, papers: [{ doi }],
+		actor: { userId: "service:openscholar-reports", name: "Openscholar Reports", role: "editor" },
+	};
+}
+
 export type AddPapersInput = {
+	reportKey?: string;
 	/** OpenScholar's id for the request: sent again, it adds nothing twice. */
 	requestId: string;
 	/** Publish at once, which an owner or editor may; otherwise each paper waits in the review queue. */
@@ -163,6 +172,10 @@ function payloadOfWork(work: unknown) {
 	return parent!.metadata as Record<string, unknown>;
 }
 
+function matchesDelivery(report: OpenscholarReport | undefined, key: string, doi: string | null) {
+	return report?.key === key && report.doi.toLowerCase() === doi;
+}
+
 type Reference = { at: number; openalexId: string | null; doi: string | null };
 export type Results = Map<number, AddedPaperResult>;
 /** `again`: a paper waiting in the community, sent by another request, which submits it again if its review ended. */
@@ -172,12 +185,16 @@ type Made = { at: number; itemKey: string; foundBy: "openalex" | "doi"; again?: 
  * The papers that are Openscholar Reports, from Openscholar's own details, in one request (OpenDevEd/new-el#814): a
  * report is in neither OpenAlex nor the DOI lookup until its deposit is indexed. One withdrawn there isn't added.
  */
-async function findOnOpenscholar(refs: readonly Reference[], lookup: PaperLookup, results: Results) {
+async function findOnOpenscholar(refs: readonly Reference[], lookup: PaperLookup, results: Results, reportKey?: string) {
 	const dois = [...new Set(refs.flatMap((ref) => ref.doi ?? []))];
 	const reports = dois.length ? await lookup.reportsByDoi(dois) : new Map<string, OpenscholarReport>();
 	const found: Found[] = [];
 	for (const ref of refs) {
 		const report = ref.doi ? reports.get(ref.doi) : undefined;
+		if (reportKey && !matchesDelivery(report, reportKey, ref.doi)) {
+			results.set(ref.at, { at: ref.at, outcome: "not_found", message: "Openscholar did not return this report." });
+			continue;
+		}
 		if (!report) continue;
 		if (report.state === "withdrawn") results.set(ref.at, { at: ref.at, outcome: "not_found", message: "This report was withdrawn on Openscholar." });
 		else found.push({ at: ref.at, openalexId: null, doi: ref.doi, payload: validateNativeItemDraft(reportPayload(report), { allowIncompleteCreators: true }).payload, remoteVersion: report.version });
@@ -304,6 +321,16 @@ function assertRoom(created: number, left: number) {
 	if (created >= left) throw new AdminValidationError("This community takes no more suggested papers from you today. Try again tomorrow.");
 }
 
+/** Automatic delivery can resume only its own interrupted review. */
+function resumePending(waiting: typeof addedPaper.$inferSelect, at: number, input: AddPapersInput, made: Made[], results: Results) {
+	const again = !sentBy(waiting, input.requestId);
+	if (input.reportKey && (again || waiting.addedBy !== input.actor.userId)) {
+		results.set(at, { at, itemKey: waiting.itemKey, outcome: "queued", message: "Already awaiting editorial review." });
+		return;
+	}
+	made.push({ at, itemKey: waiting.itemKey, foundBy: waiting.openalexId ? "openalex" : "doi", again });
+}
+
 /**
  * Makes a record for each paper new to the community, in one transaction that takes turns with other requests, so a
  * repeated or concurrent request finds the papers the first one sent instead of racing its checks.
@@ -323,7 +350,7 @@ function createRecords(db: Database, found: readonly Found[], input: AddPapersIn
 			// another's, which sends it again. Either goes on from where its review stands.
 			const waiting = known.sent.find((row) => row.state === "pending" && ((paper.openalexId && row.openalexId === paper.openalexId) || (paper.doi && row.doi === paper.doi)));
 			if (waiting) {
-				made.push({ at: paper.at, itemKey: waiting.itemKey, foundBy: waiting.openalexId ? "openalex" : "doi", again: !sentBy(waiting, input.requestId) });
+				resumePending(waiting, paper.at, input, made, results);
 				continue;
 			}
 			const answer = knownPaper(paper, known, input.requestId);
@@ -359,7 +386,7 @@ async function sendRecords(db: Database, storage: EvidenceFileStorage, config: L
 
 /** The record's latest review, if it has one. */
 export async function latestReview(db: Database, itemKey: string) {
-	const [latest] = await db.select({ id: itemReview.id, revision: itemReview.revision, state: itemReview.state }).from(itemReview).where(eq(itemReview.itemKey, itemKey)).orderBy(desc(itemReview.submittedAt)).limit(1);
+	const [latest] = await db.select({ id: itemReview.id, revision: itemReview.revision, state: itemReview.state, submittedBy: itemReview.submittedBy }).from(itemReview).where(eq(itemReview.itemKey, itemKey)).orderBy(desc(itemReview.submittedAt)).limit(1);
 	return latest;
 }
 
@@ -378,6 +405,12 @@ const submitAgain = (db: Database, config: LibraryServerConfig, itemKey: string,
 		if (reviewedBefore) await noteResend(transaction, itemKey, input.requestId);
 	});
 
+// Delivery can resume only an untouched review submitted by the service. The paper's original
+// sender survives a return and a manual resubmission, so check the actual review before approval.
+function mayApprove(input: AddPapersInput, review: Pick<typeof itemReview.$inferSelect, "submittedBy" | "revision">) {
+	return input.publish && (!input.reportKey || (review.submittedBy === input.actor.userId && review.revision === 1));
+}
+
 /**
  * Sends one record on, and answers where it got to. A review returned or withdrawn stays so when its own request is
  * replayed; a new request submits the record again.
@@ -387,7 +420,7 @@ async function sendRecord(db: Database, storage: EvidenceFileStorage, config: Li
 	if (latest?.state === "published") return "added";
 	if (latest && latest.state !== "pending" && !again) return "returned";
 	const review = latest?.state === "pending" ? latest : await submitAgain(db, config, itemKey, latest !== undefined, input);
-	if (!input.publish) return "queued";
+	if (!mayApprove(input, review)) return "queued";
 	await approveItemReview(db, storage, { reviewId: review.id, expectedRevision: review.revision }, reviewerOf(input.actor), config);
 	return "added";
 }
@@ -433,7 +466,9 @@ export async function addPapers(
 	if (input.papers.length > ADD_PAPERS_MAX) throw new AdminValidationError(`Add no more than ${ADD_PAPERS_MAX} papers at once.`);
 	if (input.publish && reviewerOf(input.actor).role === "creator") throw new AdminValidationError("Only an Editor or Owner can publish papers.");
 	const results: Results = new Map();
-	const found = await lookUpPapers(input.papers, lookup, results);
+	const found = input.reportKey
+		? await findOnOpenscholar([{ at: 0, openalexId: null, doi: input.papers[0]!.doi! }], lookup, results, input.reportKey)
+		: await lookUpPapers(input.papers, lookup, results);
 	const made = await createRecords(db, found, input, results);
 	await sendRecords(db, storage, config, made, input, results);
 	// The source imports what was just published from OpenAlex at its next sweep; asked now, it starts right away.

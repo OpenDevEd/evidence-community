@@ -1,3 +1,4 @@
+import { fileDisposition } from "@/lib/file-disposition";
 import "server-only";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -71,7 +72,7 @@ export function citationDownloadResponse(
 			headers: {
 				"Cache-Control": "no-store",
 				"Content-Type": `${selection.format === "html" ? "text/html" : "text/plain"}; charset=utf-8`,
-				"Content-Disposition": `attachment; filename="${filename}"; filename*=UTF-8''${encodeURIComponent(filename)}`,
+				"Content-Disposition": fileDisposition(filename, "attachment"),
 				"X-Content-Type-Options": "nosniff",
 				"Content-Security-Policy":
 					"default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'",

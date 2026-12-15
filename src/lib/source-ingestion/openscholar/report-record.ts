@@ -38,7 +38,7 @@ export function reportSourceItems(report: LiveOpenscholarReport, recordKey: stri
 		file: { url: supplement.url, contentType: supplement.file?.type.trim() || null, filename: supplement.file?.name.trim() || null, linkMode: "linked_url" },
 	}));
 	if (!report.pdfUrl) return [record, ...supplements];
-	const filename = `${report.key}.pdf`;
+	const filename = report.pdfFilename ?? `${report.key}.pdf`;
 	return [
 		record,
 		...supplements,

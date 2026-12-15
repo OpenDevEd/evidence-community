@@ -159,7 +159,7 @@ async function joinKeptRecords(db: Executor, sourceConnectionKey: string, source
 }
 
 /** OpenAlex sources can share a work. Prefer its original identity to a later link found by DOI. */
-async function otherWorkLinks(db: Executor, sourceConnectionKey: string, unlinked: string[]) {
+export async function otherWorkLinks(db: Executor, sourceConnectionKey: string, unlinked: string[]) {
 	const byIdentity = await db
 		.select({ itemKey: itemIdentity.key, sourceRecordKey: itemIdentity.sourceRecordKey })
 		.from(itemIdentity)

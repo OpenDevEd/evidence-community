@@ -36,6 +36,8 @@ function withPublishedFile(
 	record: SourceItemUpsert,
 	file: NonNullable<SourceItemUpsert["file"]>,
 ): SourceItemUpsert {
+	// A corrected byline changes the download name even when the stored bytes are reusable.
+	if (record.raw.openscholarReport && record.file?.filename) file = { ...file, filename: record.file.filename };
 	const result = {
 		...record,
 		metadata: { ...record.metadata, url: file.url },

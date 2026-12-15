@@ -1,3 +1,4 @@
+import { fileDisposition } from "@/lib/file-disposition";
 import { NextRequest, NextResponse } from "next/server";
 import { getItemRaw } from "../../route";
 import { readPublicDownload } from "@/lib/public-item-files";
@@ -77,7 +78,7 @@ export async function GET(
 				status: 200,
 				headers: {
 					"Content-Type": "application/pdf",
-					"Content-Disposition": "inline;",
+					"Content-Disposition": attachment.filename ? fileDisposition(attachment.filename, "inline") : "inline;",
 					// The record's page is the one search engines list; the file would otherwise count as a duplicate of it.
 					Link: `<${buildSiteUrl(`/lib/${result.item.key}`, config.identity.baseUrl)}>; rel="canonical"`,
 					"Item-Key": itemKey,

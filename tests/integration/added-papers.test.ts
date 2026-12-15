@@ -16,7 +16,7 @@ import { institutionCountry } from "@/db/schema/tables/institutionCountry";
 import { itemFieldOverride } from "@/db/schema/topics";
 import { addedPapersSettings, removeAddedPaper, setAddedPapersSettings } from "@/lib/admin/added-papers-manage";
 import { listAddedPapers, previewPapers } from "@/lib/admin/added-papers-reads";
-import { addPapers, SUGGESTIONS_PER_PERSON_DAY, type PaperLookup } from "@/lib/admin/added-papers-service";
+import { addPapers, automaticReport, SUGGESTIONS_PER_PERSON_DAY, type PaperLookup } from "@/lib/admin/added-papers-service";
 import { previewImportRecords } from "@/lib/admin/item-import-service";
 import { getAdminReviewSnapshot } from "@/lib/admin/review-query";
 import { openAlexWorkOf } from "@/lib/admin/library-query-service";
@@ -674,9 +674,11 @@ it("adds an Openscholar Report from Openscholar alone, and its sync follows a co
 		expect(downloads()).toEqual(["https://openscholar.test/papers/R100001/report.pdf"]);
 
 		// A correction changes the record and keeps the PDF it holds, without downloading it again.
-		reports.set(doi, live("Shade trees and maize yields, corrected", "2026-11-11T09:00:00.000Z"));
+		const filename = "Banda - Shade trees and maize yields, corrected - 2026 - R100001.pdf";
+		reports.set(doi, { ...live("Shade trees and maize yields, corrected", "2026-11-11T09:00:00.000Z"), pdfFilename: filename } as LiveOpenscholarReport);
 		await sync(db, world.fetch, pdfs);
 		expect(await record(db, key)).toMatchObject({ title: "Shade trees and maize yields, corrected", deleted: 0 });
+		expect(await db.select({ title: item.title, filename: item.filename }).from(item).where(eq(item.parentItem, key))).toEqual([{ title: filename, filename }]);
 		expect(downloads()).toHaveLength(1);
 		expect(pdfs.publicFiles.size).toBe(2);
 
@@ -755,10 +757,10 @@ const liveReport = (doi: string, key: string): LiveOpenscholarReport => ({
 });
 
 /** A connected collection's source, writing a report as its own sync does. */
-async function collectionSource(db: Database, storage: MemoryFileStorage) {
+async function collectionSource(db: Database, storage: MemoryFileStorage, request?: typeof fetch) {
 	await db.insert(sourceConnection).values({ key: "openscholar-c1", provider: "openscholar", scopeKind: "collection", externalScopeKey: "c1", config: {} });
 	const context = async () => ({ database: db, sourceConnection: (await db.select().from(sourceConnection).where(eq(sourceConnection.key, "openscholar-c1")))[0]!, credentialResolver: async () => "test-key", heartbeat: async () => {} });
-	const options = { attachmentProcessor: createOpenAlexAttachmentProcessor({ database: db, storage, maxPdfBytes: 20 * 1024 * 1024 }) };
+	const options = { fetch: request, attachmentProcessor: createOpenAlexAttachmentProcessor({ database: db, storage, maxPdfBytes: 20 * 1024 * 1024 }) };
 	return {
 		hold: async (dois: string[], reports: ReadonlyMap<string, OpenscholarReport>) => syncDoiRecords(await context(), { dois, works: new Map(), reports }, options),
 		remove: () => db.update(sourceConnection).set({ status: "removed" }).where(eq(sourceConnection.key, "openscholar-c1")),
@@ -947,5 +949,200 @@ it("imports an Openscholar Report by its DOI from Openscholar's own details, and
 			{ state: "ready", method: "doi", source: live, title: "Shade trees and maize yields: Evidence from three seasons", year: 2026, creators: ["Chikondi Banda"], payload: { DOI: live, url: "https://openscholar.test/papers/R100001" } },
 			{ state: "unresolved", source: withdrawn, message: "This report was withdrawn on Openscholar." },
 		]);
+	});
+});
+
+it("accepts only the live report, retries idempotently, and links an author after publication", async () => {
+	await withIsolatedPublicationDatabase(async (db) => {
+		const storage = new MemoryFileStorage();
+		const doi = "10.53832/openscholar-r.r100038";
+		const reportKey = "R100038";
+		const report = { ...liveReport(doi, reportKey), pdfUrl: null, authors: [{ name: "Chikondi Banda", organisation: false, orcid: "0000-0002-1825-0097", openalexId: "A123", affiliations: [] }] };
+		const reports = new Map<string, OpenscholarReport>();
+		const world = services([work(99, "Other copy", doi)], {}, reports);
+		const send = () => addPapers(db, storage, config, automaticReport({ reportKey, doi }), world.lookup);
+		expect((await send()).results[0]?.outcome).toBe("not_found");
+		reports.set(doi, { ...report, key: "R100039" });
+		expect((await send()).results[0]?.outcome).toBe("not_found");
+		reports.set(doi, { state: "withdrawn", key: reportKey, version: report.version, doi });
+		expect((await send()).results[0]?.outcome).toBe("not_found");
+		reports.set(doi, report);
+		const [first] = (await send()).results;
+		expect(first).toMatchObject({ outcome: "added", itemKey: expect.any(String) });
+		expect((await send()).results[0]).toMatchObject({ outcome: "added", itemKey: first!.itemKey });
+		expect(await publicWithDoi(db, doi)).toEqual([first!.itemKey]);
+		const profile = vi.fn(() => Response.json({ meta: { count: 1 }, results: [{ id: "A123", display_name: "Chikondi Banda", orcid: report.authors[0]!.orcid }] }));
+		const request: typeof fetch = async (input, init) => new URL(String(input)).pathname === "/authors" ? profile() : world.fetch(input, init);
+		await sync(db, request);
+		expect((await record(db, first!.itemKey!))?.creators).toEqual([{ creatorType: "author", name: "Chikondi Banda", indexId: "A123" }]);
+		await sync(db, request);
+		expect(profile).toHaveBeenCalledTimes(1);
+		reports.set(doi, { ...report, version: "2026-11-11T08:00:00.000Z", authors: [{ ...report.authors[0]!, orcid: "0000-0001-5109-3700" }] });
+		await sync(db, request);
+		expect((await record(db, first!.itemKey!))?.creators).toEqual([{ creatorType: "author", name: "Chikondi Banda" }]);
+	});
+});
+
+it("leaves another editor's pending submission in review on automatic delivery", async () => {
+	await withIsolatedPublicationDatabase(async (db) => {
+		const storage = new MemoryFileStorage();
+		const doi = "10.53832/openscholar-r.r100039";
+		const reportKey = "R100039";
+		const { lookup } = services([], {}, new Map([[doi, liveReport(doi, reportKey)]]));
+		const { results } = await addPapers(db, storage, config, { requestId: "other", publish: false, actor: creator, papers: [{ doi }] }, lookup);
+		const delivery = await addPapers(db, storage, config, automaticReport({ reportKey, doi }), lookup);
+		expect(delivery.results[0]).toMatchObject({ itemKey: results[0]!.itemKey, outcome: "queued" });
+		expect(await publicWithDoi(db, doi)).toEqual([]);
+	});
+});
+
+it("uses a confirmed co-author's earlier publication to distinguish a namesake without an ORCID", async () => {
+	await withIsolatedPublicationDatabase(async (db) => {
+		const doi = "10.53832/openscholar-r.r100040";
+		const reportKey = "R100040";
+		const first = { name: "Chikondi Banda", organisation: false, orcid: "0000-0002-1825-0097", openalexId: "A123", affiliations: [] };
+		const other = { name: "James Chen", organisation: false, orcid: null, affiliations: [] };
+		const report = { ...liveReport(doi, reportKey), pdfUrl: null, authors: [first, other] };
+		const world = services([], {}, new Map([[doi, report]]));
+		const { results } = await addPapers(db, new MemoryFileStorage(), config, automaticReport({ reportKey, doi }), world.lookup);
+		const request: typeof fetch = async (input, init) => {
+			const url = new URL(String(input));
+			if (url.pathname === "/authors") {
+				const candidates = url.searchParams.has("filter") ? [{ id: first.openalexId, display_name: first.name, orcid: first.orcid }] : ["A333", "A444"].map((id) => ({ id, display_name: other.name }));
+				return Response.json({ meta: { count: candidates.length }, results: candidates });
+			}
+			if (url.searchParams.get("filter") === "authorships.author.id:A123") {
+				return Response.json({ meta: { count: 1, next_cursor: null }, results: [{ ...work(99), authorships: ["A123", "A444"].map((id) => ({ author: { id } })) }] });
+			}
+			return world.fetch(input, init);
+		};
+		await sync(db, request);
+		expect((await record(db, results[0]!.itemKey!))?.creators).toMatchObject([{ name: first.name, indexId: "A123" }, { name: other.name, indexId: "A444" }]);
+	});
+});
+
+it.each(["added papers", "joining collection"])("retains a pre-existing picker link even if an automatic match in %s agrees and then changes", async (source) => {
+	await withIsolatedPublicationDatabase(async (db) => {
+		const doi = "10.53832/openscholar-r.r100041";
+		const reportKey = "R100041";
+		const author = { name: "Chikondi Banda", organisation: false, orcid: "0000-0002-1825-0097", openalexId: "A123", affiliations: [] };
+		const report = { ...liveReport(doi, reportKey), pdfUrl: null, authors: [author] };
+		const reports = new Map<string, OpenscholarReport>([[doi, report]]);
+		const world = services([], {}, reports);
+		const { results } = await addPapers(db, new MemoryFileStorage(), config, automaticReport({ reportKey, doi }), world.lookup);
+		const key = results[0]!.itemKey!;
+		if (source === "joining collection") {
+			reports.set(doi, { ...liveReport(doi, reportKey), pdfUrl: null });
+			await sync(db, world.fetch);
+			reports.set(doi, report);
+		}
+		const byline = [{ creatorType: "author" as const, name: author.name, indexId: "A123" }];
+		await db.update(item).set({ creators: byline }).where(eq(item.key, key));
+		const request: typeof fetch = async (input, init) => new URL(String(input)).pathname === "/authors"
+			? Response.json({ meta: { count: 1 }, results: [{ id: "A123", display_name: author.name, orcid: author.orcid }] })
+			: world.fetch(input, init);
+		const collection = source === "joining collection" ? await collectionSource(db, new MemoryFileStorage(), request) : null;
+		const refresh = () => collection ? collection.hold([doi], reports) : sync(db, request);
+		await refresh();
+		reports.set(doi, { ...report, version: "2026-11-11T08:00:00.000Z", authors: [{ ...author, orcid: "0000-0001-5109-3700" }] });
+		await refresh();
+		expect(await publicWithDoi(db, doi)).toEqual([key]);
+		expect((await record(db, key))?.creators).toEqual(byline);
+	});
+});
+
+it("doesn't approve a manual resubmission of an interrupted automatic delivery", async () => {
+	await withIsolatedPublicationDatabase(async (db) => {
+		const doi = "10.53832/openscholar-r.r100042";
+		const reportKey = "R100042";
+		const storage = new MemoryFileStorage();
+		const { lookup } = services([], {}, new Map([[doi, liveReport(doi, reportKey)]]));
+		const delivery = automaticReport({ reportKey, doi });
+		const { results } = await addPapers(db, storage, config, { ...delivery, publish: false }, lookup);
+		const itemKey = results[0]!.itemKey!;
+		const [first] = await db.select().from(itemReview).where(eq(itemReview.itemKey, itemKey));
+		await resolveItemReview(db, { reviewId: first!.id, expectedRevision: first!.revision, action: "returned", note: "Check the abstract" }, editor);
+		await addPapers(db, storage, config, { requestId: "manual-resubmission", actor: creator, publish: false, papers: [{ doi }] }, lookup);
+		expect((await addPapers(db, storage, config, delivery, lookup)).results[0]?.outcome).toBe("queued");
+		const [pending] = await db.select().from(itemReview).where(eq(itemReview.state, "pending"));
+		expect(pending?.submittedBy).toBe(creator.userId);
+		expect(await publicWithDoi(db, doi)).toEqual([]);
+	});
+});
+
+it("retries missing evidence, keeps good links through outages and respects an editor unlinking a match", async () => {
+	await withIsolatedPublicationDatabase(async (db) => {
+		const doi = "10.53832/openscholar-r.r100043";
+		const reportKey = "R100043";
+		const author = { name: "Chikondi Banda", organisation: false, orcid: "0000-0002-1825-0097", openalexId: "A123", affiliations: [] };
+		const report = { ...liveReport(doi, reportKey), pdfUrl: null, authors: [author] };
+		const reports = new Map<string, OpenscholarReport>([[doi, report]]);
+		const world = services([], {}, reports);
+		const { results } = await addPapers(db, new MemoryFileStorage(), config, automaticReport({ reportKey, doi }), world.lookup);
+		const key = results[0]!.itemKey!;
+		const current = async () => (await record(db, key))?.creators?.[0]?.indexId;
+		let available = false;
+		let outage = false;
+		const profile = vi.fn(() => {
+			if (outage) return new Response(null, { status: 429 });
+			const rows = available ? [{ id: "A123", display_name: author.name, orcid: author.orcid }] : [];
+			return Response.json({ meta: { count: rows.length }, results: rows });
+		});
+		const request: typeof fetch = async (input, init) => new URL(String(input)).pathname === "/authors" ? profile() : world.fetch(input, init);
+		await sync(db, request);
+		available = true;
+		await sync(db, request);
+		expect(profile).toHaveBeenCalledTimes(1);
+		expect(await current()).toBeUndefined();
+		const now = Date.now();
+		const clock = vi.spyOn(Date, "now").mockReturnValue(now + 86_400_001);
+		try {
+			await sync(db, request);
+			expect(await current()).toBe("A123");
+			reports.set(doi, { ...report, version: "2026-11-12T08:00:00.000Z", title: "New title" });
+			outage = true;
+			await sync(db, request);
+			expect(await current()).toBe("A123");
+			expect((await record(db, key))?.title).toBe("New title");
+			outage = false;
+			await sync(db, request);
+			expect(profile).toHaveBeenCalledTimes(4);
+			await db.update(item).set({ creators: [{ creatorType: "author", name: author.name }] }).where(eq(item.key, key));
+			for (const day of [13, 14]) {
+				reports.set(doi, { ...report, version: `2026-11-${day}T08:00:00.000Z`, title: `Correction ${day}` });
+				await sync(db, request);
+				expect(await current()).toBeUndefined();
+			}
+		} finally {
+			clock.mockRestore();
+		}
+	});
+});
+
+it("corrects a shared report's automatic match after the collection that made it is removed", async () => {
+	await withIsolatedPublicationDatabase(async (db) => {
+		const storage = new MemoryFileStorage();
+		const doi = "10.53832/openscholar-r.r100044";
+		const reportKey = "R100044";
+		const original = { ...liveReport(doi, reportKey), pdfUrl: null };
+		const reports = new Map<string, OpenscholarReport>([[doi, original]]);
+		const world = services([], {}, reports);
+		const { results } = await addPapers(db, storage, config, automaticReport({ reportKey, doi }), world.lookup);
+		const key = results[0]!.itemKey!;
+		await sync(db, world.fetch, storage);
+		const author = { name: "Chikondi Banda", organisation: false, orcid: "0000-0002-1825-0097", openalexId: "A123", affiliations: [] };
+		const request: typeof fetch = async (input, init) => new URL(String(input)).pathname === "/authors"
+			? Response.json({ meta: { count: 1 }, results: [{ id: "A123", display_name: author.name, orcid: author.orcid }] })
+			: world.fetch(input, init);
+		const collection = await collectionSource(db, storage, request);
+		await collection.hold([doi], reports);
+		reports.set(doi, { ...original, version: "2026-11-11T08:00:00.000Z", authors: [author] });
+		await collection.hold([doi], reports);
+		expect((await record(db, key))?.creators?.[0]?.indexId).toBe("A123");
+		await sync(db, request, storage);
+		await collection.remove();
+		reports.set(doi, { ...original, version: "2026-11-12T08:00:00.000Z", authors: [{ ...author, orcid: "0000-0001-5109-3700" }] });
+		await sync(db, request, storage);
+		expect((await record(db, key))?.creators).toEqual([{ creatorType: "author", name: author.name }]);
 	});
 });
