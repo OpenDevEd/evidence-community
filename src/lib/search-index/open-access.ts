@@ -1,20 +1,35 @@
-import { and, eq, inArray, isNotNull, ne, not, sql } from "drizzle-orm";
+import { and, eq, isNotNull, sql } from "drizzle-orm";
 
 import type { Database, DatabaseTransaction } from "@/db/database-schema";
 import { itemSourceLink, sourceConnection, sourceSnapshot } from "@/db/schema/source";
 import { item } from "@/db/schema/tables/item";
 import { itemOpenAccessLookup } from "@/db/schema/tables/itemOpenAccessLookup";
 import { resolvePublicDoi } from "@/lib/publication/publication-identifier-summary";
-import { OPENALEX_WORK_PROVIDERS } from "@/lib/source-providers";
+import { currentWork } from "./item-sources";
 import { matchesItemKeys, prepareSingleRecord } from "@/db/record-queries";
 
-/** SQL that is true when a record has a copy of its OpenAlex work that still counts: its search still finds it. */
+const matchingLink = and(
+	eq(itemSourceLink.itemKey, sourceSnapshot.itemKey),
+	eq(itemSourceLink.sourceConnectionKey, sourceSnapshot.sourceConnectionKey),
+);
+const matchingWork = and(eq(sourceConnection.key, sourceSnapshot.sourceConnectionKey), currentWork);
+const workCopies = sql`${sourceSnapshot}
+	JOIN ${itemSourceLink} ON ${matchingLink}
+	JOIN ${sourceConnection} ON ${matchingWork}`;
+const accessFlag = sql`${sourceSnapshot.payload} #>> '{open_access,is_oa}'`;
+const knownAccess = sql`jsonb_typeof(${sourceSnapshot.payload} #> '{open_access,is_oa}') = 'boolean'`;
+// Overlapping searches each keep a copy. The newest OpenAlex version wins.
+const newestFirst = sql`${sourceSnapshot.remoteVersion} DESC NULLS LAST, ${sourceSnapshot.fetchedAt} DESC, ${sourceSnapshot.sourceConnectionKey}`;
+
+/** Whether a search still finds the work, even if OpenAlex hasn't said whether it is open. */
 export const hasCurrentOpenAlexWork = (itemKey: unknown) => sql`EXISTS (
-	SELECT 1 FROM "sourceSnapshot" s
-	JOIN "itemSourceLink" link ON link."itemKey" = s."itemKey" AND link."sourceConnectionKey" = s."sourceConnectionKey"
-	JOIN "sourceConnection" c ON c.key = s."sourceConnectionKey"
-	WHERE s."itemKey" = ${itemKey} AND NOT link."remoteDeleted" AND c.status <> 'removed'
-		AND c.provider IN (${sql.join(OPENALEX_WORK_PROVIDERS.map((provider) => sql`${provider}`), sql`, `)}))`;
+	SELECT 1 FROM ${workCopies} WHERE ${sourceSnapshot.itemKey} = ${itemKey})`;
+
+/** The same answer as the batch read, for a query that ranks records one at a time. */
+export const newestWorkAccess = (itemKey: unknown) => sql`
+	SELECT (${accessFlag})::boolean AS open FROM ${workCopies}
+	WHERE ${sourceSnapshot.itemKey} = ${itemKey} AND ${knownAccess}
+	ORDER BY ${newestFirst} LIMIT 1`;
 
 /**
  * Reads whether records are open access as readers see them: an editor's choice, else what OpenAlex says
@@ -22,12 +37,12 @@ export const hasCurrentOpenAlexWork = (itemKey: unknown) => sql`EXISTS (
  */
 export async function readOpenAccess(
 	database: Pick<Database | DatabaseTransaction, "select">,
-	input: readonly string[] | { records: readonly Pick<typeof item.$inferSelect, "key" | "openAccess">[] },
+	input: readonly string[] | { records: readonly Pick<typeof item.$inferSelect, "key" | "openAccess">[]; workKeys: readonly string[] },
 ): Promise<(key: string, doi: string | null) => boolean | null> {
 	const keys = "records" in input ? input.records.map(row => row.key) : input;
 	if (keys.length === 0) return () => null;
 	const [fromSources, choices] = await Promise.all([
-		readSourceOpenAccess(database, keys),
+		readSourceOpenAccess(database, keys, "records" in input ? input.workKeys : keys),
 		"records" in input ? input.records : database
 			.select({ key: item.key, openAccess: item.openAccess })
 			.from(item)
@@ -45,32 +60,18 @@ export async function readOpenAccess(
 async function readSourceOpenAccess(
 	database: Pick<Database | DatabaseTransaction, "select">,
 	keys: readonly string[],
+	workKeys: readonly string[] = keys,
 ): Promise<(key: string, doi?: string | null) => boolean | null> {
 	const [works, lookups] = await Promise.all([
-		prepareSingleRecord(keys, "record_access_works", database
+		workKeys.length === 0 ? [] : prepareSingleRecord(workKeys, "record_access_works", database
 			.select({
 				itemKey: sourceSnapshot.itemKey,
-				// Overlapping OpenAlex searches each keep a copy of the work: the latest OpenAlex version is current.
-				isOpenAccess: sql<boolean>`(array_agg((${sourceSnapshot.payload} #>> '{open_access,is_oa}')::boolean ORDER BY ${sourceSnapshot.remoteVersion} DESC NULLS LAST, ${sourceSnapshot.fetchedAt} DESC, ${sourceSnapshot.sourceConnectionKey}))[1]`,
+				isOpenAccess: sql<boolean>`(array_agg((${accessFlag})::boolean ORDER BY ${newestFirst}))[1]`,
 			})
 			.from(sourceSnapshot)
-			.innerJoin(
-				itemSourceLink,
-				and(
-					eq(itemSourceLink.itemKey, sourceSnapshot.itemKey),
-					eq(itemSourceLink.sourceConnectionKey, sourceSnapshot.sourceConnectionKey),
-				),
-			)
-			.innerJoin(sourceConnection, eq(sourceConnection.key, sourceSnapshot.sourceConnectionKey))
-			.where(
-				and(
-					matchesItemKeys(sourceSnapshot.itemKey, keys),
-					inArray(sourceConnection.provider, [...OPENALEX_WORK_PROVIDERS]),
-					not(itemSourceLink.remoteDeleted),
-					ne(sourceConnection.status, "removed"),
-					sql`jsonb_typeof(${sourceSnapshot.payload} #> '{open_access,is_oa}') = 'boolean'`,
-				),
-			)
+			.innerJoin(itemSourceLink, matchingLink)
+			.innerJoin(sourceConnection, matchingWork)
+			.where(and(matchesItemKeys(sourceSnapshot.itemKey, workKeys), knownAccess))
 			.groupBy(sourceSnapshot.itemKey)),
 		database
 			.select({ itemKey: itemOpenAccessLookup.itemKey, doi: itemOpenAccessLookup.doi, isOpenAccess: itemOpenAccessLookup.isOpenAccess })
