@@ -13,7 +13,10 @@ export function isUnrestoredRecord(detail: AdminItemDetail) {
 	return detail.state === "deleted" && !detail.draft;
 }
 
-/** Use an existing PDF, then an empty attachment, before creating another one. */
+/**
+ * Use an existing PDF, then an empty attachment, before creating another one. A supplement is never its record's PDF
+ * (attachment-visibility.ts `isVisiblePdfAttachment`), so the record's cover and Replace PDF leave it alone.
+ */
 export function documentAttachment(
 	detail: AdminItemDetail,
 	nativeOnly = false,
@@ -22,6 +25,7 @@ export function documentAttachment(
 	const available = detail.attachments.filter(
 		(attachment) =>
 			attachment.state !== "deleted" &&
+			!attachment.supplement &&
 			(!attachment.fileRemovalPending || nativeOnly) &&
 			(!nativeOnly || attachment.sourceConnectionKey === "native"),
 	);

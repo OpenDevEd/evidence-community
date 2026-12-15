@@ -50,6 +50,11 @@ it("publishes a staged Zotero PDF through a review, though writeback can't chang
 		// The review shows the staged PDF as it shows an uploaded one.
 		const snapshot = await getAdminReviewSnapshot(db, review.id, { topicsEnabled: false, config });
 		expect(snapshot.frozenAttachments.find((attachment) => attachment.key === ATTACHMENT)?.fileState).toBe("staged");
+		// The submitted version still knows what the attachment holds and whose publish tags reach it, which no draft carries.
+		expect(snapshot.frozenAttachments.find((attachment) => attachment.key === ATTACHMENT)).toMatchObject({
+			fileKind: { linkMode: "imported_url", contentType: "application/pdf" },
+			parentSourceConnectionKey: "zotero-review",
+		});
 
 		// The group's import updates the record after submission.
 		await db.update(item).set({ revision: 7, title: "Retitled in Zotero" }).where(eq(item.key, RECORD));

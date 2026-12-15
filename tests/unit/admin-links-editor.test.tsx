@@ -62,6 +62,8 @@ function detail(): AdminItemDetail {
 		sourceFileUrl: null,
 		sourcePdf: null,
 		sourcePdfChangePending: false,
+		fileKind: { linkMode: null, contentType: null },
+		parentSourceConnectionKey: null,
 		state: "published",
 		tags: [],
 		title: "Self",

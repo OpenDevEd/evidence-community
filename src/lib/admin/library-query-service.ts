@@ -154,6 +154,11 @@ function publishedSourceFileUrl(
 	return published?.contentType?.toLowerCase() === "application/pdf" && published.url ? published.url : null;
 }
 
+/** What an attachment holds now, from its row (types.ts `fileKind`): no row, as for one not yet published, holds nothing. */
+export function heldFile(row: { linkMode: string | null; contentType: string | null } | null | undefined): AdminItemDetail["fileKind"] {
+	return { linkMode: row?.linkMode ?? null, contentType: row?.contentType ?? null };
+}
+
 export function itemSummary(
 	published: typeof item.$inferSelect | null,
 	draft: typeof itemDraft.$inferSelect | null,
@@ -517,6 +522,8 @@ export async function getAdminItemDetail(
 				: null,
 		published: publishedItemJson(published),
 		publishedCollectionKeys: collectionKeys,
+		fileKind: heldFile(published),
+		parentSourceConnectionKey: parentPublished?.sourceConnectionKey ?? parentDraft?.sourceConnectionKey ?? null,
 		removalDoi: removalDoiOf(await db
 			.select({ environment: publicationTarget.environment })
 			.from(publicationTarget)

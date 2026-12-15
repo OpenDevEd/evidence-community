@@ -10,6 +10,7 @@ import {
 	isAddedPaper,
 	openAlexWorkOf,
 	draftJson,
+	heldFile,
 	itemSummary,
 	payloadLinkKeys,
 } from "./library-query-service";
@@ -126,6 +127,11 @@ async function readReviewSender(db: Database, review: { id: string; itemKey: str
 	};
 }
 
+/** The source a submitted record's parent comes from, among the review's records; null for the record itself. */
+function sourceOf(identities: readonly { key: string; sourceConnectionKey: string }[], parentItem: unknown) {
+	return identities.find(({ key }) => key === parentItem)?.sourceConnectionKey ?? null;
+}
+
 export async function getAdminReviewSnapshot(
 	db: Database,
 	reviewId: string,
@@ -208,6 +214,7 @@ export async function getAdminReviewSnapshot(
 					related: [],
 				};
 				const sourceFields = await readSourceFields(db, record.itemKey);
+				const current = publishedRevisions.find((published) => published.key === record.itemKey);
 				const detail: AdminItemDetail & { draft: NonNullable<AdminItemDetail["draft"]> } = {
 					...itemSummary(null, draft, null, null, payload),
 					sourceFields: sourceFields.filter(
@@ -218,10 +225,7 @@ export async function getAdminReviewSnapshot(
 					importChecks: null,
 					kind: identity.kind,
 					importMethod: identity.importMethod,
-					revision:
-						publishedRevisions.find(
-							(published) => published.key === record.itemKey,
-						)?.revision ?? 0,
+					revision: current?.revision ?? 0,
 					attachments: [],
 					collectionKeys: payloadStringList(payload, "collections"),
 					draft: draftJson(draft, payload),
@@ -254,6 +258,9 @@ export async function getAdminReviewSnapshot(
 						record.itemKey === review.itemKey ? null : "draft",
 					published: null,
 					publishedCollectionKeys: [],
+					// What it holds isn't part of a draft, so the snapshot reads it from the record as it is.
+					fileKind: heldFile(current),
+					parentSourceConnectionKey: sourceOf(identities, payload.parentItem),
 					publishedTags: [],
 					tags: payloadStringList(payload, "tags"),
 					writeback: {

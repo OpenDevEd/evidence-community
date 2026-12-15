@@ -3,7 +3,7 @@ import { prepareControl } from "@/lib/prepare-control";
 import { DocidFact } from "./DocidFact";
 import { docidOf } from "@/lib/docid";
 import { ordinaryItemTags } from "@/lib/item-display";
-import { canBeSupplement } from "@/lib/attachment-visibility";
+import { canBeSupplement, needsPublishTag } from "@/lib/attachment-visibility";
 import { hasTag, recordPublishTags } from "@/lib/tags";
 import { AdminItemDisplay, AttachmentDisplay } from "./AdminItemDisplay";
 import { PdfFileInput } from "./PdfFileInput";
@@ -126,6 +126,7 @@ import {
 } from "./admin-diff";
 import {
 	adminFieldDescriptors,
+	editedAttachment,
 	type AdminSchemaDefinition,
 	definitionFor,
 	humanizeAdminField,
@@ -1463,15 +1464,6 @@ function PublishedAttachmentFile({
 	);
 }
 
-/**
- * A note or an ordinary link, which readers see only when it carries one of its record's publish tags; read from
- * the payload being edited, so a draft that makes an attachment a link shows the link's rule.
- */
-function taggedForPublic(detail: AdminItemDetail, payload: Record<string, unknown>) {
-	if (detail.itemType === "Note") return true;
-	return payload.linkMode === "linked_url" && String(payload.contentType ?? "").toLowerCase() !== "application/pdf";
-}
-
 /** Uploads a PDF the library keeps. A Zotero PDF is Zotero's file: a new one is added there, never uploaded here. */
 function LibraryPdfUpload({ busy, detail, onUpload, readOnly }: {
 	busy: boolean;
@@ -1879,6 +1871,8 @@ export function AdminInspector({
 		(target) => target.isOrigin && isOpenAlexWorkProvider(target.provider),
 	);
 	const isAttachment = detail.itemType.toLowerCase() === "attachment";
+	// A note or an attachment as this version leaves it, which says how readers would get it.
+	const edited = editedAttachment(detail, payload);
 	const removalDoi = detail.removalDoi ?? "none";
 	// The DOCiD the record came with, as its Extra or address has it.
 	const recordDocid = docidOf({ extra: typeof payload.extra === "string" ? payload.extra : null, url: typeof payload.url === "string" ? payload.url : null });
@@ -2265,11 +2259,11 @@ export function AdminInspector({
 						)}
 						{detail.parentItem && (
 							<AttachmentDisplay
-								tags={Array.isArray(payload.tags) ? payload.tags.filter((tag): tag is string => typeof tag === "string") : []}
+								tags={edited.tags}
 								readOnly={readOnly}
 								onChange={(tags) => patchPayload({ tags })}
-								publishTags={taggedForPublic(detail, payload) ? recordPublishTags(libraryConfig.sourcePublishTags, detail.sourceConnectionKey) : undefined}
-								supplement={isAttachment && canBeSupplement({ linkMode: String(payload.linkMode ?? ""), contentType: String(payload.contentType ?? "") })}
+								publishTags={needsPublishTag(edited) ? recordPublishTags(libraryConfig.sourcePublishTags, detail.parentSourceConnectionKey) : undefined}
+								supplement={isAttachment && canBeSupplement(edited)}
 							/>
 						)}
 						{detail.parentItem && (
