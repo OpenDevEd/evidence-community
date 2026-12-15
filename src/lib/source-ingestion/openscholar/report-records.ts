@@ -22,6 +22,7 @@ import { inUnchangedSource, withdrawSourceRecords } from "../openalex/reconcilia
 import { writeChunks, type OpenAlexSourceOptions } from "../openalex/sync";
 import { writeSourceIngestionBatch } from "../transactional-writer";
 import { PDF_RECORD, SUPPLEMENT_RECORD, reportPdfRecordKey, reportSupplementRecordKey, reportSupplementsPrefix } from "./record-keys";
+import { reportLinks, type ReportLinks } from "./report-authors";
 import { reportSourceItems } from "./report-record";
 
 /** The source's configuration and cursor as this sync read them: a change it writes holds only while they stand. */
@@ -68,9 +69,14 @@ export async function keepReports(context: SourceAdapterContext, held: readonly 
 		for (let at = 0; at < live.length; at += REPORTS_PER_BATCH) {
 			const batch = live.slice(at, at + REPORTS_PER_BATCH);
 			const unpublished = await unpublishedParents(context, batch);
+			const links = await reportLinks(context, batch, options);
 			const items = batch.flatMap(({ recordKey, itemKey, report }) =>
 				reportSourceItems(report, recordKey, !itemKey || !unpublished.has(itemKey)),
 			).map((record) => itemUpsertSchema.parse(record));
+			for (const record of items) {
+				const checked = links.get(record.sourceRecordKey)?.current;
+				if (checked) record.raw.verifiedAuthors = checked;
+			}
 			// A report's PDF is hosted here; its supplements stay linked from Openscholar.
 			await mapWithConcurrency(items.flatMap((record, index) => (record.file && record.sourceRecordKey.startsWith(PDF_RECORD) ? [index] : [])), PDFS_AT_ONCE, async (index) => {
 				await context.heartbeat();
@@ -80,7 +86,7 @@ export async function keepReports(context: SourceAdapterContext, held: readonly 
 			// affiliations name go with it.
 			const chunks = writeChunks(items);
 			const facts = chunkValues(reportInstitutionFacts(batch.map(({ report }) => report)), MAX_INSTITUTION_FACTS);
-			for (let at = 0; at < Math.max(chunks.length, facts.length); at++) await writeReports(context, chunks[at] ?? [], facts[at] ?? []);
+			for (let at = 0; at < Math.max(chunks.length, facts.length); at++) await writeReports(context, links, chunks[at] ?? [], facts[at] ?? []);
 			placed ||= facts.length > 0;
 		}
 		const withdrawn = held.filter(({ report, itemKey }) => report.state === "withdrawn" && itemKey);
@@ -184,7 +190,7 @@ async function placeInstitutions(context: SourceAdapterContext, options: OpenAle
 /** Reports' PDFs downloaded at once: they all come from Openscholar. */
 const PDFS_AT_ONCE = 4;
 
-async function writeReports(context: SourceAdapterContext, items: readonly unknown[], institutionCountries: readonly unknown[] = []) {
+async function writeReports(context: SourceAdapterContext, links: Map<string, ReportLinks>, items: readonly unknown[], institutionCountries: readonly unknown[] = []) {
 	const { cursor } = asRead(context);
 	await writeSourceIngestionBatch(context.database, {
 		sourceConnectionKey: context.sourceConnection.key,
@@ -192,14 +198,14 @@ async function writeReports(context: SourceAdapterContext, items: readonly unkno
 		// The source's own cursor stays as it is: these records are outside its scan.
 		expectedCursor: cursor,
 		nextCursor: cursor,
-		// v2: affiliations and topics.
-		mappingProfileVersion: "openscholar-report-v2",
+		// v3: generated PDF names and verified profile links.
+		mappingProfileVersion: "openscholar-report-v3",
 		sourceSyncRunId: context.run?.id,
 		fetchedAt: new Date(),
 		items,
 		collections: [],
 		institutionCountries,
-	});
+	}, links);
 }
 
 async function withdrawReports(context: SourceAdapterContext, withdrawn: readonly HeldReport[]) {

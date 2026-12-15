@@ -77,7 +77,7 @@ export async function GET(
 				status: 200,
 				headers: {
 					"Content-Type": "application/pdf",
-					"Content-Disposition": "inline;",
+					"Content-Disposition": attachment.filename ? inlinePdf(attachment.filename) : "inline;",
 					// The record's page is the one search engines list; the file would otherwise count as a duplicate of it.
 					Link: `<${buildSiteUrl(`/lib/${result.item.key}`, config.identity.baseUrl)}>; rel="canonical"`,
 					"Item-Key": itemKey,
@@ -92,4 +92,10 @@ export async function GET(
 
 	// For non-PDF attachments or failed PDF modification, redirect to source
 	return NextResponse.redirect(attachment.url);
+}
+
+function inlinePdf(name: string) {
+	const safe = name.replace(/[^ -~]|["\\/%]/gu, "_");
+	const encoded = encodeURIComponent(name).replace(/['()*]/g, (char) => "%" + char.charCodeAt(0).toString(16));
+	return `inline; filename="${safe}"; filename*=UTF-8''${encoded}`;
 }

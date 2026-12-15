@@ -9,6 +9,7 @@ import { institutionCountry } from "@/db/schema/tables/institutionCountry";
 import { reindexAuthorsAt } from "@/lib/admin/institution-countries";
 import { institutionNameKey } from "@/config/library-config/institutions";
 import { LIBRARY_OWNED_PAYLOAD_FIELDS } from "@/lib/admin/item-fields";
+import { linkReportCreators, type ReportLinks } from "./openscholar/report-authors";
 import { preserveCreatorProfileLinks } from "@/lib/admin/creator-profile-links";
 import {
 	collectionIdentity,
@@ -949,7 +950,7 @@ async function assertAcyclicCollectionParents(
 	}
 }
 
-export async function writeSourceIngestionBatch(db: Database, input: unknown) {
+export async function writeSourceIngestionBatch(db: Database, input: unknown, reportLinks?: ReadonlyMap<string, ReportLinks>) {
 	const parsed = sourceIngestionBatchSchema.safeParse(input);
 	if (!parsed.success) {
 		throw new SourceIngestionValidationError(
@@ -1650,7 +1651,7 @@ export async function writeSourceIngestionBatch(db: Database, input: unknown) {
 						dirtyFields,
 						item: preserveProtectedFileFields(
 							maskDirtyItemFields(
-								{ ...normalized.item, creators: preserveCreatorProfileLinks(normalized.item.creators, existing?.creators, { sourceAffiliations: openAlexWorks }) },
+								{ ...normalized.item, creators: linkReportCreators(preserveCreatorProfileLinks(normalized.item.creators, existing?.creators, { sourceAffiliations: openAlexWorks }), reportLinks?.get(record.sourceRecordKey)) },
 								existing,
 								dirtyFields,
 							),

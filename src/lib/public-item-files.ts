@@ -45,7 +45,7 @@ export async function readPublicDownload(
 ) {
 	const [row] = await database.select({
 		key: item.key, ...filePolicy, tags: itemTags(item.key),
-		file: { ...fileFields, title: child.title },
+		file: { ...fileFields, title: child.title, filename: child.filename },
 	}).from(item)
 		.leftJoin(child, and(eq(child.parentItem, item.key), eq(child.key, attachmentKey)))
 		.where(and(eq(item.key, key), projectedParentVisibility(database, [])))
