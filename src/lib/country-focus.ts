@@ -1,6 +1,10 @@
 import { z } from "zod";
 import { COUNTRIES } from "@/constants/misc";
-import { COUNTRY_ALIASES, NOT_COUNTRY_PHRASES } from "@/constants/country-aliases";
+import {
+	COUNTRY_ALIASES,
+	isQualifiedCountryName,
+	NOT_COUNTRY_PHRASES,
+} from "@/constants/country-aliases";
 import { abstractPlainText } from "@/lib/abstract-text";
 import { escapePattern } from "@/lib/regexp";
 import { singleLine } from "@/lib/whitespace";
@@ -103,7 +107,7 @@ function countryAlternatives() {
 // starts earlier ("Papua New Guinea savannah"). Only country names are captured.
 const countryPattern = new RegExp(
 	`(?:^|[^\\p{L}\\p{N}])(?:${NOT_COUNTRY_PHRASES.join("|")}|(${countryAlternatives()}))(?=$|[^\\p{L}\\p{N}])`,
-	"giu",
+	"gu",
 );
 
 export function resolveCountryFocus({
@@ -121,11 +125,15 @@ export function resolveCountryFocus({
 	const codes = new Set<string>();
 	for (const value of [title, abstractNote]) {
 		if (!value) continue;
-		const text = normalizeCountryText(abstractPlainText(value));
+		// NFKD can introduce capitals after the initial lowercase step (e.g. ℬrazil → Brazil).
+		// Fold them here so the whole pattern can match literally. Picker search keeps its own casing.
+		const text = normalizeCountryText(abstractPlainText(value)).toLowerCase();
 		// Exhaust the pattern so exec resets its position before the next field or record.
 		let match;
 		while ((match = countryPattern.exec(text))) {
-			if (match[1]) codes.add(codesByTerm.get(match[1].toLowerCase())!);
+			const name = match[1];
+			if (!name || isQualifiedCountryName(text, name, countryPattern.lastIndex)) continue;
+			codes.add(codesByTerm.get(name)!);
 		}
 	}
 	return [...codes].sort();
