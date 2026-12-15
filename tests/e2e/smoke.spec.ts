@@ -805,27 +805,55 @@ for (const profileAvailable of [true, false]) {
 				// A newer name on Openscholar reaches readers only through a reviewed edit: the record keeps its own.
 				await expect(authors.getByText(profileName, { exact: true })).toHaveCount(0);
 				await expect(author.locator("img")).toHaveAttribute("src", "/favicon.ico");
-				await page.mouse.move(0, 0);
-				await author.hover();
+			}
+			// In the stacked layout the author spans the page, with no room for a card beside it.
+			const desktop = page.viewportSize()!;
+			await page.setViewportSize({ width: 840, height: 960 });
+			await page.mouse.move(0, 0);
+			await author.hover();
+			const card = page.getByRole("tooltip");
+			await expect(card).toBeInViewport({ ratio: 0.95 });
+			await expect.poll(async () => {
+				const [row, bubble] = await Promise.all([author.boundingBox(), card.boundingBox()]);
+				return row && bubble && Math.abs(row.x - bubble.x) < 4;
+			}, "The stacked card starts beside the author's avatar").toBe(true);
+			await page.mouse.move(0, 0);
+			await expect(card).toHaveCount(0);
+			await page.setViewportSize(desktop);
+			await author.hover();
+			await expect(card).toContainText(creator.institutions![0].display_name!);
+			await expect.poll(async () => {
+				const [row, bubble] = await Promise.all([author.boundingBox(), card.boundingBox()]);
+				if (!row || !bubble) return false;
+				const gap = row.x - (bubble.x + bubble.width);
+				return gap >= 0 && gap < 20 && bubble.y < row.y + row.height && row.y < bubble.y + bubble.height;
+			}, "The desktop card opens immediately to the left of the author").toBe(true);
+			// Only the author should trigger the card. A link inside it used to
+			// take over the anchor and move the card away from the author.
+			const cardId = await card.getAttribute("id");
+			await expect(author).toHaveAttribute("aria-describedby", cardId!);
+			await expect(card.locator(`[aria-describedby~="${cardId}"]`)).toHaveCount(0);
+			if (profileAvailable) {
 				await expect(page.getByRole("link", { name: "View Openscholar profile", exact: true })).toHaveAttribute("href", profileUrl);
 			}
 			if (expectedAuthorFilter) {
 				await author.click();
 				await expect(page).toHaveURL(url => url.pathname.endsWith("/lib") && url.searchParams.get("author") === name);
-				await expect(page.getByRole("link", { name: expectedSearchItemTitle })).toBeVisible();
+				const result = page.getByRole("link", { name: expectedSearchItemTitle, exact: true });
+				await expect(result).toBeVisible();
 				// The filter's chip, by its accessible name: the top authors in the sidebar list the same name as a button.
 				const authorChip = page.getByRole("button", { name: `Author ${name}`, exact: true });
 				await authorChip.click();
 				await expect(page).toHaveURL(url => !url.searchParams.has("author"));
 				await expect(authorChip).toHaveCount(0);
-				await page.getByRole("link", { name: expectedSearchItemTitle }).click();
+				await result.click();
 				await expect(page).toHaveURL(url => url.pathname.endsWith(`/lib/${expectedSearchItemKey}`));
 				await page.goBack();
 				await expect(page).toHaveURL(url => url.pathname.endsWith("/lib") && !url.searchParams.has("author"));
 				await expect(page.getByRole("heading", { name: expectedSearchItemTitle, exact: true })).toBeVisible();
 				await expect(authorChip).toHaveCount(0);
 				// A filter that ends while the list is hidden behind a record takes its chip with it.
-				await page.getByRole("link", { name: expectedSearchItemTitle }).click();
+				await result.click();
 				await author.click();
 				await expect(authorChip).toBeVisible();
 				await page.goBack();

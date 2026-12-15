@@ -125,9 +125,13 @@ export function Tooltip({
 			isDisabled={isDisabled}
 		>
 			<TooltipTriggerSlot openOnFocus={openOnFocus}>{children}</TooltipTriggerSlot>
-			<TooltipStateOverrides>
-				<TooltipOverlay {...overlay} isDisabled={isDisabled} />
-			</TooltipStateOverrides>
+			{/* Links and buttons inside a card must not register as its trigger
+			    and replace the anchor when they mount. */}
+			<FocusableContext value={null}>
+				<TooltipStateOverrides>
+					<TooltipOverlay {...overlay} isDisabled={isDisabled} />
+				</TooltipStateOverrides>
+			</FocusableContext>
 		</TooltipTrigger>
 	);
 }
