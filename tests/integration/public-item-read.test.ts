@@ -20,6 +20,7 @@ vi.mock("@/app/api/cache", async (importOriginal) => ({
 vi.mock("next/cache", () => ({ cacheLife: () => {}, cacheTag: () => {} }));
 vi.mock("@/i18n/server", () => ({ getRuntimeRequestLocale: async () => "en-GB" }));
 
+import { browsePageOf, readBrowsePage, readBrowseYear, readBrowseYears } from "@/lib/browse-records";
 import { getDatabaseForConfig } from "@/db";
 import { databaseFor } from "@/db/postgres";
 import { getLibraryConfig } from "@/config/library-config/server";
@@ -250,6 +251,52 @@ it("indexes an unfiled record from its PDF while the folder catalog is locked", 
 		} finally {
 			reader.release();
 			await client.query("ROLLBACK");
+		}
+	});
+});
+
+it("paginates public records by publication date, including unknown months and pages past the end", async () => {
+	await withIsolatedPublicationDatabase(async (database, client) => {
+		await seedPublicRecord(client);
+		const february = Array.from({ length: 497 }, (_, i) =>
+			"BRWS" + String(i).padStart(4, "0").replace(/\d/g, (digit) => "ABCDEFGHIJ"[Number(digit)]!),
+		);
+		const dates = new Map([
+			["BADMNTHA", "2018-00"], ["BADMNTHB", "2018-13"], ["TEXTMNTH", "May 2018"],
+			["MANYDATE", "(2019) 2018-02"], ["UNDATEDA", ""], ["SCREENED", "2018-03"],
+		]);
+		for (const key of february) dates.set(key, "2018-02");
+		await client.query(`
+			INSERT INTO "itemIdentity" ("key", "sourceConnectionKey", "sourceRecordKey")
+			SELECT id, 'native', id FROM unnest($1::text[]) AS id
+		`, [[...dates.keys()]]);
+		await client.query(`
+			INSERT INTO item ("key", "sourceConnectionKey", "sourceRecordKey", "itemType", title, date)
+			SELECT id, 'native', id, 'Report', id, date FROM unnest($1::text[], $2::text[]) AS records(id, date)
+		`, [[...dates.keys()], [...dates.values()]]);
+		await client.query("UPDATE item SET date = '2018-04' WHERE key = 'HIDDENNN'");
+		await screenOut(client, "SCREENED");
+		vi.mocked(getDatabaseForConfig).mockResolvedValue(database);
+		try {
+			expect(await readBrowseYears(config)).toEqual({
+				years: [{ year: 2019, records: 1 }, { year: 2018, records: 500 }], undated: 2,
+			});
+			const pastEnd = await readBrowsePage(config, null, browsePageOf("99999999999999999999"));
+			expect(pastEnd).toMatchObject({ cards: [], total: 2, pages: 1 });
+			expect(await readBrowseYear(config, 2018)).toMatchObject({ split: null });
+			await client.query("UPDATE item SET date = '2018-10' WHERE key = 'UNDATEDA'");
+			expect(await readBrowseYear(config, 2018)).toMatchObject({
+				newer: { href: "/browse/2019" }, older: null,
+				split: { months: [{ month: 10, records: 1 }, { month: 2, records: 497 }], unknown: 3 },
+			});
+			const second = await readBrowsePage(config, 2018, 2, 2);
+			expect(second).toMatchObject({ months: [10, 2], total: 497, pages: 5 });
+			expect(second.cards.map((card) => card.key)).toEqual(february.slice(100, 200));
+			const unknown = await readBrowsePage(config, 2018, 1, "unknown");
+			expect(unknown.cards.map((card) => card.key)).toEqual(["BADMNTHB", "BADMNTHA", "TEXTMNTH"]);
+			expect((await readBrowsePage(config, 2018, 1, 3)).total).toBe(0);
+		} finally {
+			vi.mocked(getDatabaseForConfig).mockReset();
 		}
 	});
 });
