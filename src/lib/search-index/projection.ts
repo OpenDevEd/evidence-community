@@ -2,10 +2,7 @@ import { resolveCountryFocus } from "@/lib/country-focus";
 import type { LibraryServerConfig } from "@/config/library-config/schema";
 import { sourceConnection } from "@opendeved/evidence-library-core";
 
-import {
-	isPublicTopLevelItem,
-	LIBRARY_OWNED_PAYLOAD_FIELDS,
-} from "@/lib/admin/item-fields";
+import { isPublicTopLevelItem } from "@/lib/admin/item-fields";
 import { and, asc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 
 import type { Database } from "@/db/database-schema";
@@ -27,12 +24,11 @@ import { itemMemberships, itemTags, readItemTags } from "@/lib/item-memberships"
 import { collectionBranchKeys } from "@/lib/collections";
 import { matchesItemKeys, recordRead } from "@/db/record-queries";
 import { itemReading } from "@/db/schema/readings";
-import { studyReadingOf } from "@/lib/readings/reading";
-import { SURE, UNCERTAIN } from "@/lib/readings/study-types";
-import { contentHashOf, readingText } from "@/lib/readings/reading-text";
-import type { StudyTypeKey } from "@/lib/readings/study-types";
+import { studyReadingColumns, studyReadingOf } from "@/lib/readings/reading";
+import { SURE, UNCERTAIN, type StudyReading } from "@/lib/readings/study-types";
 import { chunkValues } from "@/lib/chunk-values";
 import { sourceCitationMetrics } from "@/lib/links/citation-metrics";
+import { attachmentFields, recordFields } from "./document-fields";
 import { readOpenAccess } from "./open-access";
 import { readItemSources } from "./item-sources";
 import { getPublicItemLinksForKeys } from "@/lib/links/item-links";
@@ -86,13 +82,7 @@ type ItemRow = typeof item.$inferSelect;
 type RecordContent = "full" | "metadata";
 type SearchProjectionDatabase = Pick<Database | DatabaseTransaction, "select">;
 
-/**
- * A record's study type for its search document: an editor's correction, else its reading while that was made from the
- * text the record has now; none until either.
- */
-function readingFields(row: (Parameters<typeof studyReadingOf>[0] & { contentHash: string }) | undefined, record: ItemRow) {
-	const current = row?.contentHash === contentHashOf(readingText(record.title, record.abstractNote)) ? row : undefined;
-	const reading = studyReadingOf(current, record.studyType);
+function readingFields(reading: StudyReading | null) {
 	if (!reading) return {};
 	// The type as a library that shows uncertain types apart counts and filters it.
 	const studyTypeShown = reading.by === "ai" && reading.confidence < SURE ? UNCERTAIN : reading.type;
@@ -102,7 +92,6 @@ function readingFields(row: (Parameters<typeof studyReadingOf>[0] & { contentHas
 export function uniqueSorted(values: Iterable<string>) {
 	return [...new Set(values)].sort();
 }
-
 
 function collectionAncestry(
 	directKeys: readonly string[],
@@ -157,22 +146,6 @@ function projectedText(children: ItemRow[], filesHidden: boolean, content: Recor
 	return { fullTextPDFs };
 }
 
-function jsonValue(value: unknown): unknown {
-	if (value instanceof Date) return value.toISOString();
-	if (Array.isArray(value)) return value.map(jsonValue);
-	if (value && typeof value === "object") {
-		return Object.fromEntries(
-			Object.entries(value)
-				.filter(
-					([, child]) =>
-						child !== null && child !== undefined && child !== "",
-				)
-				.map(([key, child]) => [key, jsonValue(child)]),
-		);
-	}
-	return value;
-}
-
 function institutionNamesByItem(
 	rows: readonly { itemKey: string; institutionName: string }[],
 ) {
@@ -225,51 +198,6 @@ function readablePdf(hidden: boolean, children: readonly ItemRow[], tagsOf: (chi
 
 /** A record made here is open access by its licence and who may get its files; any other is looked up. */
 const openAccessFor = (parent: ItemRow, lookedUp: () => boolean | null | undefined) => ownOpenAccess(parent) ?? lookedUp();
-
-/** Keep the extracted text of attachments in the separate search field only. */
-export function cleanRow(row: ItemRow) {
-	const fields: [string, unknown][] = [];
-	for (const field of Object.keys(row) as (keyof ItemRow)[]) {
-		const value = row[field];
-		if (value == null || value === "" || LIBRARY_OWNED_PAYLOAD_FIELDS.has(field)) continue;
-		if (field === "fullTextPDF") continue;
-		fields.push([field, jsonValue(value)]);
-	}
-	return Object.fromEntries(fields);
-}
-
-const NON_METADATA_SEARCH_FIELDS = new Set([
-	"PDFCoverPageImage",
-	"citation",
-	"createdAt",
-	"deleted",
-	"deletedAt",
-	"fullTextPDF",
-	"key",
-	"revision",
-	"sourceConnectionKey",
-	"sourceRecordKey",
-	"updatedAt",
-]);
-
-function addSearchableValues(values: Set<string>, value: unknown) {
-	if (typeof value === "string") {
-		const text = value.trim();
-		if (text) values.add(text);
-	} else if (typeof value === "number" || typeof value === "boolean") {
-		values.add(String(value));
-	} else if (value && typeof value === "object") {
-		for (const child of Array.isArray(value) ? value : Object.values(value)) addSearchableValues(values, child);
-	}
-}
-
-export function metadataSearchValues(fields: ReturnType<typeof cleanRow>) {
-	const values = new Set<string>();
-	for (const [field, value] of Object.entries(fields)) {
-		if (!NON_METADATA_SEARCH_FIELDS.has(field)) addSearchableValues(values, value);
-	}
-	return [...values].sort();
-}
 
 function readCollectionRows(database: SearchProjectionDatabase) {
 	return database.select({
@@ -346,11 +274,7 @@ async function readProjectionRows(
 				institutions: recordInstitutions,
 			} }),
 			addedAt: communityAddedAt,
-			reading: {
-				screenedOut: itemReading.screenedOut, studyType: itemReading.studyType,
-				typeConfidence: itemReading.typeConfidence, typedBy: itemReading.typedBy,
-				input: itemReading.input, contentHash: itemReading.contentHash,
-			},
+			reading: { screenedOut: itemReading.screenedOut, ...studyReadingColumns },
 			provider: sourceConnection.provider,
 			sourceExternalScopeKey: sourceConnection.externalScopeKey,
 		})
@@ -512,9 +436,9 @@ async function buildSearchProjectionPlanForKeys(
 				citedBy: [],
 				related: [],
 			};
-			const fields = cleanRow(parent);
+			const { fields, metadataSearch } = recordFields(parent);
 			const attachments = parentChildren.map((child) => ({
-				...cleanRow(child),
+				...attachmentFields(child),
 				tags: uniqueSorted(tagsByItem.get(child.key) ?? []),
 			}));
 			const filesHidden = filesHiddenFor(parent);
@@ -566,7 +490,7 @@ async function buildSearchProjectionPlanForKeys(
 				licence: parent.licence,
 				// Who may get its files, which decides whether readers see them (`filesHiddenFor`) when it is read.
 				fileAccess: parent.fileAccess,
-				metadataSearch: metadataSearchValues(fields),
+				metadataSearch,
 				// A record made here is open access by its own licence and who may get its files; any other is looked up.
 				openAccess: openAccessFor(parent, () => openAccessOf(parent.key, doi)),
 				openalexId: sources.workOf(parent.key),
@@ -577,7 +501,7 @@ async function buildSearchProjectionPlanForKeys(
 				...(publicationIdentifiers ? { publicationIdentifiers } : {}),
 				revision: parent.revision,
 				// What kind of work it is, once read: filtered and counted by `studyType`, shown from `reading`.
-				...readingFields(reading ?? undefined, parent),
+				...readingFields(studyReadingOf(parent, reading)),
 				sourceConnectionKey: parent.sourceConnectionKey,
 				sourceExternalScopeKey,
 				sourceRecordKey: parent.sourceRecordKey,

@@ -11,7 +11,8 @@ import { mapOpenAlexWork } from "@/lib/source-ingestion/openalex/mapper";
 import { workIsOpenAccess } from "@/lib/source-ingestion/openalex/work";
 import type { ItemLinks } from "@/app/api/item/types";
 import type { item } from "@/db/schema/tables/item";
-import { cleanRow, creatorNames, type ItemSearchDocument, metadataSearchValues, uniqueSorted } from "./projection";
+import { attachmentFields, recordFields } from "./document-fields";
+import { creatorNames, type ItemSearchDocument, uniqueSorted } from "./projection";
 
 type ItemRow = typeof item.$inferSelect;
 type MappedRecord = ReturnType<typeof mapOpenAlexWork>["items"][number];
@@ -63,8 +64,8 @@ export function documentFromWork(work: unknown, options: IndexOnlyOptions): Item
 	const key = indexOnlyKey(id);
 	const { row: parent, tags } = rowOf(record, key, options, null);
 	const child = pdf ? rowOf(pdf, indexOnlyKey(id + ATTACHMENT_OFFSET), options, key).row : null;
-	const fields = cleanRow(parent);
-	const attachmentsData = child ? [{ ...cleanRow(child), tags: [] }] : [];
+	const { fields, metadataSearch } = recordFields(parent);
+	const attachmentsData = child ? [{ ...attachmentFields(child), tags: [] }] : [];
 	const metric = record.citationMetric;
 	const institutionNames = new Map<string, string>();
 	for (const creator of (parent.creators ?? []) as { institutions?: { display_name: string }[] }[]) {
@@ -99,7 +100,7 @@ export function documentFromWork(work: unknown, options: IndexOnlyOptions): Item
 		institution: [],
 		[INSTITUTION_FILTER_FIELD]: [...institutionNames.values()],
 		links: options.links,
-		metadataSearch: metadataSearchValues(fields),
+		metadataSearch,
 		openAccess: workIsOpenAccess(work),
 		topicAncestors: [],
 		topics: [],
