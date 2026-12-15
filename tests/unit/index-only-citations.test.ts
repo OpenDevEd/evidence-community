@@ -14,7 +14,7 @@ vi.mock("@/config/library-config/server", () => ({ getLibraryConfig: mocks.confi
 vi.mock("@/db", () => ({ getDatabaseForConfig: mocks.database }));
 vi.mock("@/lib/links/item-links", () => ({ getPublicItemLinks: mocks.links }));
 vi.mock("@/lib/links/citation-metrics", () => ({ getSourceCitationMetrics: mocks.metrics }));
-vi.mock("@/lib/attachment-visibility", () => ({ filterPublicAttachments: () => [] }));
+vi.mock("@/lib/public-attachments", () => ({ filterPublicAttachments: () => [] }));
 vi.mock("@/lib/search", () => ({
 	publicFields: () => ({}),
 	readSearchDocument: mocks.readSearchDocument,

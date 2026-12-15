@@ -1,5 +1,4 @@
-import { PLATFORM_AI_PROVIDERS } from "@/config/library-config/catalogs";
-import { modelIdSchema } from "@/config/library-config/primitives";
+import type { PLATFORM_AI_PROVIDERS } from "@/config/library-config/catalogs";
 
 export type AIProvider = (typeof PLATFORM_AI_PROVIDERS)[number];
 export type AIModelId = string;
@@ -8,9 +7,12 @@ export type AIModel = { name: string; company: string };
 /** Fixed by the starter-question generation contract, not a selectable catalog. */
 export const CONTRACT_STARTER_QUESTIONS_MODEL_ID = "openai/gpt-6-luna";
 
+export const MODEL_ID_MAX_LENGTH = 128;
+export const MODEL_ID_PATTERN = /^~?[A-Za-z0-9][A-Za-z0-9._:/-]*$/u;
+
+/** A configured model ID is already trimmed. The configuration schema also accepts padded input and trims it. */
 export function isAIModelId(value: unknown): value is AIModelId {
-	const parsed = modelIdSchema.safeParse(value);
-	return parsed.success && parsed.data === value;
+	return typeof value === "string" && value.length <= MODEL_ID_MAX_LENGTH && MODEL_ID_PATTERN.test(value);
 }
 
 const MODEL_COMPANIES: Record<string, string> = {

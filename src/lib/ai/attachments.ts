@@ -6,6 +6,7 @@ import { getCachedItem } from "@/app/api/cache";
 import type { Item } from "@/app/api/item/types";
 import { abstractPlainText } from "@/lib/abstract-text";
 import { isVisiblePdfAttachment } from "@/lib/attachment-visibility";
+import { publicationReference } from "@/lib/publication-reference";
 import { buildPdfDownloadPath, pdfFilename } from "./citations";
 import type { AIModelId, AIProvider } from "./models";
 import { openRouterCacheBreakpoint } from "./openrouter";
@@ -90,8 +91,7 @@ export async function loadPublicationMetadata(itemKey: string) {
 	if (!item) return null;
 
 	return {
-		key: item.key,
-		title: item.title || "Untitled publication",
+		...publicationReference(item),
 		metadata: publicationMetadata(item),
 	};
 }
@@ -152,8 +152,7 @@ function toPublication(
 	}
 
 	return {
-		key: item.key,
-		title: item.title || "Untitled publication",
+		...publicationReference(item),
 		metadata: publicationMetadata(item),
 		files,
 		unavailable,

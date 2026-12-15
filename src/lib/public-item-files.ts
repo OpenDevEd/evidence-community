@@ -1,7 +1,7 @@
 import type { LibraryServerConfig } from "@/config/library-config/schema";
 import type { Database } from "@/db/database-schema";
 import { item } from "@/db/schema/tables/item";
-import { filterPublicAttachments } from "@/lib/attachment-visibility";
+import { filterPublicAttachments } from "@/lib/public-attachments";
 import { itemTags } from "@/lib/item-memberships";
 import { projectedParentVisibility, publicItemVisibility } from "@/lib/public-item-visibility";
 import { publicRecordTagRules } from "@/lib/tags";

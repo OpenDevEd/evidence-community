@@ -22,7 +22,7 @@ import { publicFields, publicRecordFilters, searchPublicKeys, searchRecords } fr
 import { getCachedCollections } from "@/app/api/cache";
 import { normalizeLibrarySearchContext } from "@/lib/search-context";
 import { loadSearchParams } from "@/lib/searchParams";
-import { filterPublicAttachments } from "@/lib/attachment-visibility";
+import { filterPublicAttachments } from "@/lib/public-attachments";
 import { publicTagRules } from "@/lib/tags";
 import { normalizeDoi } from "@/lib/doi";
 import { openAlexItemKeys } from "@/lib/source-ingestion/openalex/references";

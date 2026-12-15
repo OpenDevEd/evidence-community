@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
-import { coveredPdf, filesHiddenFor, filterPublicAttachments, heldPdf, isListedAttachment, isSupplement, isVisiblePdfAttachment, itemPageAttachments, SUPPLEMENT_TAG } from "@/lib/attachment-visibility";
+import { coveredPdf, isListedAttachment, isSupplement, isVisiblePdfAttachment, itemPageAttachments, SUPPLEMENT_TAG } from "@/lib/attachment-visibility";
+import { filesHiddenFor, filterPublicAttachments, heldPdf } from "@/lib/public-attachments";
 
 const pdfLink = {
 	linkMode: "linked_url",

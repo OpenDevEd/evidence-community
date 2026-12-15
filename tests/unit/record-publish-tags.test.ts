@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { filterPublicAttachments } from "@/lib/attachment-visibility";
+import { filterPublicAttachments } from "@/lib/public-attachments";
 import { publicTagRules } from "@/lib/tags";
 
 const rules = publicTagRules({

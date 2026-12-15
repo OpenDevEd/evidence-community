@@ -10,7 +10,8 @@ import { createTextMessage, researchMessageParts, withLatestRequestContext } fro
 import { chatRequestOptions, type ChatRequest } from "@/lib/ai/chat-request";
 import { createResearchRequestContextSnapshot } from "@/lib/ai/request-context";
 import { useInlineChatLayout } from "@/context/InlineChatLayout";
-import { questionPublication, type AttachedItem } from "./AskAbout";
+import { publicationReference } from "@/lib/publication-reference";
+import type { AttachedItem } from "./AskAbout";
 
 type Conversation = Chat<ResearchUIMessage>;
 type Question = Omit<ChatRequest, "itemKey"> & { attached: AttachedItem | null };
@@ -35,7 +36,7 @@ export function useInlineChatHandle() {
 function questionDetails({ attached, searchContext, locale, mode, modelId }: Question) {
 	return {
 		context: createResearchRequestContextSnapshot({
-			currentPublication: questionPublication(attached),
+			currentPublication: attached ? publicationReference(attached) : undefined,
 			searchContext,
 		}),
 		options: chatRequestOptions({ itemKey: attached?.key, searchContext, locale, mode, modelId }),

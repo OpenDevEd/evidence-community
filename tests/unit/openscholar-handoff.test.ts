@@ -8,8 +8,7 @@ const openScholar = { convexSiteUrl: "https://os.example.org", libraryId: "lib12
 vi.mock("@/config/library-config/server", () => ({ getLibraryConfig: async () => ({ authentication: { openScholar }, features: { readerAccounts: false } }) }));
 
 import { POST } from "@/app/api/handoff/route";
-import { searchOf } from "@/lib/openscholar/handoff";
-import { loadSearchParams } from "@/lib/searchParams";
+import { loadSearchParams, searchOf } from "@/lib/searchParams";
 
 const handOff = (body: unknown) => POST(new NextRequest("https://library.example.org/api/handoff", { method: "POST", body: JSON.stringify(body) }));
 

@@ -45,7 +45,8 @@ import {
 import { getSearchEngine } from "./search-engines";
 import { INSTITUTION_FILTER_FIELD } from "@/config/library-config/institutions";
 import { CITATION_RECORD_COLUMNS } from "./citation-record-columns";
-import { filterPublicAttachments, heldPdf, itemPageAttachments } from "./attachment-visibility";
+import { itemPageAttachments } from "./attachment-visibility";
+import { filterPublicAttachments, heldPdf } from "./public-attachments";
 import { getDatabaseForConfig } from "@/db";
 import { readTopicTree, resolveTopicAncestry } from "./topics/catalog";
 import { creatorFullName } from "./search-index/projection";

@@ -9,7 +9,7 @@ import {
 import { PUBLIC_READ_CACHE_CONTROL } from "@/lib/http-cache";
 import { getLibraryConfig } from "@/config/library-config/server";
 import type { LibraryServerConfig } from "@/config/library-config/schema";
-import { filterPublicAttachments } from "@/lib/attachment-visibility";
+import { filterPublicAttachments } from "@/lib/public-attachments";
 import { isIndexOnly } from "@/lib/search-index/index-only";
 import { publicTagRules, visibleSearchRecord } from "@/lib/tags";
 import { publicFields, readSearchDocument, searchKeys } from "@/lib/search";

@@ -1,6 +1,9 @@
 import { z } from "zod";
 
 export const topicIdSchema = z.string().regex(/^T[1-9]\d*$/);
+/** Per publication, on import, in the editor and on delivery to Openscholar. */
+export const MAX_RECORD_TOPICS = 100;
+export const topicIdsSchema = z.array(topicIdSchema).max(MAX_RECORD_TOPICS);
 export const topicNodeIdSchema = z.string().regex(/^(?:T[1-9]\d*|(?:domains|fields|subfields)\/[1-9]\d*)$/);
 export const topicNodeSchema = z.object({
   id: topicNodeIdSchema, name: z.string().min(1).max(1000),
@@ -34,7 +37,7 @@ export const topicAssociationRequestSchema = z.object({
   ...envelope, idempotencyKey: z.string().min(1).max(200), itemKey: z.string().regex(/^[A-Z0-9]{8}$/),
   generation: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
   publishedRevision: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
-  state: z.enum(["published", "unpublished"]), topicIds: z.array(topicIdSchema).max(100),
+  state: z.enum(["published", "unpublished"]), topicIds: topicIdsSchema,
   openalexId: z.string().regex(/^W[1-9]\d*$/).nullable(), doi: z.string().max(2048).nullable(),
   metadata: z.object({title: z.string().max(10000), date: z.string().max(500).nullable(),
     itemType: z.string().max(100), creators: z.array(z.string().max(1000)).max(1000),

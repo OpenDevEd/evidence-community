@@ -31,10 +31,10 @@ import {
 	researchRequestContextText,
 	researchRequestContextsEqual,
 	type ResearchRequestContextSnapshot,
-	UNTITLED_PUBLICATION,
 } from "@/lib/ai/request-context";
 import { chatRequestSchema } from "@/lib/ai/schemas";
 import { trackAIUsage } from "@/lib/ai/telemetry";
+import { publicationReference } from "@/lib/publication-reference";
 import { getCachedItem } from "../../cache";
 import { getDatabaseForConfig } from "@/db";
 import type { LibrarySearchContext } from "@/lib/search-context";
@@ -87,7 +87,7 @@ async function currentPublication(itemKey?: string) {
 
 
 	return {
-		reference: {key: item.key, title: item.title || UNTITLED_PUBLICATION},
+		reference: publicationReference(item),
 		hasPdf: hasVisiblePdfAttachment(item),
 	};
 }
