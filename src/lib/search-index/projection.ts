@@ -23,7 +23,7 @@ import {
 	institutionNameKey,
 } from "@/config/library-config/institutions";
 import { itemToCollection } from "@/db/schema/tables/itemToCollection";
-import { readItemTags } from "@/lib/item-tags";
+import { readItemTags } from "@/lib/item-memberships";
 import { collectionBranchKeys } from "@/lib/collections";
 import { matchesItemKeys } from "@/db/record-queries";
 import { itemReading } from "@/db/schema/readings";

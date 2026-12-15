@@ -31,7 +31,7 @@ import { addedPaper, itemFilePublication } from "@/db/schema/source";
 import { item } from "@/db/schema/tables/item";
 import { publicationTarget } from "@/db/schema/publication";
 import { AdminValidationError } from "./errors";
-import { applyItemDraftPatch } from "./item-draft-patch";
+import { applyItemDraftPatch, draftNamesParent } from "./item-draft-patch";
 import {
 	saveItemDraftInTransaction,
 	publishItemDraftWithContext,
@@ -68,7 +68,7 @@ export async function reviewChildKeys(
 		db
 			.select({ key: itemDraft.itemKey })
 			.from(itemDraft)
-			.where(sql`${itemDraft.patch}->>'parentItem' = ${rootKey}`),
+			.where(draftNamesParent(rootKey)),
 	]);
 	return [...new Set([...published, ...drafts].map(({ key }) => key))].sort();
 }

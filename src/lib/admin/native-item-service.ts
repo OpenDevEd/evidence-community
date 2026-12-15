@@ -36,6 +36,8 @@ import {
 import { reserveItemIdentity } from "@/db/record-identity";
 import { collection } from "@/db/schema/tables/collection";
 import { item } from "@/db/schema/tables/item";
+import { itemMetadataColumns } from "@/db/item-columns";
+import { itemMemberships, itemWithMemberships } from "@/lib/item-memberships";
 import { matchesItemKeys, recordKeyArray } from "@/db/record-queries";
 import { itemFilePublication } from "@/db/schema/source";
 import { itemPublishingChoice, itemReview } from "@/db/schema/review";
@@ -60,6 +62,7 @@ import { ITEM_LINK_PAYLOAD_KINDS } from "./item-fields";
 import {
 	applyItemDraftPatch,
 	createItemDraftPatch,
+	draftNamesParent,
 	editableItemDatabaseFields,
 	materializeItemDraft,
 	publishedAdminItemPayload,
@@ -452,42 +455,41 @@ function publishedItemValues(
 	};
 }
 
+/** When the caller locked the row, use that version and read memberships after the lock. */
+export async function readPublishedItem(
+	executor: Executor,
+	itemKey: string,
+	published?: typeof item.$inferSelect | null,
+) {
+	if (published === null) return;
+	if (published === undefined) {
+		const [row] = await executor.select(itemWithMemberships).from(item).where(eq(item.key, itemKey));
+		return row;
+	}
+	const [memberships] = await executor.select(itemMemberships).from(item).where(eq(item.key, itemKey));
+	return { item: published, ...memberships };
+}
+
 export async function loadPublishedItemPayload(
 	executor: Executor,
 	itemKey: string,
 	published?: typeof item.$inferSelect | null,
 ) {
-	const [publishedRow, tagRows, collectionRows, filePublication, links] =
-		await Promise.all([
-			published === undefined
-				? executor
-						.select()
-						.from(item)
-						.where(eq(item.key, itemKey))
-						.limit(1)
-						.then((rows) => rows[0] ?? null)
-				: Promise.resolve(published),
-			executor
-				.select({ name: itemToTag.tagName })
-				.from(itemToTag)
-				.where(eq(itemToTag.itemKey, itemKey)),
-			executor
-				.select({ key: itemToCollection.collectionKey })
-				.from(itemToCollection)
-				.where(eq(itemToCollection.itemKey, itemKey)),
-			executor
-				.select({ itemKey: itemFilePublication.itemKey })
-				.from(itemFilePublication)
-				.where(eq(itemFilePublication.itemKey, itemKey))
-				.limit(1)
-				.then((rows) => rows[0] ?? null),
-			getManualLinkKeys(executor, itemKey),
-		]);
-	return publishedAdminItemPayload(publishedRow, {
-		collectionKeys: collectionRows.map(({ key }) => key),
+	const [record, filePublication, links] = await Promise.all([
+		readPublishedItem(executor, itemKey, published),
+		executor
+			.select({ itemKey: itemFilePublication.itemKey })
+			.from(itemFilePublication)
+			.where(eq(itemFilePublication.itemKey, itemKey))
+			.limit(1)
+			.then((rows) => rows[0] ?? null),
+		getManualLinkKeys(executor, itemKey),
+	]);
+	return publishedAdminItemPayload(record?.item, {
+		collectionKeys: record?.collectionKeys,
 		hasPublishedFile: Boolean(filePublication),
 		links,
-		tags: tagRows.map(({ name }) => name),
+		tags: record?.tags,
 	});
 }
 
@@ -677,7 +679,7 @@ async function openItemDraftInTransaction(
 	}
 
 	const [published] = await transaction
-		.select()
+		.select(itemMetadataColumns)
 		.from(item)
 		.where(eq(item.key, itemKey))
 		.for("update")
@@ -789,7 +791,7 @@ export async function saveItemDraftInTransaction(
 		throw new ItemDraftConflictError(itemKey);
 	}
 	const [published] = await transaction
-		.select()
+		.select(itemMetadataColumns)
 		.from(item)
 		.where(eq(item.key, itemKey))
 		.for("update")
@@ -1676,7 +1678,7 @@ async function lockItemWithDraftChildren(transaction: Transaction, itemKey: stri
 	const children = await transaction
 		.select({ key: itemDraft.itemKey })
 		.from(itemDraft)
-		.where(sql`${itemDraft.patch} ->> 'parentItem' = ${itemKey}`);
+		.where(draftNamesParent(itemKey));
 	await lockItemMutations(transaction, [itemKey, ...children.map(({ key }) => key)]);
 }
 
@@ -1692,7 +1694,7 @@ async function removeUnpublishedDraftChildren(transaction: Transaction, itemKey:
 		.select({ itemKey: itemDraft.itemKey, published: item.key })
 		.from(itemDraft)
 		.leftJoin(item, eq(item.key, itemDraft.itemKey))
-		.where(sql`${itemDraft.patch} ->> 'parentItem' = ${itemKey}`)
+		.where(draftNamesParent(itemKey))
 		.orderBy(itemDraft.itemKey);
 	// Taken with the record's own by lockItemWithDraftChildren; a child made since then is locked now.
 	await lockItemMutations(transaction, childDrafts.map((child) => child.itemKey));

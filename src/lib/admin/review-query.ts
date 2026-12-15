@@ -23,7 +23,7 @@ import { readStudyReading } from "@/lib/readings/reading";
 import { addedPaper, itemFilePublication } from "@/db/schema/source";
 import { readerAccount, readerUser } from "@/db/schema/tables/reader";
 import { OPENSCHOLAR_PROVIDER_ID } from "@/lib/readers/openscholar";
-import { projectSourcePdf } from "./source-file-choice";
+import { projectSourcePdf, sourcePdfColumns, type SourcePdfItem } from "./source-file-choice";
 
 function snapshotFileDraft(
 	file: (typeof itemReviewFile.$inferSelect)["file"] | undefined,
@@ -72,7 +72,7 @@ function heldSourcePdf(
 	itemKey: string,
 	review: Pick<typeof itemReview.$inferSelect, "id" | "snapshot" | "submittedAt">,
 	held: {
-		items: (typeof item.$inferSelect)[];
+		items: SourcePdfItem[];
 		config: Pick<LibraryServerConfig, "sources"> | null;
 	},
 ) {
@@ -158,7 +158,7 @@ export async function getAdminReviewSnapshot(
 			.from(itemReviewFile)
 			.where(eq(itemReviewFile.reviewId, review.id)),
 		db
-			.select()
+			.select({ ...sourcePdfColumns, revision: item.revision })
 			.from(item)
 			.where(
 				inArray(

@@ -39,7 +39,7 @@ import { reviewFileSchema, type ReviewFile } from "./review-contract";
 import { removeUnreferencedPrivateFiles } from "./file-retention";
 import type { EvidenceFileStorage } from "./file-storage";
 import { advanceOpenItemDraftBaseRevisions } from "./draft-revision";
-import { itemMetadataColumns } from "@/db/item-columns";
+import { fileDraftMetadataColumns, itemMetadataColumns } from "@/db/item-columns";
 import { emitRecordEvents, lockItemDrafts, lockItemsForEdit } from "./record-changes";
 import { isNativeOrOpenAlex } from "./native-item-service";
 import { coverContentType, processPdf } from "./pdf-processing";
@@ -443,7 +443,7 @@ export async function getNativeFileState(db: Database, itemKey: string) {
 	return db.transaction(
 		async (transaction) => {
 			const [draft] = await transaction
-				.select()
+				.select(fileDraftMetadataColumns)
 				.from(itemFileDraft)
 				.where(
 					and(

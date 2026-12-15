@@ -21,6 +21,21 @@ import { discardNativePdfDraft, stageNativePdfRemoval, undoNativePdfRemoval } fr
  */
 export type SourceFileChoiceRow = typeof itemSourceFileChoice.$inferSelect;
 
+/** File decisions and the review display need the source identity and metadata, without PDF text. */
+export const sourcePdfColumns = {
+	key: item.key,
+	sourceConnectionKey: item.sourceConnectionKey,
+	sourceRecordKey: item.sourceRecordKey,
+	itemType: item.itemType,
+	deleted: item.deleted,
+	contentType: item.contentType,
+	linkMode: item.linkMode,
+	filename: item.filename,
+	md5: item.md5,
+};
+
+export type SourcePdfItem = Pick<typeof item.$inferSelect, keyof typeof sourcePdfColumns>;
+
 /** An attachment whose PDF its source holds: Zotero stores the file, and its import publishes it or not. */
 function isSourcePdf(row: Pick<typeof item.$inferSelect, "itemType" | "deleted" | "contentType" | "linkMode" | "sourceConnectionKey"> | null | undefined) {
 	return Boolean(
@@ -42,7 +57,7 @@ export async function readSourceFileChoices(db: Database | DatabaseTransaction, 
 async function lockSourcePdf(transaction: DatabaseTransaction, itemKey: string) {
 	await lockItemMutations(transaction, [itemKey]);
 	const [row] = await transaction
-		.select({ item, provider: sourceConnection.provider, published: itemFilePublication.itemKey, choice: itemSourceFileChoice })
+		.select({ item: sourcePdfColumns, provider: sourceConnection.provider, published: itemFilePublication.itemKey, choice: itemSourceFileChoice })
 		.from(item)
 		.innerJoin(sourceConnection, eq(sourceConnection.key, item.sourceConnectionKey))
 		.leftJoin(itemFilePublication, eq(itemFilePublication.itemKey, item.key))
@@ -84,7 +99,7 @@ async function savePending(
 
 /** The PDF as Zotero holds it, read with the source's key. */
 export async function downloadSourcePdf(db: Database, config: LibraryServerConfig, itemKey: string) {
-	const [row] = await db.select().from(item).where(eq(item.key, itemKey)).limit(1);
+	const [row] = await db.select(sourcePdfColumns).from(item).where(eq(item.key, itemKey)).limit(1);
 	if (!isSourcePdf(row)) throw new AdminValidationError("This attachment has no Zotero PDF.");
 	const connection = await loadZoteroSourceConnection(db, row!.sourceConnectionKey);
 	const { client, prefix } = await createZoteroConnectionClient(connection, {
@@ -208,7 +223,7 @@ export async function markSourceFileChoicesApplied(db: Database, rows: readonly 
 /** Whether this attachment's PDF is its Zotero source's, for routes shared with the library's own files. */
 async function isSourcePdfItem(db: Database, itemKey: string) {
 	const [row] = await db
-		.select({ item, provider: sourceConnection.provider })
+		.select({ item: sourcePdfColumns, provider: sourceConnection.provider })
 		.from(item)
 		.innerJoin(sourceConnection, eq(sourceConnection.key, item.sourceConnectionKey))
 		.where(eq(item.key, itemKey))
@@ -223,7 +238,7 @@ function sourcePdfFileState(choice: SourceFileChoiceRow | undefined, hasPublicat
 }
 
 /** A staged Zotero PDF, shown like an uploaded one: its name, its size in Zotero, and its Zotero checksum. */
-function stagedSourcePdf(published: typeof item.$inferSelect, choice: SourceFileChoiceRow) {
+function stagedSourcePdf(published: SourcePdfItem, choice: SourceFileChoiceRow) {
 	const at = choice.updatedAt.toISOString();
 	return { actualSha256: null, actualSizeBytes: choice.sizeBytes, coverHeight: null, coverWidth: null, expectedSha256: published.md5 ?? "", expectedSizeBytes: choice.sizeBytes ?? 0, filename: published.filename ?? `${published.key}.pdf`, itemKey: published.key, pageCount: null, readyAt: at, updatedAt: at, uploadRevision: 0 };
 }
@@ -244,7 +259,7 @@ function zoteroSource(config: Pick<LibraryServerConfig, "sources">, sourceConnec
  * published; the reason; and the file to open, read from Zotero. Nothing for any other attachment.
  */
 export function projectSourcePdf(
-	published: typeof item.$inferSelect | null,
+	published: SourcePdfItem | null,
 	choice: SourceFileChoiceRow | undefined,
 	hasPublication: boolean,
 	config: Pick<LibraryServerConfig, "sources">,

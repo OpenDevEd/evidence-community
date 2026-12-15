@@ -30,8 +30,8 @@ import {
 import { tellAdminPages } from "./live";
 import { collection } from "@/db/schema/tables/collection";
 import { item } from "@/db/schema/tables/item";
-import { itemToCollection } from "@/db/schema/tables/itemToCollection";
-import { itemToTag } from "@/db/schema/tables/itemToTag";
+import { fileDraftMetadataColumns, itemMetadataColumns } from "@/db/item-columns";
+import { itemWithMemberships } from "@/lib/item-memberships";
 import { getLibraryConfig } from "@/config/library-config/server";
 import {
 	getIncomingLinks,
@@ -55,6 +55,7 @@ import {
 import { readOpenAccessFromSourcesFor } from "@/lib/search-index/open-access";
 import {
 	applyItemDraftPatch,
+	draftNamesParent,
 	publishedAdminItemPayload,
 } from "./item-draft-patch";
 import { effectiveItemParent } from "./item-draft-merge";
@@ -64,7 +65,7 @@ import {
 	filePublicationJson,
 	publishedItemJson,
 } from "./file-projection";
-import { ItemNotFoundError } from "./native-item-service";
+import { ItemNotFoundError, readPublishedItem } from "./native-item-service";
 import type {
 	AdminAttachment,
 	AdminCollection,
@@ -84,16 +85,6 @@ import type {
 function dateString(value: Date | string | null | undefined) {
 	if (!value) return "";
 	return value instanceof Date ? value.toISOString() : value;
-}
-
-function groupRowsByItemKey<T extends { itemKey: string }>(rows: T[]) {
-	const grouped = new Map<string, T[]>();
-	for (const row of rows) {
-		const group = grouped.get(row.itemKey);
-		if (group) group.push(row);
-		else grouped.set(row.itemKey, [row]);
-	}
-	return grouped;
 }
 
 export function draftJson(row: typeof itemDraft.$inferSelect, payload: Record<string, unknown>): AdminItemDraft;
@@ -193,15 +184,14 @@ export function itemSummary(
 async function getAdminAttachments(
 	db: Database,
 	parentItemKey: string,
+	filesHidden: boolean,
 	config: Pick<LibraryServerConfig, "sources">,
 ): Promise<AdminAttachment[]> {
-	const [publishedRows, [parent]] = await Promise.all([
-		db.select().from(item).where(eq(item.parentItem, parentItemKey)).orderBy(asc(item.dateAdded), asc(item.key)),
-		db.select({ licence: item.licence, fileAccess: item.fileAccess }).from(item).where(eq(item.key, parentItemKey)),
-	]);
-	const filesHidden = filesHiddenFor(parent);
-	const publishedKeys = publishedRows.map(({ key }) => key);
-	const draftParentCondition = sql`${itemDraft.patch} ->> 'parentItem' = ${parentItemKey}`;
+	const publishedRows = await db.select(itemWithMemberships)
+		.from(item).where(eq(item.parentItem, parentItemKey)).orderBy(asc(item.dateAdded), asc(item.key));
+	const publishedByKey = new Map(publishedRows.map(row => [row.item.key, row]));
+	const publishedKeys = [...publishedByKey.keys()];
+	const draftParentCondition = draftNamesParent(parentItemKey);
 	const draftRows = await db
 		.select()
 		.from(itemDraft)
@@ -214,39 +204,27 @@ async function getAdminAttachments(
 				: draftParentCondition,
 		)
 		.orderBy(asc(itemDraft.createdAt));
-	const keys = [
-		...new Set([
-			...publishedRows.map(({ key }) => key),
-			...draftRows.map(({ itemKey }) => itemKey),
-		]),
-	];
+	// A moved file's patch omits unchanged fields. Read its published row even
+	// though the file is still published under the original parent.
+	const incoming = draftRows.map(row => row.itemKey).filter(key => !publishedByKey.has(key));
+	const keys = [...publishedKeys, ...incoming];
 	if (keys.length === 0) return [];
 
-	const [fileDraftRows, filePublicationRows, tagRows, membershipRows, removalRows, choices] =
+	const [fileDraftRows, filePublicationRows, removalRows, choices, moved] =
 		await Promise.all([
 			db
-				.select()
+				.select(fileDraftMetadataColumns)
 				.from(itemFileDraft)
 				.where(inArray(itemFileDraft.itemKey, keys)),
 			db
 				.select()
 				.from(itemFilePublication)
 				.where(inArray(itemFilePublication.itemKey, keys)),
-			db
-				.select({ itemKey: itemToTag.itemKey, name: itemToTag.tagName })
-				.from(itemToTag)
-				.where(inArray(itemToTag.itemKey, keys)),
-			db
-				.select({
-					itemKey: itemToCollection.itemKey,
-					key: itemToCollection.collectionKey,
-				})
-				.from(itemToCollection)
-				.where(inArray(itemToCollection.itemKey, keys)),
 			db.select({ itemKey: itemFileRemoval.itemKey }).from(itemFileRemoval).where(inArray(itemFileRemoval.itemKey, keys)),
 			readSourceFileChoices(db, keys),
+			incoming.length ? db.select(itemWithMemberships).from(item).where(inArray(item.key, incoming)) : [],
 		]);
-	const publishedByKey = new Map(publishedRows.map((row) => [row.key, row]));
+	for (const row of moved) publishedByKey.set(row.item.key, row);
 	const draftByKey = new Map(draftRows.map((row) => [row.itemKey, row]));
 	const fileDraftByKey = new Map(
 		fileDraftRows.map((row) => [row.itemKey, row]),
@@ -254,19 +232,17 @@ async function getAdminAttachments(
 	const filePublicationByKey = new Map(
 		filePublicationRows.map((row) => [row.itemKey, row]),
 	);
-	const tagsByKey = groupRowsByItemKey(tagRows);
-	const collectionsByKey = groupRowsByItemKey(membershipRows);
 
 	return keys.flatMap((key) => {
-		const published = publishedByKey.get(key) ?? null;
+		const record = publishedByKey.get(key);
+		const published = record?.item ?? null;
 		const draft = draftByKey.get(key) ?? null;
 		const fileDraft = fileDraftByKey.get(key) ?? null;
 		const filePublication = filePublicationByKey.get(key) ?? null;
 		const basePayload = publishedAdminItemPayload(published, {
-			collectionKeys:
-				collectionsByKey.get(key)?.map(({ key }) => key) ?? [],
+			collectionKeys: record?.collectionKeys,
 			hasPublishedFile: Boolean(filePublication),
-			tags: tagsByKey.get(key)?.map(({ name }) => name) ?? [],
+			tags: record?.tags,
 		});
 		const effectivePayload = draft
 			? applyItemDraftPatch(basePayload, draft.patch)
@@ -400,14 +376,9 @@ export async function getAdminItemDetail(
 	itemKey: string,
 ): Promise<AdminItemDetail> {
 	const config = await getLibraryConfig();
-	const [published, draft, fileDraft, filePublication, writeback, identity, removal, sourceFields, importedTopics, importChecks] =
+	const [record, draft, fileDraft, filePublication, writeback, identity, removal, sourceFields, importedTopics, importChecks] =
 		await Promise.all([
-			db
-				.select()
-				.from(item)
-				.where(eq(item.key, itemKey))
-				.limit(1)
-				.then((rows) => rows[0] ?? null),
+			readPublishedItem(db, itemKey),
 			db
 				.select()
 				.from(itemDraft)
@@ -415,7 +386,7 @@ export async function getAdminItemDetail(
 				.limit(1)
 				.then((rows) => rows[0] ?? null),
 			db
-				.select()
+				.select(fileDraftMetadataColumns)
 				.from(itemFileDraft)
 				.where(eq(itemFileDraft.itemKey, itemKey))
 				.limit(1)
@@ -433,30 +404,18 @@ export async function getAdminItemDetail(
 			config.topics.enabled ? db.select({topicId: sourceTopicAssignment.topicId, score: sourceTopicAssignment.score, primary: sourceTopicAssignment.primary}).from(sourceTopicAssignment).where(eq(sourceTopicAssignment.itemKey, itemKey)) : Promise.resolve([]),
 			importChecksOf(db, itemKey),
 		]);
+	const { item: published = null, tags = [], collectionKeys = [] } = record ?? {};
 	if (!identity || (!published && !draft)) throw new ItemNotFoundError(itemKey);
 
-	const [tagRows, membershipRows, attachments, publishedLinkKeys] =
-		await Promise.all([
-			published
-				? db
-						.select({ name: itemToTag.tagName })
-						.from(itemToTag)
-						.where(eq(itemToTag.itemKey, itemKey))
-				: Promise.resolve([]),
-			published
-				? db
-						.select({ key: itemToCollection.collectionKey })
-						.from(itemToCollection)
-						.where(eq(itemToCollection.itemKey, itemKey))
-				: Promise.resolve([]),
-			getAdminAttachments(db, itemKey, config),
-			getManualLinkKeys(db, itemKey),
-		]);
+	const [attachments, publishedLinkKeys] = await Promise.all([
+		getAdminAttachments(db, itemKey, filesHiddenFor(published), config),
+		getManualLinkKeys(db, itemKey),
+	]);
 	const basePayload = publishedAdminItemPayload(published, {
-		collectionKeys: membershipRows.map(({ key }) => key),
+		collectionKeys,
 		hasPublishedFile: Boolean(filePublication),
 		links: publishedLinkKeys,
-		tags: tagRows.map(({ name }) => name),
+		tags,
 	});
 	const payload = draft
 		? applyItemDraftPatch(basePayload, draft.patch)
@@ -479,7 +438,7 @@ export async function getAdminItemDetail(
 	const [parentPublished, parentDraft] = parentItem
 		? await Promise.all([
 				db
-					.select()
+					.select(itemMetadataColumns)
 					.from(item)
 					.where(eq(item.key, parentItem))
 					.limit(1)
@@ -536,8 +495,7 @@ export async function getAdminItemDetail(
 				? summary.fileState
 				: attachmentFileState,
 		attachments,
-		collectionKeys:
-			draftCollections ?? membershipRows.map(({ key }) => key),
+		collectionKeys: draftCollections ?? collectionKeys,
 		draft: draftJson(draft, payload),
 		editable:
 			summary.sourceConnectionKey === NATIVE_SOURCE_CONNECTION_KEY ||
@@ -556,16 +514,16 @@ export async function getAdminItemDetail(
 				? itemState(parentPublished, parentDraft)
 				: null,
 		published: publishedItemJson(published),
-		publishedCollectionKeys: membershipRows.map(({ key }) => key),
+		publishedCollectionKeys: collectionKeys,
 		removalDoi: removalDoiOf(await db
 			.select({ environment: publicationTarget.environment })
 			.from(publicationTarget)
 			.where(and(eq(publicationTarget.itemKey, itemKey), isNotNull(publicationTarget.activatedAt), isNull(publicationTarget.deactivatedAt)))),
-		publishedTags: tagRows.map(({ name }) => name),
+		publishedTags: tags,
 		sourceFileUrl: publishedSourceFileUrl(published, filePublication, sourcePdf),
 		sourcePdf: sourcePdf?.sourcePdf ?? null,
 		sourcePdfChangePending,
-		tags: draftTags ?? tagRows.map(({ name }) => name),
+		tags: draftTags ?? tags,
 		writeback,
 	};
 }
