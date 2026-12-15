@@ -36,7 +36,7 @@ import { sourceCitationMetrics } from "@/lib/links/citation-metrics";
 import { readOpenAccess } from "./open-access";
 import { readItemSources } from "./item-sources";
 import { getPublicItemLinksForKeys } from "@/lib/links/item-links";
-import { filterPublicAttachments, filesHiddenFor, heldPdf, ownOpenAccess, shownFile } from "@/lib/attachment-visibility";
+import { filterPublicAttachments, filesHiddenFor, heldPdf, ownOpenAccess, shownFile } from "@/lib/public-attachments";
 import { hasAnyTag, publicRecordTagRules } from "@/lib/tags";
 import { isVisiblePdfAttachment } from "@/lib/attachment-visibility";
 import { PDF_PRESENCE_ATTRIBUTE, SOURCES_FIELD } from "@/lib/search-filter-constants";

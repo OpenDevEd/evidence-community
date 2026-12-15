@@ -1,6 +1,6 @@
 "use server";
 
-import { filterPublicAttachments, heldPdf } from "./attachment-visibility";
+import { filterPublicAttachments, heldPdf } from "./public-attachments";
 import { publicTagRules } from "./tags";
 
 import { Item, ItemGetResponse } from "@/app/api/item/types";

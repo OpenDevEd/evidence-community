@@ -4,7 +4,6 @@
 
 import { z } from "zod";
 
-import { listingParams, serializeSearchParams } from "@/lib/searchParams";
 import { SMART_SCREENING_FIELD_TYPES } from "@/types/ai";
 
 /** Most records a hand-off names one by one: OpenScholar's LIBRARY_SOURCE_RECORDS_MAX. */
@@ -31,9 +30,3 @@ export const handoffSchema = z.strictObject({
 });
 
 export type OpenScholarHandoff = z.infer<typeof handoffSchema>;
-
-/** The search these results are, as the search page writes it: its words, filters and order, without the page. */
-export function searchOf(params: Parameters<typeof listingParams>[0]) {
-	const { page: _page, after: _after, before: _before, ...search } = listingParams(params);
-	return serializeSearchParams(search).replace(/^\?/u, "");
-}

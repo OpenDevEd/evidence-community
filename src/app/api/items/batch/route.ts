@@ -4,7 +4,7 @@ import { LIST_ITEM_FIELDS, publicFields, searchKeys, toLightweightItem } from "@
 import { PUBLIC_READ_CACHE_CONTROL } from "@/lib/http-cache";
 import { getLibraryConfig } from "@/config/library-config/server";
 import type { LibraryServerConfig } from "@/config/library-config/schema";
-import { filterPublicAttachments } from "@/lib/attachment-visibility";
+import { filterPublicAttachments } from "@/lib/public-attachments";
 import { publicTagRules, type RecordVisibility, VISIBILITY_FIELDS, visibleSearchRecord } from "@/lib/tags";
 
 type View = "label" | "card" | "full";

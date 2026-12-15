@@ -9,7 +9,7 @@ import { itemFieldOverride, itemSourceValue, topicCatalogCache, sourceTopicAssig
 import { createNativeItemDraft, openItemDraft, saveItemDraft, publishItemDraft, unpublishNativeItem } from "@/lib/admin/native-item-service";
 import { readPublicItem } from "@/lib/search-index/projection";
 import { prepareSearchProjection, setSearchIndexRebuildPending } from "@/lib/search-index/bootstrap-state";
-import { readPublicTopicCatalog, resolveTopicNodes } from "@/lib/topics/catalog";
+import { readPublicTopicCatalog, readTopicTree, resolveTopicNodes } from "@/lib/topics/catalog";
 import { readSourceFields } from "@/lib/admin/source-fields";
 import { writeSourceIngestionBatch } from "@/lib/source-ingestion/transactional-writer";
 import { mapOpenAlexWork } from "@/lib/source-ingestion/openalex/mapper";
@@ -292,6 +292,20 @@ it("ignores invalid or removed topic URL IDs without relaxing topic assignment v
     const context = {database: db, config, fetch: request};
     expect((await resolveTopicNodes(["invalid", "T999999", "T12260"], context, {allowUnknown: true})).map(node => node.id)).toEqual(["T12260"]);
     await expect(resolveTopicNodes(["T999999"], context)).rejects.toMatchObject({status: 404});
+  });
+});
+
+it("opens an empty topic filter once and reuses the catalog address on later reads", async () => {
+  await withIsolatedPublicationDatabase(async database => {
+    const publicBaseUrl = "https://openscholar.example";
+    const fetch = vi.fn(async () => Response.json({
+      contractVersion: 1, revision: "r1", publicBaseUrl, nextCursor: null,
+      nodes: [{id: "domains/3", name: "Physical Sciences", level: "domain", path: ["Physical Sciences"], parent: null, childCount: 6}],
+    }));
+    const context = {database, config, fetch};
+    expect(await readTopicTree([], context)).toEqual({publicBaseUrl, nodes: []});
+    expect(await readTopicTree([], context)).toEqual({publicBaseUrl, nodes: []});
+    expect(fetch).toHaveBeenCalledTimes(1);
   });
 });
 

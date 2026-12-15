@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isAIModelId, MODEL_ID_MAX_LENGTH, MODEL_ID_PATTERN } from "../../lib/ai/models";
 
 const DISALLOWED_CONTROL_CHARACTERS =
 	/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/u;
@@ -410,8 +411,8 @@ export const modelIdSchema = z
 	.string()
 	.trim()
 	.min(1)
-	.max(128)
-	.regex(/^~?[A-Za-z0-9][A-Za-z0-9._:/-]*$/u, {
+	.max(MODEL_ID_MAX_LENGTH)
+	.regex(MODEL_ID_PATTERN, {
 		message: "Invalid model ID",
 	})
 	.refine(
@@ -425,13 +426,7 @@ export const modelIdSchema = z
 
 /** OpenRouter IDs include the model publisher; availability belongs to the library configuration. */
 export function isOpenRouterModelId(value: unknown): value is string {
-	const parsed = modelIdSchema.safeParse(value);
-	return (
-		parsed.success &&
-		parsed.data === value &&
-		value.includes("/") &&
-		!value.endsWith("/")
-	);
+	return isAIModelId(value) && value.includes("/") && !value.endsWith("/");
 }
 
 export function addDuplicateIssues<T>(

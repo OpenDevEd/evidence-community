@@ -6,7 +6,7 @@ import { publicParentVisibility } from "@/lib/public-item-visibility";
 import { and } from "drizzle-orm";
 import type { Database } from "@/db/database-schema";
 import { item } from "@/db/schema/tables/item";
-import { publicFrontPdf } from "@/lib/attachment-visibility";
+import { publicFrontPdf } from "@/lib/public-attachments";
 import { publicTagRules } from "@/lib/tags";
 
 type Reader = Pick<Database, "select">;

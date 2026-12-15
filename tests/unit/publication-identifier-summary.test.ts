@@ -1,4 +1,4 @@
-import { filterPublicAttachments } from "@/lib/attachment-visibility";
+import { filterPublicAttachments } from "@/lib/public-attachments";
 import { describe, expect, it } from "vitest";
 
 import { buildPublicationDisplay } from "@/lib/publication/publication-display-adapter";

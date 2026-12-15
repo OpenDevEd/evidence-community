@@ -104,3 +104,9 @@ export function resultParams(params: SearchParams) {
 export function listingParams(params: SearchParams) {
 	return { ...resultParams(params), sort: params.sort, page: params.page, after: params.after, before: params.before };
 }
+
+/** The search these results are, as the search page writes it: its words, filters and order, without the page. */
+export function searchOf(params: SearchParams) {
+	const { page: _page, after: _after, before: _before, ...search } = listingParams(params);
+	return serializeSearchParams(search).replace(/^\?/u, "");
+}

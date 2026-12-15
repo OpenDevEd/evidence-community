@@ -7,7 +7,7 @@ import {
 } from "@opendeved/evidence-library-core/zotero-schema";
 import { isCanonicalRecordKey } from "@opendeved/evidence-library-core";
 import { z } from "zod";
-import { topicIdSchema } from "@/lib/topics/contract";
+import { topicIdsSchema } from "@/lib/topics/contract";
 import { sourceResolutionsSchema } from "./source-field-contract";
 import { countryFocusSchema } from "@/lib/country-focus";
 import { INDEX_ID } from "@/lib/authors/profiles";
@@ -113,7 +113,12 @@ function creatorSchema(allowIncomplete: boolean) {
 }
 
 const payloadObjectSchema = z.record(z.string(), z.unknown());
-const stringOrStringsSchema = z.union([z.string(), z.array(z.string())]);
+const stringsSchema = z.array(z.string());
+const stringOrStringsSchema = z.union([z.string(), stringsSchema]);
+const studyTypeSchema = z.enum(STUDY_TYPE_KEYS).nullable();
+const openAccessSchema = z.boolean().nullable();
+const licenceSchema = recordLicenceSchema.nullable();
+const accessSchema = fileAccessSchema.nullable();
 const zoteroItemUriSchema = z
 	.string()
 	.regex(
@@ -244,7 +249,7 @@ function parseItemLinks(value: unknown): ValidatedItemLinks {
 
 function parseUniqueStrings(value: unknown, field: string, maxLength: number) {
 	if (value === undefined) return [];
-	const result = z.array(z.string()).safeParse(value);
+	const result = stringsSchema.safeParse(value);
 	if (!result.success) {
 		throw new NativeItemValidationError(
 			`Check the ${adminFieldLabel(field).toLowerCase()} and try again.`,
@@ -322,7 +327,7 @@ function countryFocusFields(value: unknown, source: boolean | undefined) {
 /** An editor corrects a record's study type, or leaves it to the reading with null. Source imports never send it. */
 function studyTypeFields(value: unknown, source: boolean | undefined) {
 	if (source || value === undefined) return {};
-	const result = z.enum(STUDY_TYPE_KEYS).nullable().safeParse(value);
+	const result = studyTypeSchema.safeParse(value);
 	if (!result.success) throw new NativeItemValidationError("Choose a study type.", { studyType: "Choose one of the study types, or leave it to the reading." });
 	return { studyType: result.data };
 }
@@ -330,7 +335,7 @@ function studyTypeFields(value: unknown, source: boolean | undefined) {
 /** An editor marks a record open or closed, or leaves it to OpenAlex with null. Source imports never send it. */
 function openAccessFields(value: unknown, source: boolean | undefined) {
 	if (source || value === undefined) return {};
-	const result = z.boolean().nullable().safeParse(value);
+	const result = openAccessSchema.safeParse(value);
 	if (!result.success) throw new NativeItemValidationError("Choose whether this item is open access.", { openAccess: "Choose open, closed or OpenAlex." });
 	return { openAccess: result.data };
 }
@@ -338,7 +343,7 @@ function openAccessFields(value: unknown, source: boolean | undefined) {
 /** A record's licence, or none with null. A licence outside Zenodo's list may be saved half written; its DOI waits for it. */
 function licenceFields(value: unknown, source: boolean | undefined) {
 	if (source || value === undefined) return {};
-	const result = recordLicenceSchema.nullable().safeParse(value);
+	const result = licenceSchema.safeParse(value);
 	if (!result.success) throw new NativeItemValidationError("Choose a licence.", { licence: "Choose one of Zenodo's licences, or give another licence's name and link." });
 	return { licence: result.data };
 }
@@ -346,14 +351,14 @@ function licenceFields(value: unknown, source: boolean | undefined) {
 /** Who may get the record's files, or the licence's own with null. Whether the licence allows it is said at publishing. */
 function fileAccessFields(value: unknown, source: boolean | undefined) {
 	if (source || value === undefined) return {};
-	const result = fileAccessSchema.nullable().safeParse(value);
+	const result = accessSchema.safeParse(value);
 	if (!result.success) throw new NativeItemValidationError("Choose who gets the file.", { fileAccess: "Choose who gets the file, and a day that exists for an embargo." });
 	return { fileAccess: result.data };
 }
 
 function topicFields(value: unknown) {
 	if (value === undefined) return {};
-	return { topics: [...new Set(z.array(topicIdSchema).max(100).parse(value))].sort() };
+	return { topics: [...new Set(topicIdsSchema.parse(value))].sort() };
 }
 
 /** Editors resolve source conflicts; source imports never send resolutions. */

@@ -15,7 +15,7 @@ import {
 	cleanupNativePdfRemoval,
 } from "./native-file-service";
 import { placeRecordFiles } from "./withdrawn-files";
-import { filesHiddenFor } from "@/lib/attachment-visibility";
+import { filesHiddenFor } from "@/lib/public-attachments";
 import type { EvidenceFileStorage } from "./file-storage";
 import { itemDraft, itemIdentity } from "@opendeved/evidence-library-core";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";

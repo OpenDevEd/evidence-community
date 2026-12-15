@@ -26,6 +26,9 @@ type CacheEntry = Pick<typeof topicCatalogCache.$inferInsert, "id" | "kind" | "p
 /** The catalog envelope that ID lookups answered from the cache repeat. */
 const CATALOG_META_ID = "catalog";
 const catalogMetaSchema = topicCatalogResponseSchema.pick({revision: true, publicBaseUrl: true});
+function catalogMeta({revision, publicBaseUrl}: z.output<typeof catalogMetaSchema>) {
+  return {revision, publicBaseUrl};
+}
 
 async function saveCache(context: TopicCatalogContext, entries: CacheEntry[]) {
   const fetchedAt = new Date();
@@ -46,7 +49,7 @@ export function parseTopicCatalogParams(params: URLSearchParams, libraryId: stri
 async function readTopicCatalog(request: Omit<z.input<typeof topicCatalogRequestSchema>, "contractVersion" | "libraryId">, context: TopicCatalogContext) {
   const body = topicCatalogRequestSchema.parse({...request, contractVersion: 1, libraryId: context.config.authentication.openScholar.libraryId});
   const response = topicCatalogResponseSchema.parse(await serviceRequest("/api/v1/evidence-libraries/topics/catalog", body, context));
-  await saveCache(context, [{id: CATALOG_META_ID, kind: "meta", payload: {revision: response.revision, publicBaseUrl: response.publicBaseUrl}},
+  await saveCache(context, [{id: CATALOG_META_ID, kind: "meta", payload: catalogMeta(response)},
     ...response.nodes.map(node => ({id: node.id, kind: "node", payload: node}))]);
   return response;
 }
@@ -61,7 +64,8 @@ export async function readPublicTopicCatalog(request: z.output<typeof topicCatal
 /** Stored with every catalog answer; a library whose lookups never reached OpenScholar asks for the top level once. */
 async function readCatalogMeta(context: TopicCatalogContext) {
   const [meta] = await context.database.select().from(topicCatalogCache).where(eq(topicCatalogCache.id, CATALOG_META_ID)).limit(1);
-  return catalogMetaSchema.parse(meta?.payload ?? await readTopicCatalog({parent: null}, context));
+  if (meta?.payload != null) return catalogMetaSchema.parse(meta.payload);
+  return catalogMeta(await readTopicCatalog({parent: null}, context));
 }
 
 /** Names and parents for the given topics, from the stored catalog; enough to draw a tree or chips without further requests. */

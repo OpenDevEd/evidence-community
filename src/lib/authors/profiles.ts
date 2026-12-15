@@ -52,10 +52,11 @@ const resolvedProfileSchema = authorProfileSchema.extend({
 	organisation: z.object({ place: z.string(), type: z.string() }).optional(),
 });
 
+const resolvedProfiles = z.object({ profiles: z.array(resolvedProfileSchema) });
+
 /** Profiles and index creators as `/api/author-profiles` sends them, each with its own address. */
 export const parseResolvedProfiles = (value: unknown): AuthorProfile[] =>
-	z.object({ profiles: z.array(resolvedProfileSchema) }).parse(value)
-		.profiles;
+	resolvedProfiles.parse(value).profiles;
 
 const authorCatalogSchema = z.object({
 	profiles: z.array(authorProfileSchema),

@@ -1,5 +1,5 @@
 import { removalDoiOf } from "./removal-doi";
-import { filesHiddenFor } from "@/lib/attachment-visibility";
+import { filesHiddenFor } from "@/lib/public-attachments";
 import { publicationTarget } from "@/db/schema/publication";
 import { readStudyReading } from "@/lib/readings/reading";
 import type { LibraryServerConfig } from "@/config/library-config/schema";

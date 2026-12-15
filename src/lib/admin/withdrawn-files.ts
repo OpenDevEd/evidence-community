@@ -2,7 +2,7 @@ import "server-only";
 
 import { alias } from "drizzle-orm/pg-core";
 import { and, eq, inArray, or, sql } from "drizzle-orm";
-import { filesHiddenFor } from "@/lib/attachment-visibility";
+import { filesHiddenFor } from "@/lib/public-attachments";
 import { utcDay } from "@/lib/licences";
 import type { Database } from "@/db";
 import { item } from "@/db/schema/tables/item";
