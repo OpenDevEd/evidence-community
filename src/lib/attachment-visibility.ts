@@ -56,10 +56,11 @@ export const hasSupplementTag = (tags: readonly string[] | null | undefined) =>
 /**
  * A supplement of its record, listed under the record's own files once readers can get it: a file the community has
  * published, or a link. A stored file's name alone is no file: the community publishes only PDFs (a source's other
- * files stay with it), and a PDF only once it is published.
+ * files stay with it), and a PDF only once it is published. The admin preview gives a staged file this site's own
+ * path (item-preview.ts), so the preview groups it as its record will be once published.
  */
 export function isSupplement(attachment: AttachmentVisibilityFields) {
-	return hasSupplementTag(attachment.tags) && /^https?:\/\//u.test(attachment.url ?? "");
+	return hasSupplementTag(attachment.tags) && /^(?:https?:\/\/|\/(?!\/))/u.test(attachment.url ?? "");
 }
 
 /**
