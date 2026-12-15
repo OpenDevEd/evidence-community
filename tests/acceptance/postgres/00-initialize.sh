@@ -2,16 +2,16 @@
 
 set -eu
 
-for database in amber indigo; do
-	createdb --username "$POSTGRES_USER" "$database"
-	for migration in /migrations/*.sql; do
-		psql \
-			--set ON_ERROR_STOP=1 \
-			--username "$POSTGRES_USER" \
-			--dbname "$database" \
-			--file "$migration"
-	done
+# Keep each migration's file name and line numbers in errors, in one psql session.
+set --
+for migration in /migrations/*.sql; do
+	set -- "$@" --file "$migration"
 done
+
+# Copy the migrated database before either library gets its own records.
+createdb --username "$POSTGRES_USER" amber
+psql --set ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname amber "$@"
+createdb --username "$POSTGRES_USER" --template amber indigo
 
 psql --set ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname amber <<'SQL'
 UPDATE "status"
