@@ -1,7 +1,7 @@
 import { getTranslations } from "next-intl/server";
 import { Suspense } from "react";
 import { Metadata } from "next";
-import { getCachedItemSmall } from "@/app/api/cache";
+import { displayRecord, getCachedItemSmall } from "@/app/api/cache";
 import { Item } from "@/app/api/item/types";
 import { getLibraryConfig } from "@/config/library-config/server";
 import CitationPageClient from "./CitationPageClient";
@@ -41,7 +41,7 @@ export async function generateMetadata(props: {
 
 async function ServerComponent(props: { params: Promise<{ key: string }> }) {
 	const params = await props.params;
-	const data = await getCachedItemSmall(params.key);
+	const data = displayRecord(await getCachedItemSmall(params.key));
 	
 	if (!data || !data.item) {
 		return notFound();
