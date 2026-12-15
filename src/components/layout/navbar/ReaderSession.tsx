@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, Fragment, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import { useSWRConfig } from "swr";
 
@@ -10,14 +10,26 @@ import { useLibraryConfig, useLibraryFeature } from "@/context/LibraryConfigProv
 import { getPathname } from "@/i18n/routing";
 import { libraryStartPath } from "@/config/library-config/features";
 import { normalizePathname } from "@/lib/path";
+import { readerKeys } from "@/lib/readers/collection-pages";
 import { readerAuthClient } from "@/lib/readers/client";
+import { readerIdentity, type Reader } from "@/lib/readers/identity";
 import { parseJoinStanding, type JoinStanding } from "@/lib/readers/join";
 import { askAgain, followStep, HEADER_SLIDE_MS, keepOutcome, kept, markSignedOut, QUIET_SIGN_IN_END, readCookie, SEEN_KEY, SIGNING_IN_KEY, takeSignedOut, TRIES_KEY, triesFor } from "@/lib/readers/session-follow";
 
-/** Who is signed in, as other readers may see them: never their email. */
-export type Reader = { id: string; name: string; image: string | null };
+const CurrentReader = createContext<Reader | null>(null);
 
-const ServerReader = createContext<Reader | null>(null);
+/** An admin can sign in even where reader accounts are off, but has no reader controls there. */
+export function useReaderAccount() {
+	const reader = useContext(CurrentReader);
+	return useLibraryFeature("readerAccounts") ? reader : null;
+}
+
+/** Mount these controls only for their reader. Changing accounts closes their pickers and drops pending button state. */
+export function ReaderControls({ children }: { children: ReactNode }) {
+	const reader = useReaderAccount();
+	return reader ? <Fragment key={reader.id}>{children}</Fragment> : null;
+}
+
 /** Whether the reader has a role here above viewer, where they stand with joining, and a way to ask again. */
 const ReaderAdmin = createContext<{ admin: boolean; join: JoinStanding; refresh: () => void }>({ admin: false, join: "open", refresh: () => {} });
 
@@ -34,11 +46,13 @@ function useReaderHere(reader: Reader | null) {
 	const session = readerAuthClient.useSession();
 	const [readHere, setReadHere] = useState(false);
 	if (!session.isPending && !readHere) setReadHere(true);
-	const servedReader = readHere ? null : reader;
+	const user = session.isPending ? (readHere ? null : reader) : session.data?.user;
+	// A session refresh can replace the user object without changing any of the fields the page shows.
+	const { id, name, image } = user ?? {};
+	const current = readerIdentity(id, name, image);
 	return {
-		servedReader,
+		current,
 		pending: session.isPending,
-		readerId: session.isPending ? (servedReader?.id ?? null) : (session.data?.user.id ?? null),
 		sessionId: session.data?.session.id ?? null,
 	};
 }
@@ -59,7 +73,8 @@ export function ReaderSessionProvider({ reader, admin, join, children }: { reade
 	// The server's answer until the menu asks again (`refresh`), as it does each time it opens. Both are one reader's:
 	// once the session is someone else's, or no one's (a sign-out in another tab), neither is said of them.
 	const [heard, setHeard] = useState<{ reader: string | null; admin: boolean; join: JoinStanding } | null>(null);
-	const { servedReader, pending, readerId, sessionId } = useReaderHere(reader);
+	const { current, pending, sessionId } = useReaderHere(reader);
+	const readerId = current?.id ?? null;
 	const live = heard && heard.reader === readerId ? heard : null;
 	const served = readerId === (reader?.id ?? null) ? { admin, join } : { admin: false, join: othersJoin(join) };
 	const refresh = useCallback(
@@ -75,21 +90,30 @@ export function ReaderSessionProvider({ reader, admin, join, children }: { reade
 	const signedIn = readerId !== null;
 	useEffect(() => {
 		if (!signedIn) return;
-		const back = () => { if (document.visibilityState === "visible") refresh(); };
+		// Returning to a tab can fire both events in the same frame. Ask just once for that return.
+		let frame: number | undefined;
+		const back = () => {
+			if (document.visibilityState !== "visible" || frame !== undefined) return;
+			frame = requestAnimationFrame(() => {
+				frame = undefined;
+				if (document.visibilityState === "visible") refresh();
+			});
+		};
 		window.addEventListener("focus", back);
 		document.addEventListener("visibilitychange", back);
 		return () => {
 			window.removeEventListener("focus", back);
 			document.removeEventListener("visibilitychange", back);
+			if (frame !== undefined) cancelAnimationFrame(frame);
 		};
 	}, [signedIn, refresh]);
 	useFollowOpenScholarSession(pending ? undefined : readerId, sessionId);
 	useReadAgainForReader(readerId);
 	useSignedOutNotice();
 	return (
-		<ServerReader value={servedReader}>
+		<CurrentReader value={current}>
 			<ReaderAdmin value={{ admin: live?.admin ?? served.admin, join: live?.join ?? served.join, refresh }}>{children}</ReaderAdmin>
-		</ServerReader>
+		</CurrentReader>
 	);
 }
 
@@ -239,7 +263,10 @@ function useReadAgainForReader(readerId: string | null) {
 		last.current = readerId;
 		// The header slides to the new reader first; drawing the page again at the same moment would take its frames.
 		const later = window.setTimeout(() => {
-			void (before ? mutate(() => true, undefined, { revalidate: true }) : mutate(() => true));
+			// The incoming reader's controls are already loading these. A second request would discard the first.
+			const started = readerId ? readerKeys(readerId) : null;
+			const other = (key: unknown) => !started || (key !== started.bookmarks && key !== started.allowance);
+			void (before ? mutate(other, undefined, { revalidate: true }) : mutate(other));
 			router.refresh();
 		}, HEADER_SLIDE_MS);
 		return () => window.clearTimeout(later);
@@ -273,16 +300,10 @@ export function useReaderLinks(): ReaderLinks {
 export const SUGGEST_PARAM = "suggest";
 
 export function useReaderSession() {
-	const serverReader = useContext(ServerReader);
+	const reader = useContext(CurrentReader);
 	const { authentication, features } = useLibraryConfig();
 	const { siteUrl, sessionCookie } = authentication.openScholar;
-	const { data, isPending } = readerAuthClient.useSession();
 	const locale = useLocale();
-	const reader: Reader | null = isPending
-		? serverReader
-		: data
-			? { id: data.user.id, name: data.user.name, image: data.user.image ?? null }
-			: null;
 	/** Where sign-in comes back to: this page, with what the reader was opening (`suggest`) in its address. */
 	const signInTo = async (suggest?: string) => {
 		const back = new URL(window.location.href);

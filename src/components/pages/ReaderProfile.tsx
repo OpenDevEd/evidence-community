@@ -36,8 +36,8 @@ import { useItemsList } from "@/hooks/useItemsList";
 import { twMerge } from "@/lib/tw-merge";
 import ItemsList from "@/components/features/items/ItemsList";
 import { PdfCover } from "@/components/features/items/PdfCover";
-import { useOpenScholarAccountUrl, useReaderSession } from "@/components/layout/navbar/ReaderSession";
-import { useReaderData } from "@/hooks/useReaderData";
+import { useOpenScholarAccountUrl, useReaderAccount, useReaderSession } from "@/components/layout/navbar/ReaderSession";
+import { useReaderData, useRefreshReaderData } from "@/hooks/useReaderData";
 import type { CollectionAccess, CollectionMember, CollectionsPage, ProfileCollectionsPage, ReaderCollectionSummary, SharedCollectionSummary } from "@/lib/readers/data";
 import { PROFILE_COLLECTIONS_PER_PAGE, profileCollectionsKey, sharedCollectionsKey } from "@/lib/readers/collection-pages";
 import { fetcher } from "@/lib/utils";
@@ -234,7 +234,7 @@ function useSharedCollections(data: ProfileData, viewer: string | null, ownerHer
  * A new collection opens at once, on the column's last page, where the newest one is.
  */
 function useCollectionChanges(selected: string, select: (id: string) => void, collections: ShownPage<Shelf>) {
-	const { refresh } = useReaderData();
+	const refresh = useRefreshReaderData();
 	return {
 		save: async (id: string | null, input: CollectionInput) => {
 			const made = await sendCollectionChange(id ? `/reader/collections/${id}` : "/reader/collections", id ? "PATCH" : "POST", input);
@@ -255,7 +255,8 @@ function useCollectionChanges(selected: string, select: (id: string) => void, co
 /** Leaving a collection someone shared with the reader, after asking. */
 function useLeaveCollection(selected: string, select: (id: string) => void, known: ProfileCollection[]) {
 	const t = useTranslations("ui");
-	const { reader, refresh } = useReaderData();
+	const reader = useReaderAccount();
+	const refresh = useRefreshReaderData();
 	const [leaving, setLeaving] = useState<ProfileCollection | null>(null);
 	return {
 		leaving,

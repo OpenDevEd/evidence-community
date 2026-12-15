@@ -31,8 +31,9 @@ import type { PublicLibraryStatus } from "@/lib/library-export-records";
 import { toast as toastComponent } from "@/components/layout/Toast";
 import { UtmAttributionProvider } from "@/components/features/UtmProvider";
 import { trackPageView } from "@/lib/analytics";
-import { ReaderSessionProvider, type Reader } from "@/components/layout/navbar/ReaderSession";
+import { ReaderControls, ReaderSessionProvider } from "@/components/layout/navbar/ReaderSession";
 import { SuggestPapersDialog } from "@/components/features/suggest/SuggestPapers";
+import type { Reader } from "@/lib/readers/identity";
 import type { JoinStanding } from "@/lib/readers/join";
 import { InlineChatLayoutProvider } from "@/context/InlineChatLayout";
 import { useLibraryConfig } from "@/context/LibraryConfigProvider";
@@ -226,7 +227,7 @@ export default function Providers({
 									<InlineChatLayoutProvider>
 										{children}
 									</InlineChatLayoutProvider>
-									<SuggestPapersDialog />
+									<ReaderControls><SuggestPapersDialog /></ReaderControls>
 									<AnalyticsVendors
 										googleAnalyticsId={
 											analytics.google.measurementId ?? ""

@@ -6,6 +6,7 @@ import { SWRConfig, type Cache } from "swr";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const server = vi.hoisted(() => ({
+	reader: "reader-amina",
 	bookmarks: 1,
 	listRequests: 0,
 	/** Holds list answers back until the test lets them through. */
@@ -14,7 +15,7 @@ const server = vi.hoisted(() => ({
 
 vi.mock("next/navigation", () => ({ usePathname: () => "/profile/reader-amina" }));
 vi.mock("@/components/layout/navbar/ReaderSession", () => ({
-	useReaderSession: () => ({ reader: { id: "reader-amina", name: "Amina", image: null } }),
+	useReaderAccount: () => ({ id: server.reader, name: "Reader", image: null }),
 }));
 vi.mock("@/context/LibraryConfigProvider", () => ({ useLibraryFeature: () => true }));
 vi.mock("@/context/FiltersProvider", () => ({
@@ -26,7 +27,11 @@ vi.mock("@/context/Providers", () => ({
 vi.mock("@/lib/utils", async (importOriginal) => ({
 	...(await importOriginal<typeof import("@/lib/utils")>()),
 	fetcher: async (key: string) => {
-		if (!key.startsWith("/user/items/")) return { bookmarks: {} };
+		if (!key.startsWith("/user/items/")) {
+			const record = server.reader === "reader-amina" ? "BOOK0001" : "BOOK0002";
+			await server.hold;
+			return { bookmarks: { [record]: "2026-11-04" } };
+		}
 		server.listRequests += 1;
 		const bookmarks = server.bookmarks;
 		await server.hold;
@@ -47,8 +52,8 @@ function ProfileList() {
 
 /** What a bookmark or collection change calls once it has saved. */
 function Controls() {
-	const { refresh } = useReaderData();
-	return <button onClick={() => void refresh()}>Changed</button>;
+	const { data, refresh } = useReaderData();
+	return <button onClick={() => void refresh()}>{Object.keys(data?.bookmarks ?? {}).join(",")}</button>;
 }
 
 let container: HTMLDivElement;
@@ -74,7 +79,7 @@ beforeEach(() => {
 	document.body.append(container);
 	root = createRoot(container);
 	cache = new Map() as unknown as Cache;
-	Object.assign(server, { bookmarks: 1, listRequests: 0, hold: null });
+	Object.assign(server, { reader: "reader-amina", bookmarks: 1, listRequests: 0, hold: null });
 });
 
 afterEach(() => {
@@ -83,6 +88,21 @@ afterEach(() => {
 });
 
 describe("a reader's own list", () => {
+	it("drops the first reader's bookmarks as soon as the account changes, before the next reply", async () => {
+		const shown = () => container.querySelector("button")!.textContent;
+		render(false);
+		await vi.waitFor(() => expect(shown()).toBe("BOOK0001"));
+
+		let release = () => undefined as void;
+		server.hold = new Promise((resolve) => (release = resolve));
+		server.reader = "reader-omar";
+		render(false);
+		expect(shown()).toBe("");
+
+		await act(async () => release());
+		await vi.waitFor(() => expect(shown()).toBe("BOOK0002"));
+	});
+
 	it("loads afresh when they come back to it after bookmarking elsewhere", async () => {
 		render(true);
 		await vi.waitFor(() => expect(list()).toBe("1 bookmarked"));

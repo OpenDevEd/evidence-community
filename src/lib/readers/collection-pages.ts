@@ -22,6 +22,12 @@ function query(params: Record<string, string | number | null | undefined>) {
  */
 type Viewer = { viewer: string | null };
 
+/** These reads start as soon as a reader signs in. Keep them apart across a change of account. */
+export function readerKeys(viewer: string) {
+	const who = query({ viewer });
+	return { bookmarks: `/reader?${who}`, allowance: `/reader/papers?${who}` };
+}
+
 /** A page of a reader's collections; with `collectionId` and no page, the page that collection is on. */
 export const profileCollectionsKey = (userId: string, request: Viewer & { page?: number; collectionId?: string }) =>
 	`/user/collections/${userId}?${query({ ...request, pageSize: PROFILE_COLLECTIONS_PER_PAGE })}`;

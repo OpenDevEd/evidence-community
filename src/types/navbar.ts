@@ -1,5 +1,5 @@
-import type { Reader } from "@/components/layout/navbar/ReaderSession";
 import type { LibraryFeatures } from "@/config/library-config/features";
+import type { Reader } from "@/lib/readers/identity";
 
 /**
  * Where an element sits once the links fold into the phone menu: beside the

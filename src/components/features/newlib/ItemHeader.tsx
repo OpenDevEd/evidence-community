@@ -19,6 +19,7 @@ import { useTranslations } from "next-intl";
 import { Card } from "@/components/nextui/Card";
 import { DownloadButton } from "@/components/features/newlib/DownloadModal";
 import CopyButton from "@/components/features/newlib/CopyButton";
+import { ReaderControls } from "@/components/layout/navbar/ReaderSession";
 import LikeButton from "@/components/features/items/LikeButton";
 import { AddButton } from "@/components/features/items/Resource";
 import ZoteroDropdown from "@/components/features/newlib/ZoteroDropdown";
@@ -189,11 +190,13 @@ function ItemHeaderActions({
 					{t("copyLink")}
 				</Button>
 			</CopyButton>
-			<LikeButton itemData={item} aria-label={t("itemLikeAriaLabel")} />
-			<AddButton
-				itemData={item}
-				aria-label={t("itemAddToCollectionAriaLabel")}
-			/>
+			<ReaderControls>
+				<LikeButton itemData={item} aria-label={t("itemLikeAriaLabel")} />
+				<AddButton
+					itemData={item}
+					aria-label={t("itemAddToCollectionAriaLabel")}
+				/>
+			</ReaderControls>
 			<ZoteroDropdown item={item} />
 			<PublicationAI item={item} loading={isLoading} />
 			<ItemCitationButton

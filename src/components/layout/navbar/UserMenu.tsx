@@ -10,9 +10,10 @@ import { Dropdown } from "@/components/nextui/Dropdown";
 import OpenScholar from "@/components/icons/OpenScholar";
 import { useLibraryFeature } from "@/context/LibraryConfigProvider";
 import { useRouter } from "@/i18n/routing";
+import type { Reader } from "@/lib/readers/identity";
 import { twMerge } from "@/lib/tw-merge";
 import type { NavbarElementProps } from "@/types/navbar";
-import { useReaderLinks, useReaderSession, type Reader, type ReaderLinks } from "./ReaderSession";
+import { useReaderLinks, useReaderSession, type ReaderLinks } from "./ReaderSession";
 import {
 	NavbarMenuIcon,
 	navbarMenuClasses,

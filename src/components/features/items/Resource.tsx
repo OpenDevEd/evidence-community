@@ -16,7 +16,6 @@ import { Item, ItemGetResponse, ListItem } from "@/app/api/item/types";
 import { fetcher, firstNonNullOrEmpty } from "@/lib/utils";
 import { Skeleton } from "@/components/nextui/Skeleton";
 import { Tooltip } from "@/components/nextui/Tooltip";
-import { useDisclosure } from "@nextui-org/react";
 import ResourceAuthors from "./ResourceAuthors";
 import ResourceDivider from "./ResourceDivider";
 import ResourceData from "./ResourceData";
@@ -31,8 +30,8 @@ import { cloneElement, useState, useMemo, useId, useRef } from "react";
 import CopyButton from "./CopyButton";
 import LikeButton from "./LikeButton";
 import FullScreenModal from "@/components/nextui/FullScreenModal";
-import { CollectionPickerDialog, usePickerAhead } from "../collections/CollectionPicker";
-import { useReaderData } from "@/hooks/useReaderData";
+import { useCollectionPicker, usePickerAhead } from "../collections/CollectionPicker";
+import { ReaderControls } from "@/components/layout/navbar/ReaderSession";
 import { PrefetchKind } from "next/dist/client/components/router-reducer/router-reducer-types";
 import useSWR from "swr";
 import { useResourceHref } from "@/hooks/useResourceHref";
@@ -60,34 +59,22 @@ export function AddButton({
 	collectionId?: string;
 	linksInNewTab?: boolean;
 }) {
-	const { isOpen, onOpen, onOpenChange, onClose } = useDisclosure();
-	const { reader } = useReaderData();
-	const t = useTranslations("ui");
+	const { open, dialog } = useCollectionPicker({ itemKey: itemData?.key, revalidateResults, collectionId, linksInNewTab });
 	const picker = usePickerAhead(itemData?.key);
-
+	const t = useTranslations("ui");
 	return (
-		reader && (
-			<>
-				<CollectionPickerDialog
-					itemKey={itemData?.key}
-					isOpen={isOpen}
-					onOpenChange={onOpenChange}
-					onClose={onClose}
-					revalidateResults={revalidateResults}
-					collectionId={collectionId}
-					linksInNewTab={linksInNewTab}
-				/>
-				<Button
-					isIconOnly
-					size="sm"
-					onPress={() => picker.open(onOpen)}
-					{...prepareControl(picker.warm)}
-					aria-label={t("addResourceAriaLabel")}
-				>
-					<HugeiconsIcon icon={Add01Icon} className="size-5" />
-				</Button>
-			</>
-		)
+		<>
+			{dialog}
+			<Button
+				isIconOnly
+				size="sm"
+				onPress={() => picker.open(open)}
+				{...prepareControl(picker.warm)}
+				aria-label={t("addResourceAriaLabel")}
+			>
+				<HugeiconsIcon icon={Add01Icon} className="size-5" />
+			</Button>
+		</>
 	);
 }
 
@@ -321,16 +308,18 @@ function ResourceInteractions({
 						{t("viewDetails")}
 					</Button>
 				)}
-				<AddButton
-					itemData={itemData}
-					revalidateResults={revalidateResults}
-					collectionId={collectionId}
-					linksInNewTab={linksInNewTab}
-				/>
-				<LikeButton
-					itemData={itemData}
-					revalidateResults={revalidateResults}
-				/>
+				<ReaderControls>
+					<AddButton
+						itemData={itemData}
+						revalidateResults={revalidateResults}
+						collectionId={collectionId}
+						linksInNewTab={linksInNewTab}
+					/>
+					<LikeButton
+						itemData={itemData}
+						revalidateResults={revalidateResults}
+					/>
+				</ReaderControls>
 				<AskAboutButton item={itemData} />
 				<VisualizeButton item={itemData} compact />
 				<CitationControl item={itemData} />

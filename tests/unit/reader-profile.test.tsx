@@ -17,9 +17,10 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn(), push: 
 vi.mock("@/i18n/routing", () => ({ Link: ({ children }: { children: React.ReactNode }) => children }));
 vi.mock("@/components/layout/navbar/ReaderSession", () => ({
 	useReaderSession: () => ({ reader: session.reader }),
+	useReaderAccount: () => session.reader,
 	useOpenScholarAccountUrl: () => "https://accounts.openscholar.example.org/user",
 }));
-vi.mock("@/hooks/useReaderData", () => ({ useReaderData: () => ({ data: own.data, refresh: vi.fn() }) }));
+vi.mock("@/hooks/useReaderData", () => ({ useReaderData: () => ({ data: own.data }), useRefreshReaderData: () => vi.fn() }));
 vi.mock("@/hooks/useItemsList", () => ({
 	useItemsList: () => ({ queryParams: { collectionId: list.selected }, handleCollectionSelect: list.select }),
 }));

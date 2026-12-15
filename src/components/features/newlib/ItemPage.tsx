@@ -57,7 +57,6 @@ import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useOpenScholarUrl } from "@/components/layout/navbar/ReaderSession";
 import { openAlexWorkOf, openScholarList, type OpenScholarList } from "@/lib/links/openscholar-lists";
-import LikeButton from "../items/LikeButton";
 import { AddButton } from "../items/Resource";
 import {
 	createContext,
