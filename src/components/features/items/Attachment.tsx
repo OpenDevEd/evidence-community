@@ -1,7 +1,7 @@
 "use client";
 
 import { HugeiconsIcon } from "@/components/icons/Hugeicon";
-import { Download01Icon, File01Icon, LinkSquare01Icon, LockKeyholeIcon, ViewIcon } from "@hugeicons/core-free-icons";
+import { ArrowUpRight01Icon, Download01Icon, File01Icon, Link01Icon, LinkSquare01Icon, LockKeyholeIcon, ViewIcon } from "@hugeicons/core-free-icons";
 import { useRef, useState, useEffect, type ReactNode, type RefObject } from "react";
 import type { Item, ListAttachment } from "@/app/api/item/types";
 import { Link } from "@nextui-org/react";
@@ -12,7 +12,6 @@ import { useFormatter, useLocale, useTranslations } from "next-intl";
 import { Card } from "@/components/nextui/Card";
 import { trackAttachmentInteraction } from "@/lib/analytics";
 import { useReaderSession } from "@/components/layout/navbar/ReaderSession";
-import { isReportSupplement } from "@/lib/attachment-visibility";
 
 function downloadLink(url: string, filename: string) {
 	fetch(url)
@@ -147,8 +146,7 @@ function AttachmentDetails({ data, item }: { data: Item; item: Item }) {
 						)
 					}
 				>
-					{/* A report's supplement goes by the title its author gave it; any other file by its name. */}
-					{(isReportSupplement(data) ? data.title || data.filename : data.filename || data.title) || t("document")}
+					{data.filename || data.title || t("document")}
 				</Link>
 			</h4>
 			<div className="flex gap-2 flex-wrap md:flex-nowrap">
@@ -207,9 +205,9 @@ function OnlineAttachment({ data, item, url }: { data: Item; item: Item; url: st
 	return (
 		<SideCard>
 			{data.contentType?.toLowerCase() === "application/pdf" ? (
-				<OnlinePdf url={url} title={(isReportSupplement(data) ? data.title : item.title) ?? undefined} onOpen={() => trackAttachment("open", "external")} className="w-16 shrink-0 rounded-md shadow-sm" />
+				<OnlinePdf url={url} title={item.title ?? undefined} onOpen={() => trackAttachment("open", "external")} className="w-16 shrink-0 rounded-md shadow-sm" />
 			) : (
-				// Any other file, or a link to one, such as a report's supplement: no title page stands in for it.
+				// Any other file, or a link to one: no title page stands in for it.
 				<span aria-hidden className="flex aspect-[3/4] w-16 shrink-0 items-center justify-center rounded-md bg-default-100 text-default-500">
 					<HugeiconsIcon icon={data.filename ? File01Icon : LinkSquare01Icon} className="size-6" />
 				</span>
@@ -303,5 +301,83 @@ function SideCard({ children }: { children: ReactNode }) {
 		<Card className="@container/side w-full rounded-2xl p-4 dark:bg-background" color="card">
 			<div className="flex flex-col items-start gap-4 sm:flex-row sm:items-center @[12rem]/side:flex-row @[12rem]/side:items-center">{children}</div>
 		</Card>
+	);
+}
+
+/** The format a supplement's name or type gives, said beside its title; none for a link to a page. */
+function supplementFormat(data: Item) {
+	const extension = data.filename?.match(/\.([a-z0-9]{1,5})$/iu)?.[1];
+	if (extension) return extension.toUpperCase();
+	return data.contentType?.toLowerCase() === "application/pdf" ? "PDF" : null;
+}
+
+/**
+ * A record's supplements, under its own files and quieter than them: one row each with its title, its format and what
+ * a reader can do with it.
+ */
+export function SupplementList({ supplements, item }: { supplements: Item[]; item: Item }) {
+	const t = useTranslations("ui");
+	return (
+		<section aria-labelledby="item-supplements" className="flex flex-col gap-2">
+			<h4 id="item-supplements" className="text-base font-medium">{t("supplementaryMaterials")}</h4>
+			<ul className="divide-y divide-black/[0.08] border-y border-black/[0.08] dark:divide-white/10 dark:border-white/10">
+				{supplements.map((data) => <SupplementRow key={data.key} data={data} item={item} />)}
+			</ul>
+		</section>
+	);
+}
+
+function SupplementRow({ data, item }: { data: Item; item: Item }) {
+	const t = useTranslations("ui");
+	const format = supplementFormat(data);
+	const page = data.linkMode === "linked_url" && !data.filename && format !== "PDF";
+	return (
+		<li className="flex flex-wrap items-center gap-x-4 gap-y-1 py-2.5">
+			<span className="flex min-w-0 flex-1 basis-56 items-start gap-2.5">
+				<HugeiconsIcon icon={page ? Link01Icon : File01Icon} aria-hidden className="mt-0.5 size-[18px] shrink-0 text-black/40 dark:text-white/40" />
+				<span className="min-w-0 text-wrap-anywhere">
+					{data.title || data.filename || t("document")}
+					{format ? <span className="ms-2 text-xs text-black/45 dark:text-white/45">{format}</span> : null}
+				</span>
+			</span>
+			<span className="flex shrink-0 items-center gap-4 ps-7 sm:ps-0">
+				{page ? <SupplementPage data={data} item={item} /> : <SupplementFile data={data} item={item} viewable={format === "PDF"} />}
+			</span>
+		</li>
+	);
+}
+
+const SUPPLEMENT_ACTION = "inline-flex items-center gap-1 text-sm font-medium text-accent hover:underline";
+
+/** A link to a web page, opened where it is. */
+function SupplementPage({ data, item }: { data: Item; item: Item }) {
+	const t = useTranslations("ui");
+	const trackAttachment = useTrackAttachment(item.itemType);
+	return (
+		<a href={data.url ?? undefined} target="_blank" rel="noopener noreferrer" className={SUPPLEMENT_ACTION} onClick={() => trackAttachment("open", "external")}>
+			{t("openSupplement")}
+			<HugeiconsIcon icon={ArrowUpRight01Icon} aria-hidden size={14} />
+		</a>
+	);
+}
+
+/** A file, through the record's download address as its own PDF is, so the tab shows the community's address: a PDF opens and saves, any other saves. */
+function SupplementFile({ data, item, viewable }: { data: Item; item: Item; viewable: boolean }) {
+	const t = useTranslations("ui");
+	const trackAttachment = useTrackAttachment(item.itemType);
+	const file = `/lib/${data.parentItem}/download/${data.key}`;
+	return (
+		<>
+			{viewable ? (
+				<a href={file} target="_blank" rel="noopener noreferrer" className={SUPPLEMENT_ACTION} onClick={() => trackAttachment("view", "internal")}>
+					<HugeiconsIcon icon={ViewIcon} aria-hidden size={16} />
+					{t("viewAttachment")}
+				</a>
+			) : null}
+			<a href={`${file}?download`} className={SUPPLEMENT_ACTION} onClick={() => trackAttachment("download", "internal")}>
+				<HugeiconsIcon icon={Download01Icon} aria-hidden size={16} />
+				{t("downloadAttachment")}
+			</a>
+		</>
 	);
 }

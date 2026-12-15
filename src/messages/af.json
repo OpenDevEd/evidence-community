@@ -250,6 +250,8 @@
     "itemCountryFocusDescription": "Hierdie publikasie fokus op die volgende lande.",
     "itemAttachmentsTitle": "Aanhangsels",
     "itemAttachmentsDescription": "Die volgende aanhangsels is beskikbaar vir hierdie publikasie.",
+    "supplementaryMaterials": "Aanvullende materiaal",
+    "openSupplement": "Maak oop",
     "pdfPrivate": "PDF privaat",
     "pdfPrivateUntil": "PDF privaat tot {date}",
     "pdfOpensOnItsDay": "Dit gaan op daardie dag hier oop. Tot dan kan net hierdie gemeenskap se redakteurs dit oopmaak.",

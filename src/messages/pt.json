@@ -250,6 +250,8 @@
     "itemCountryFocusDescription": "Esta publicação está focada nos seguintes países.",
     "itemAttachmentsTitle": "Anexos",
     "itemAttachmentsDescription": "Os seguintes anexos estão disponíveis para esta publicação.",
+    "supplementaryMaterials": "Materiais suplementares",
+    "openSupplement": "Abrir",
     "pdfPrivate": "PDF privado",
     "pdfPrivateUntil": "PDF privado até {date}",
     "pdfOpensOnItsDay": "Abre aqui nesse dia. Até lá, só os editores desta comunidade podem abri-lo.",

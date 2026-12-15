@@ -250,6 +250,8 @@
     "itemCountryFocusDescription": "本出版物侧重于以下国家。",
     "itemAttachmentsTitle": "附件",
     "itemAttachmentsDescription": "以下附件可用于此出版物。",
+    "supplementaryMaterials": "补充材料",
+    "openSupplement": "打开",
     "pdfPrivate": "PDF 不公开",
     "pdfPrivateUntil": "PDF 在 {date} 前不公开",
     "pdfOpensOnItsDay": "届时将在此处开放。在此之前，只有本社区的编辑可以打开。",

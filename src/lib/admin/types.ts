@@ -117,6 +117,8 @@ export type AdminAttachment = AdminItemSummary & {
 	fileRemovalPending: boolean;
 	parentItem: string;
 	sourceFileUrl: string | null;
+	/** Listed under its record's own files as a supplement, as its working version has it (attachment-visibility.ts). */
+	supplement: boolean;
 };
 
 export type AdminItemLinkKind = "cites" | "related";

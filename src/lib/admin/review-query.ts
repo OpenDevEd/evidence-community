@@ -24,6 +24,7 @@ import { addedPaper, itemFilePublication } from "@/db/schema/source";
 import { readerAccount, readerUser } from "@/db/schema/tables/reader";
 import { OPENSCHOLAR_PROVIDER_ID } from "@/lib/readers/openscholar";
 import { projectSourcePdf, sourcePdfColumns, type SourcePdfItem } from "./source-file-choice";
+import { hasSupplementTag } from "@/lib/attachment-visibility";
 
 function snapshotFileDraft(
 	file: (typeof itemReviewFile.$inferSelect)["file"] | undefined,
@@ -278,6 +279,7 @@ export async function getAdminReviewSnapshot(
 		attachments: frozenAttachments.map((detail) => ({
 			...detail,
 			parentItem: root.key,
+			supplement: hasSupplementTag(payloadStringList(detail.draft?.payload, "tags")),
 		})),
 		fileState: frozenAttachments.some((detail) => detail.fileDraft)
 			? ("staged" as const)

@@ -29,10 +29,12 @@ async function modifyPDFMetadata(
 }
 
 export async function GET(
-	_request: NextRequest,
+	request: NextRequest,
 	props: { params: Promise<{ key: string; attachmentKey: string }> }
 ) {
 	const { key: itemKey, attachmentKey } = await props.params;
+	// `?download` saves the PDF (a supplement's Download); without it, the browser shows it.
+	const disposition = request.nextUrl.searchParams.has("download") ? "attachment" : "inline";
 
 	const config = await getLibraryConfig();
 	const result = await getItemRaw(itemKey, config, (database) =>
@@ -78,7 +80,7 @@ export async function GET(
 				status: 200,
 				headers: {
 					"Content-Type": "application/pdf",
-					"Content-Disposition": attachment.filename ? fileDisposition(attachment.filename, "inline") : "inline;",
+					"Content-Disposition": attachment.filename ? fileDisposition(attachment.filename, disposition) : `${disposition};`,
 					// The record's page is the one search engines list; the file would otherwise count as a duplicate of it.
 					Link: `<${buildSiteUrl(`/lib/${result.item.key}`, config.identity.baseUrl)}>; rel="canonical"`,
 					"Item-Key": itemKey,

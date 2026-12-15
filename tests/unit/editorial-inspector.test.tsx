@@ -465,7 +465,7 @@ it("loads the live attachment status for a frozen submitted attachment and retri
 	};
 	snapshot = {
 		...submitted,
-		attachments: [{ ...frozenAttachment, parentItem: submitted.key }],
+		attachments: [{ ...frozenAttachment, parentItem: submitted.key, supplement: false }],
 		frozenAttachments: [frozenAttachment],
 	};
 	childResponses.push(

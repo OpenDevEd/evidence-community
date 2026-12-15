@@ -7,6 +7,7 @@ import {
 	FileAttachmentIcon,
 	FileClockIcon,
 	FileXIcon,
+	Files02Icon,
 	InboxIcon,
 	PencilIcon,
 	Undo02Icon,
@@ -113,6 +114,14 @@ export const reviewChip = {
 export function RecordStateChip({ state, review = null, withdrawn = false }: { state: AdminRecordState; review?: AdminRowReview | null; withdrawn?: boolean }) {
 	if (review && state !== "deleted") return <Status {...reviewChip[review]} />;
 	return <Status {...stateConfig[state]} {...(state === "deleted" && withdrawn ? { label: "Withdrawn" } : {})} />;
+}
+
+/** The icon that says an attachment is a supplement of its record: on its row and on its switch. */
+export const SUPPLEMENT_ICON = Files02Icon;
+
+/** An attachment listed under its record's own files, as a supplement. */
+export function SupplementChip() {
+	return <Status className="text-black/45 dark:text-white/45" icon={SUPPLEMENT_ICON} label="Supplement" />;
 }
 
 export function FileStateChip({ state, snapshot = false }: { state: AdminFileState; snapshot?: boolean }) {
