@@ -1,0 +1,297 @@
+diff --git a/node_modules/react-aria/dist/private/interactions/usePress.cjs b/node_modules/react-aria/dist/private/interactions/usePress.cjs
+index a26db2c..e420c18 100644
+--- a/node_modules/react-aria/dist/private/interactions/usePress.cjs
++++ b/node_modules/react-aria/dist/private/interactions/usePress.cjs
+@@ -4,5 +4,4 @@ var $521cd8692c5ee610$exports = require("./textSelection.cjs");
+ var $4b9e9ed3f006ad27$exports = require("../utils/focusWithoutScrolling.cjs");
+ var $da02ee888921bc9e$exports = require("../utils/shadowdom/DOMFunctions.cjs");
+-var $a9ae3cc70c0e2090$exports = require("../utils/getNonce.cjs");
+ var $49582955cc364b1c$exports = require("../utils/domHelpers.cjs");
+ var $d0b4a781cf26e80b$exports = require("../utils/platform.cjs");
+@@ -107,5 +106,4 @@ class $1d003dcb6308cd89$var$PressEvent {
+ }
+ const $1d003dcb6308cd89$var$LINK_CLICKED = Symbol('linkClicked');
+-const $1d003dcb6308cd89$var$STYLE_ID = 'react-aria-pressable-style';
+ const $1d003dcb6308cd89$var$PRESSABLE_ATTRIBUTE = 'data-react-aria-pressable';
+ function $1d003dcb6308cd89$export$45712eceda6fad21(props) {
+@@ -584,27 +582,4 @@ function $1d003dcb6308cd89$export$45712eceda6fad21(props) {
+         triggerSyntheticClick
+     ]);
+-    // Avoid onClick delay for double tap to zoom by default.
+-    (0, $kyYSz$react.useEffect)(()=>{
+-        if (!domRef || process.env.NODE_ENV === 'test') return;
+-        const ownerDocument = (0, $49582955cc364b1c$exports.getOwnerDocument)(domRef.current);
+-        if (!ownerDocument || !ownerDocument.head || ownerDocument.getElementById($1d003dcb6308cd89$var$STYLE_ID)) return;
+-        const style = ownerDocument.createElement('style');
+-        style.id = $1d003dcb6308cd89$var$STYLE_ID;
+-        let nonce = (0, $a9ae3cc70c0e2090$exports.getNonce)(ownerDocument);
+-        if (nonce) style.nonce = nonce;
+-        // touchAction: 'manipulation' is supposed to be equivalent, but in
+-        // Safari it causes onPointerCancel not to fire on scroll.
+-        // https://bugs.webkit.org/show_bug.cgi?id=240917
+-        style.textContent = `
+-@layer {
+-  [${$1d003dcb6308cd89$var$PRESSABLE_ATTRIBUTE}] {
+-    touch-action: pan-x pan-y pinch-zoom;
+-  }
+-}
+-    `.trim();
+-        ownerDocument.head.prepend(style);
+-    }, [
+-        domRef
+-    ]);
+     // Remove user-select: none in case component unmounts immediately after pressStart
+     (0, $kyYSz$react.useEffect)(()=>{
+diff --git a/node_modules/react-aria/dist/private/interactions/usePress.js b/node_modules/react-aria/dist/private/interactions/usePress.js
+index 26e9323..1577847 100644
+--- a/node_modules/react-aria/dist/private/interactions/usePress.js
++++ b/node_modules/react-aria/dist/private/interactions/usePress.js
+@@ -4,5 +4,4 @@ import {disableTextSelection as $913e9bb378fa8235$export$16a4697467175487, resto
+ import {focusWithoutScrolling as $d559d872031c749f$export$de79e2c695e052f3} from "../utils/focusWithoutScrolling.js";
+ import {getEventTarget as $d8ac7ed472840322$export$e58f029f0fbfdb29, nodeContains as $d8ac7ed472840322$export$4282f70798064fe0} from "../utils/shadowdom/DOMFunctions.js";
+-import {getNonce as $fb5d33e131fca75a$export$2b85b721e524d74b} from "../utils/getNonce.js";
+ import {getOwnerDocument as $cc3c3666b64debad$export$b204af158042fbac, getOwnerWindow as $cc3c3666b64debad$export$f21a1ffae260145a} from "../utils/domHelpers.js";
+ import {isMac as $d5a2be505488529f$export$9ac100e40613ea10} from "../utils/platform.js";
+@@ -112,5 +111,4 @@ class $a87f4c40785e693b$var$PressEvent {
+ }
+ const $a87f4c40785e693b$var$LINK_CLICKED = Symbol('linkClicked');
+-const $a87f4c40785e693b$var$STYLE_ID = 'react-aria-pressable-style';
+ const $a87f4c40785e693b$var$PRESSABLE_ATTRIBUTE = 'data-react-aria-pressable';
+ function $a87f4c40785e693b$export$45712eceda6fad21(props) {
+@@ -593,27 +591,4 @@ function $a87f4c40785e693b$export$45712eceda6fad21(props) {
+         triggerSyntheticClick
+     ]);
+-    // Avoid onClick delay for double tap to zoom by default.
+-    (0, $cnVPj$useEffect)(()=>{
+-        if (!domRef || process.env.NODE_ENV === 'test') return;
+-        const ownerDocument = (0, $cc3c3666b64debad$export$b204af158042fbac)(domRef.current);
+-        if (!ownerDocument || !ownerDocument.head || ownerDocument.getElementById($a87f4c40785e693b$var$STYLE_ID)) return;
+-        const style = ownerDocument.createElement('style');
+-        style.id = $a87f4c40785e693b$var$STYLE_ID;
+-        let nonce = (0, $fb5d33e131fca75a$export$2b85b721e524d74b)(ownerDocument);
+-        if (nonce) style.nonce = nonce;
+-        // touchAction: 'manipulation' is supposed to be equivalent, but in
+-        // Safari it causes onPointerCancel not to fire on scroll.
+-        // https://bugs.webkit.org/show_bug.cgi?id=240917
+-        style.textContent = `
+-@layer {
+-  [${$a87f4c40785e693b$var$PRESSABLE_ATTRIBUTE}] {
+-    touch-action: pan-x pan-y pinch-zoom;
+-  }
+-}
+-    `.trim();
+-        ownerDocument.head.prepend(style);
+-    }, [
+-        domRef
+-    ]);
+     // Remove user-select: none in case component unmounts immediately after pressStart
+     (0, $cnVPj$useEffect)(()=>{
+diff --git a/node_modules/react-aria/dist/private/interactions/usePress.mjs b/node_modules/react-aria/dist/private/interactions/usePress.mjs
+index a966cad..95cbe2b 100644
+--- a/node_modules/react-aria/dist/private/interactions/usePress.mjs
++++ b/node_modules/react-aria/dist/private/interactions/usePress.mjs
+@@ -4,5 +4,4 @@ import {disableTextSelection as $cbf007e418543821$export$16a4697467175487, resto
+ import {focusWithoutScrolling as $1969ac565cfec8d0$export$de79e2c695e052f3} from "../utils/focusWithoutScrolling.mjs";
+ import {getEventTarget as $23f2114a1b82827e$export$e58f029f0fbfdb29, nodeContains as $23f2114a1b82827e$export$4282f70798064fe0} from "../utils/shadowdom/DOMFunctions.mjs";
+-import {getNonce as $2b2d34ff061957fb$export$2b85b721e524d74b} from "../utils/getNonce.mjs";
+ import {getOwnerDocument as $d447af545b77c9f1$export$b204af158042fbac, getOwnerWindow as $d447af545b77c9f1$export$f21a1ffae260145a} from "../utils/domHelpers.mjs";
+ import {isMac as $2add3ce32c6007eb$export$9ac100e40613ea10} from "../utils/platform.mjs";
+@@ -101,5 +100,4 @@ class $d27d541f9569d26d$var$PressEvent {
+ }
+ const $d27d541f9569d26d$var$LINK_CLICKED = Symbol('linkClicked');
+-const $d27d541f9569d26d$var$STYLE_ID = 'react-aria-pressable-style';
+ const $d27d541f9569d26d$var$PRESSABLE_ATTRIBUTE = 'data-react-aria-pressable';
+ function $d27d541f9569d26d$export$45712eceda6fad21(props) {
+@@ -578,27 +576,4 @@ function $d27d541f9569d26d$export$45712eceda6fad21(props) {
+         triggerSyntheticClick
+     ]);
+-    // Avoid onClick delay for double tap to zoom by default.
+-    (0, $fL2C6$useEffect)(()=>{
+-        if (!domRef || process.env.NODE_ENV === 'test') return;
+-        const ownerDocument = (0, $d447af545b77c9f1$export$b204af158042fbac)(domRef.current);
+-        if (!ownerDocument || !ownerDocument.head || ownerDocument.getElementById($d27d541f9569d26d$var$STYLE_ID)) return;
+-        const style = ownerDocument.createElement('style');
+-        style.id = $d27d541f9569d26d$var$STYLE_ID;
+-        let nonce = (0, $2b2d34ff061957fb$export$2b85b721e524d74b)(ownerDocument);
+-        if (nonce) style.nonce = nonce;
+-        // touchAction: 'manipulation' is supposed to be equivalent, but in
+-        // Safari it causes onPointerCancel not to fire on scroll.
+-        // https://bugs.webkit.org/show_bug.cgi?id=240917
+-        style.textContent = `
+-@layer {
+-  [${$d27d541f9569d26d$var$PRESSABLE_ATTRIBUTE}] {
+-    touch-action: pan-x pan-y pinch-zoom;
+-  }
+-}
+-    `.trim();
+-        ownerDocument.head.prepend(style);
+-    }, [
+-        domRef
+-    ]);
+     // Remove user-select: none in case component unmounts immediately after pressStart
+     (0, $fL2C6$useEffect)(()=>{
+diff --git a/node_modules/react-aria/dist/private/grid/useHighlightSelectionDescription.cjs b/node_modules/react-aria/dist/private/grid/useHighlightSelectionDescription.cjs
+index 0c489fa..a3b62a5 100644
+--- a/node_modules/react-aria/dist/private/grid/useHighlightSelectionDescription.cjs
++++ b/node_modules/react-aria/dist/private/grid/useHighlightSelectionDescription.cjs
+@@ -32,20 +32,9 @@ $parcel$export(module.exports, "useHighlightSelectionDescription", function () {
+ function $50ae4f70f9b3767e$export$be42ebdab07ae4c2(props) {
+     let stringFormatter = (0, $d4e8e26182baab6e$exports.useLocalizedStringFormatter)((0, ($parcel$interopDefault($88d878ce22ac7f67$exports))), '@react-aria/grid');
+-    let modality = (0, $d0df89f3abe2c2ca$exports.useInteractionModality)();
+-    // null is the default if the user hasn't interacted with the table at all yet or the rest of the page
+-    let shouldLongPress = (modality === 'pointer' || modality === 'virtual' || modality == null) && typeof window !== 'undefined' && 'ontouchstart' in window;
+-    let interactionDescription = (0, $1RmMN$react.useMemo)(()=>{
+-        let selectionMode = props.selectionManager.selectionMode;
+-        let selectionBehavior = props.selectionManager.selectionBehavior;
+-        let message;
+-        if (shouldLongPress) message = stringFormatter.format('longPressToSelect');
+-        return selectionBehavior === 'replace' && selectionMode !== 'none' && props.hasItemActions ? message : undefined;
+-    }, [
+-        props.selectionManager.selectionMode,
+-        props.selectionManager.selectionBehavior,
+-        props.hasItemActions,
+-        stringFormatter,
+-        shouldLongPress
+-    ]);
++    let { selectionMode, selectionBehavior } = props.selectionManager;
++    let selectable = selectionBehavior === 'replace' && selectionMode !== 'none' && !!props.hasItemActions;
++    let modality = (0, $d0df89f3abe2c2ca$exports.useInteractionModality)(selectable);
++    let shouldLongPress = selectable && (modality === 'pointer' || modality === 'virtual' || modality == null) && typeof window !== 'undefined' && 'ontouchstart' in window;
++    let interactionDescription = (0, $1RmMN$react.useMemo)(()=>shouldLongPress ? stringFormatter.format('longPressToSelect') : undefined, [stringFormatter, shouldLongPress]);
+     let descriptionProps = (0, $2205bbfafbd0b5cd$exports.useDescription)(interactionDescription);
+     return descriptionProps;
+diff --git a/node_modules/react-aria/dist/private/grid/useHighlightSelectionDescription.js b/node_modules/react-aria/dist/private/grid/useHighlightSelectionDescription.js
+index 8133933..6f7bcd5 100644
+--- a/node_modules/react-aria/dist/private/grid/useHighlightSelectionDescription.js
++++ b/node_modules/react-aria/dist/private/grid/useHighlightSelectionDescription.js
+@@ -26,20 +26,9 @@ function $parcel$interopDefault(a) {
+ function $344ec8680cac6ab0$export$be42ebdab07ae4c2(props) {
+     let stringFormatter = (0, $1adfa757ef3cd864$export$f12b703ca79dfbb1)((0, ($parcel$interopDefault($9MBDy$intlStringsjs))), '@react-aria/grid');
+-    let modality = (0, $b50b1cc8a843ace7$export$98e20ec92f614cfe)();
+-    // null is the default if the user hasn't interacted with the table at all yet or the rest of the page
+-    let shouldLongPress = (modality === 'pointer' || modality === 'virtual' || modality == null) && typeof window !== 'undefined' && 'ontouchstart' in window;
+-    let interactionDescription = (0, $9MBDy$useMemo)(()=>{
+-        let selectionMode = props.selectionManager.selectionMode;
+-        let selectionBehavior = props.selectionManager.selectionBehavior;
+-        let message;
+-        if (shouldLongPress) message = stringFormatter.format('longPressToSelect');
+-        return selectionBehavior === 'replace' && selectionMode !== 'none' && props.hasItemActions ? message : undefined;
+-    }, [
+-        props.selectionManager.selectionMode,
+-        props.selectionManager.selectionBehavior,
+-        props.hasItemActions,
+-        stringFormatter,
+-        shouldLongPress
+-    ]);
++    let { selectionMode, selectionBehavior } = props.selectionManager;
++    let selectable = selectionBehavior === 'replace' && selectionMode !== 'none' && !!props.hasItemActions;
++    let modality = (0, $b50b1cc8a843ace7$export$98e20ec92f614cfe)(selectable);
++    let shouldLongPress = selectable && (modality === 'pointer' || modality === 'virtual' || modality == null) && typeof window !== 'undefined' && 'ontouchstart' in window;
++    let interactionDescription = (0, $9MBDy$useMemo)(()=>shouldLongPress ? stringFormatter.format('longPressToSelect') : undefined, [stringFormatter, shouldLongPress]);
+     let descriptionProps = (0, $fe0741815591a8ca$export$f8aeda7b10753fa1)(interactionDescription);
+     return descriptionProps;
+diff --git a/node_modules/react-aria/dist/private/grid/useHighlightSelectionDescription.mjs b/node_modules/react-aria/dist/private/grid/useHighlightSelectionDescription.mjs
+index b86a8d9..7b9554f 100644
+--- a/node_modules/react-aria/dist/private/grid/useHighlightSelectionDescription.mjs
++++ b/node_modules/react-aria/dist/private/grid/useHighlightSelectionDescription.mjs
+@@ -26,20 +26,9 @@ function $parcel$interopDefault(a) {
+ function $40ae3c60ef0e2e61$export$be42ebdab07ae4c2(props) {
+     let stringFormatter = (0, $cf2482eff2eeeec2$export$f12b703ca79dfbb1)((0, ($parcel$interopDefault($cK8Ie$intlStringsmjs))), '@react-aria/grid');
+-    let modality = (0, $8f5a2122b0992be3$export$98e20ec92f614cfe)();
+-    // null is the default if the user hasn't interacted with the table at all yet or the rest of the page
+-    let shouldLongPress = (modality === 'pointer' || modality === 'virtual' || modality == null) && typeof window !== 'undefined' && 'ontouchstart' in window;
+-    let interactionDescription = (0, $cK8Ie$useMemo)(()=>{
+-        let selectionMode = props.selectionManager.selectionMode;
+-        let selectionBehavior = props.selectionManager.selectionBehavior;
+-        let message;
+-        if (shouldLongPress) message = stringFormatter.format('longPressToSelect');
+-        return selectionBehavior === 'replace' && selectionMode !== 'none' && props.hasItemActions ? message : undefined;
+-    }, [
+-        props.selectionManager.selectionMode,
+-        props.selectionManager.selectionBehavior,
+-        props.hasItemActions,
+-        stringFormatter,
+-        shouldLongPress
+-    ]);
++    let { selectionMode, selectionBehavior } = props.selectionManager;
++    let selectable = selectionBehavior === 'replace' && selectionMode !== 'none' && !!props.hasItemActions;
++    let modality = (0, $8f5a2122b0992be3$export$98e20ec92f614cfe)(selectable);
++    let shouldLongPress = selectable && (modality === 'pointer' || modality === 'virtual' || modality == null) && typeof window !== 'undefined' && 'ontouchstart' in window;
++    let interactionDescription = (0, $cK8Ie$useMemo)(()=>shouldLongPress ? stringFormatter.format('longPressToSelect') : undefined, [stringFormatter, shouldLongPress]);
+     let descriptionProps = (0, $121970af65029459$export$f8aeda7b10753fa1)(interactionDescription);
+     return descriptionProps;
+diff --git a/node_modules/react-aria/dist/private/interactions/useFocusVisible.cjs b/node_modules/react-aria/dist/private/interactions/useFocusVisible.cjs
+index 837bbef..07dd9b9 100644
+--- a/node_modules/react-aria/dist/private/interactions/useFocusVisible.cjs
++++ b/node_modules/react-aria/dist/private/interactions/useFocusVisible.cjs
+@@ -228,16 +228,18 @@ function $d0df89f3abe2c2ca$export$887a228355cf7d95() {
+     return $d0df89f3abe2c2ca$var$currentPointerType;
+ }
+-function $d0df89f3abe2c2ca$export$98e20ec92f614cfe() {
++function $d0df89f3abe2c2ca$export$98e20ec92f614cfe(enabled = true) {
+     $d0df89f3abe2c2ca$var$setupGlobalFocusEvents();
+     let [modality, setModality] = (0, $gBwJs$react.useState)($d0df89f3abe2c2ca$var$currentModality);
+     (0, $gBwJs$react.useEffect)(()=>{
++        if (!enabled) return;
+         let handler = ()=>{
+             setModality($d0df89f3abe2c2ca$var$currentModality);
+         };
++        handler();
+         $d0df89f3abe2c2ca$export$901e90a13c50a14e.add(handler);
+         return ()=>{
+             $d0df89f3abe2c2ca$export$901e90a13c50a14e.delete(handler);
+         };
+-    }, []);
++    }, [enabled]);
+     return (0, $25c7fefe1bb8073e$exports.useIsSSR)() ? null : modality;
+ }
+diff --git a/node_modules/react-aria/dist/private/interactions/useFocusVisible.js b/node_modules/react-aria/dist/private/interactions/useFocusVisible.js
+index 9366b91..f23cc30 100644
+--- a/node_modules/react-aria/dist/private/interactions/useFocusVisible.js
++++ b/node_modules/react-aria/dist/private/interactions/useFocusVisible.js
+@@ -215,16 +215,18 @@ function $b50b1cc8a843ace7$export$887a228355cf7d95() {
+     return $b50b1cc8a843ace7$var$currentPointerType;
+ }
+-function $b50b1cc8a843ace7$export$98e20ec92f614cfe() {
++function $b50b1cc8a843ace7$export$98e20ec92f614cfe(enabled = true) {
+     $b50b1cc8a843ace7$var$setupGlobalFocusEvents();
+     let [modality, setModality] = (0, $hk1N0$useState)($b50b1cc8a843ace7$var$currentModality);
+     (0, $hk1N0$useEffect)(()=>{
++        if (!enabled) return;
+         let handler = ()=>{
+             setModality($b50b1cc8a843ace7$var$currentModality);
+         };
++        handler();
+         $b50b1cc8a843ace7$export$901e90a13c50a14e.add(handler);
+         return ()=>{
+             $b50b1cc8a843ace7$export$901e90a13c50a14e.delete(handler);
+         };
+-    }, []);
++    }, [enabled]);
+     return (0, $85138adc03e1f057$export$535bd6ca7f90a273)() ? null : modality;
+ }
+diff --git a/node_modules/react-aria/dist/private/interactions/useFocusVisible.mjs b/node_modules/react-aria/dist/private/interactions/useFocusVisible.mjs
+index 6a3985a..aa9ce3c 100644
+--- a/node_modules/react-aria/dist/private/interactions/useFocusVisible.mjs
++++ b/node_modules/react-aria/dist/private/interactions/useFocusVisible.mjs
+@@ -215,16 +215,18 @@ function $8f5a2122b0992be3$export$887a228355cf7d95() {
+     return $8f5a2122b0992be3$var$currentPointerType;
+ }
+-function $8f5a2122b0992be3$export$98e20ec92f614cfe() {
++function $8f5a2122b0992be3$export$98e20ec92f614cfe(enabled = true) {
+     $8f5a2122b0992be3$var$setupGlobalFocusEvents();
+     let [modality, setModality] = (0, $7U4qw$useState)($8f5a2122b0992be3$var$currentModality);
+     (0, $7U4qw$useEffect)(()=>{
++        if (!enabled) return;
+         let handler = ()=>{
+             setModality($8f5a2122b0992be3$var$currentModality);
+         };
++        handler();
+         $8f5a2122b0992be3$export$901e90a13c50a14e.add(handler);
+         return ()=>{
+             $8f5a2122b0992be3$export$901e90a13c50a14e.delete(handler);
+         };
+-    }, []);
++    }, [enabled]);
+     return (0, $c7eafbbe1ea5834e$export$535bd6ca7f90a273)() ? null : modality;
+ }

@@ -1,0 +1,84 @@
+diff --git a/node_modules/@nextui-org/table/dist/chunk-WTWKTCHZ.mjs b/node_modules/@nextui-org/table/dist/chunk-WTWKTCHZ.mjs
+index d9528bb..8870ccc 100644
+--- a/node_modules/@nextui-org/table/dist/chunk-WTWKTCHZ.mjs
++++ b/node_modules/@nextui-org/table/dist/chunk-WTWKTCHZ.mjs
+@@ -55,7 +55,7 @@ function useTable(originalProps) {
+   }
+   const { collection } = state;
+   const { layout, ...otherOriginalProps } = originalProps;
+-  const { gridProps } = useReactAriaTable({ ...otherOriginalProps }, state, domRef);
++  const { gridProps } = useReactAriaTable({ ...otherOriginalProps, disallowTypeAhead: true }, state, domRef);
+   const isSelectable = selectionMode !== "none";
+   const isMultiSelectable = selectionMode === "multiple";
+   const slots = useMemo(
+@@ -131,7 +131,6 @@ function useTable(originalProps) {
+         }),
+         props2
+       ),
+-      onKeyDownCapture: void 0,
+       ref: domRef,
+       className: slots.table({ class: clsx(classNames == null ? void 0 : classNames.table, props2 == null ? void 0 : props2.className) })
+     }),
+diff --git a/node_modules/@nextui-org/table/dist/index.js b/node_modules/@nextui-org/table/dist/index.js
+index 155893a..bbbe624 100644
+--- a/node_modules/@nextui-org/table/dist/index.js
++++ b/node_modules/@nextui-org/table/dist/index.js
+@@ -84,7 +84,7 @@ function useTable(originalProps) {
+   }
+   const { collection } = state;
+   const { layout, ...otherOriginalProps } = originalProps;
+-  const { gridProps } = (0, import_table2.useTable)({ ...otherOriginalProps }, state, domRef);
++  const { gridProps } = (0, import_table2.useTable)({ ...otherOriginalProps, disallowTypeAhead: true }, state, domRef);
+   const isSelectable = selectionMode !== "none";
+   const isMultiSelectable = selectionMode === "multiple";
+   const slots = (0, import_react2.useMemo)(
+@@ -160,7 +160,6 @@ function useTable(originalProps) {
+         }),
+         props2
+       ),
+-      onKeyDownCapture: void 0,
+       ref: domRef,
+       className: slots.table({ class: (0, import_shared_utils.clsx)(classNames == null ? void 0 : classNames.table, props2 == null ? void 0 : props2.className) })
+     }),
+diff --git a/node_modules/@nextui-org/table/dist/table.js b/node_modules/@nextui-org/table/dist/table.js
+index f87502e..e02d026 100644
+--- a/node_modules/@nextui-org/table/dist/table.js
++++ b/node_modules/@nextui-org/table/dist/table.js
+@@ -80,7 +80,7 @@ function useTable(originalProps) {
+   }
+   const { collection } = state;
+   const { layout, ...otherOriginalProps } = originalProps;
+-  const { gridProps } = (0, import_table2.useTable)({ ...otherOriginalProps }, state, domRef);
++  const { gridProps } = (0, import_table2.useTable)({ ...otherOriginalProps, disallowTypeAhead: true }, state, domRef);
+   const isSelectable = selectionMode !== "none";
+   const isMultiSelectable = selectionMode === "multiple";
+   const slots = (0, import_react2.useMemo)(
+@@ -156,7 +156,6 @@ function useTable(originalProps) {
+         }),
+         props2
+       ),
+-      onKeyDownCapture: void 0,
+       ref: domRef,
+       className: slots.table({ class: (0, import_shared_utils.clsx)(classNames == null ? void 0 : classNames.table, props2 == null ? void 0 : props2.className) })
+     }),
+diff --git a/node_modules/@nextui-org/table/dist/use-table.js b/node_modules/@nextui-org/table/dist/use-table.js
+index 283f26e..6f06626 100644
+--- a/node_modules/@nextui-org/table/dist/use-table.js
++++ b/node_modules/@nextui-org/table/dist/use-table.js
+@@ -75,7 +75,7 @@ function useTable(originalProps) {
+   }
+   const { collection } = state;
+   const { layout, ...otherOriginalProps } = originalProps;
+-  const { gridProps } = (0, import_table2.useTable)({ ...otherOriginalProps }, state, domRef);
++  const { gridProps } = (0, import_table2.useTable)({ ...otherOriginalProps, disallowTypeAhead: true }, state, domRef);
+   const isSelectable = selectionMode !== "none";
+   const isMultiSelectable = selectionMode === "multiple";
+   const slots = (0, import_react2.useMemo)(
+@@ -151,7 +151,6 @@ function useTable(originalProps) {
+         }),
+         props2
+       ),
+-      onKeyDownCapture: void 0,
+       ref: domRef,
+       className: slots.table({ class: (0, import_shared_utils.clsx)(classNames == null ? void 0 : classNames.table, props2 == null ? void 0 : props2.className) })
+     }),

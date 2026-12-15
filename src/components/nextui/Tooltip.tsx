@@ -1,6 +1,7 @@
 "use client";
 
 import { popover } from "@nextui-org/react";
+import { FocusableContext } from "@react-aria/interactions";
 import {
 	cloneElement,
 	isValidElement,
@@ -316,10 +317,13 @@ function TooltipTriggerSlot({ children, openOnFocus }: { children: ReactNode; op
 	// The handlers come from a hook that was given the ref; nothing reads the
 	// ref during render, the callback only writes it.
 	// eslint-disable-next-line react-hooks/refs
-	return cloneElement(children, {
+	const trigger = cloneElement(children, {
 		...mergeProps(shared, focusableProps),
 		ref: setRef,
 	});
+	// The slot already applied the tooltip handlers. A NextUI control inside
+	// it would read them a second time and ignore openOnFocus.
+	return <FocusableContext value={null}>{trigger}</FocusableContext>;
 }
 
 function assignRef(target: Ref<HTMLElement> | undefined, node: HTMLElement | null) {

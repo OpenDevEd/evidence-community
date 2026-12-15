@@ -1,3 +1,12 @@
+/* The touch rule from React Aria's usePress. Adding the layer at hydration makes
+   the browser lay out the whole page again. Keep pan and pinch explicit so
+   Safari cancels a press when a finger starts scrolling. */
+@layer {
+	[data-react-aria-pressable] {
+		touch-action: pan-x pan-y pinch-zoom;
+	}
+}
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;

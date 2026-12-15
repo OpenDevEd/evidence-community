@@ -491,9 +491,10 @@ export function AdminItemFilters({
 											: entry,
 									),
 								);
+							// Keep focus on the field selector when it changes the column.
 							return (
 								<div
-									key={`${filter.column}:${index}`}
+									key={index}
 									className="grid grid-cols-filter-rule items-start gap-2 rounded-lg border border-black/[0.06] bg-black/[0.02] p-2 dark:border-white/[0.07] dark:bg-white/[0.025]"
 									data-admin-filter-row
 								>
@@ -537,6 +538,7 @@ export function AdminItemFilters({
 										))}
 									</Select>
 									<Select
+										key={filter.column}
 										aria-label={`${definition.label} operator`}
 										className="w-full min-w-0"
 										classNames={{
@@ -598,6 +600,7 @@ export function AdminItemFilters({
 									{hasValueEditor ? (
 										<div className="col-span-full min-w-0">
 											<FilterValueEditor
+												key={filter.column}
 												definitions={definitions}
 												errorId={errorId}
 												filter={filter}
