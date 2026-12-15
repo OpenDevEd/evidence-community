@@ -2,6 +2,7 @@ import { z } from "zod";
 import { COUNTRIES } from "@/constants/misc";
 import { COUNTRY_ALIASES, NOT_COUNTRY_PHRASES } from "@/constants/country-aliases";
 import { abstractPlainText } from "@/lib/abstract-text";
+import { escapePattern } from "@/lib/regexp";
 
 function normalizeCountryText(text: string) {
 	return text
@@ -79,15 +80,26 @@ function countryTerms() {
 	);
 }
 const codesByTerm = countryTerms();
-const alternatives = [...codesByTerm.keys()]
-	.sort((a, b) => b.length - a.length)
-	.map((term) => term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
-	.join("|");
+// Group names by their first letter so each word only tries names with the same start.
+// Keep the longest names first within each group.
+function countryAlternatives() {
+	const endings = new Map<string, string[]>();
+	for (const term of [...codesByTerm.keys()].sort((a, b) => b.length - a.length)) {
+		const [first = ""] = term;
+		const group = endings.get(first) ?? [];
+		group.push(escapePattern(term.slice(first.length)));
+		endings.set(first, group);
+	}
+	return [...endings]
+		.map(([first, rest]) => `${escapePattern(first)}(?:${rest.join("|")})`)
+		.join("|");
+}
+
 // One pass from the left. Longest names consume the phrase first: South Sudan does not also mean Sudan. A phrase that
 // names something else wins over a country word at the same place ("Guinea savannah"), but not over a country name that
 // starts earlier ("Papua New Guinea savannah"). Only country names are captured.
 const countryPattern = new RegExp(
-	`(?:^|[^\\p{L}\\p{N}])(?:${NOT_COUNTRY_PHRASES.join("|")}|(${alternatives}))(?=$|[^\\p{L}\\p{N}])`,
+	`(?:^|[^\\p{L}\\p{N}])(?:${NOT_COUNTRY_PHRASES.join("|")}|(${countryAlternatives()}))(?=$|[^\\p{L}\\p{N}])`,
 	"giu",
 );
 
@@ -103,12 +115,17 @@ export function resolveCountryFocus({
 	if (countryFocus) return [...new Set(countryFocus)].sort();
 	// Each field on its own, so no name or phrase runs from the title into the abstract.
 	// Do not infer arbitrary ISO codes: "us", "in" and "to" are ordinary words.
-	const codes = [title, abstractNote].flatMap((value) =>
-		[...normalizeCountryText(abstractPlainText(value)).matchAll(countryPattern)]
-			.filter((match) => match[1])
-			.map((match) => codesByTerm.get(match[1].toLowerCase())!),
-	);
-	return [...new Set(codes)].sort();
+	const codes = new Set<string>();
+	for (const value of [title, abstractNote]) {
+		if (!value) continue;
+		const text = normalizeCountryText(abstractPlainText(value));
+		// Exhaust the pattern so exec resets its position before the next field or record.
+		let match;
+		while ((match = countryPattern.exec(text))) {
+			if (match[1]) codes.add(codesByTerm.get(match[1].toLowerCase())!);
+		}
+	}
+	return [...codes].sort();
 }
 
 export function describeCountryFocus(value: unknown) {
