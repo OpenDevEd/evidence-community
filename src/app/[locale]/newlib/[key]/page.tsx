@@ -1,5 +1,5 @@
 import { notFound } from "next/navigation";
-import { getPageItem } from "@/app/api/cache";
+import { displayRecord, getPageItem } from "@/app/api/cache";
 import ItemPage from "@/components/features/newlib/ItemPage";
 import type { ItemGetResponse } from "@/app/api/item/types";
 
@@ -9,7 +9,7 @@ export default async function NewLibPage({
 	params: Promise<{ key: string }>;
 }) {
 	const { key } = await params;
-	const data = await getPageItem(key);
+	const data = displayRecord(await getPageItem(key));
 
 	if (!data?.item) {
 		return notFound();

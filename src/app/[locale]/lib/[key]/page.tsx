@@ -1,5 +1,5 @@
 import { getTranslations } from "next-intl/server";
-import { getCachedItemPage, getCachedItemSmall } from "@/app/api/cache";
+import { displayRecord, getCachedItemPage, getCachedItemSmall } from "@/app/api/cache";
 import { Item } from "@/app/api/item/types";
 import { Metadata } from "next";
 import { creatorDisplayName } from "@/lib/creator-display-name";
@@ -152,7 +152,7 @@ export default function ItemPage(props: {
 	params: Promise<{ key: string }>;
 }) {
 	const recordKey = props.params.then(({ key }) => key);
-	const record = recordKey.then((key) => getCachedItemPage(key)) as Promise<ItemGetResponse | null>;
+	const record = recordKey.then(getCachedItemPage).then(displayRecord) as Promise<ItemGetResponse | null>;
 	return (
 		<>
 			<PageBoundary fallback={<LoadingComponent />}>

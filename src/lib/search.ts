@@ -49,6 +49,7 @@ import { itemPageAttachments } from "./attachment-visibility";
 import { filterPublicAttachments, heldPdf } from "./public-attachments";
 import { getDatabaseForConfig } from "@/db";
 import { readTopicTree, resolveTopicAncestry } from "./topics/catalog";
+import { displayFields } from "./search-index/document-fields";
 import { creatorFullName } from "./search-index/projection";
 import { readAuthorProfiles } from "./authors/catalog-server";
 import type { Author } from "@/app/api/item/types";
@@ -164,7 +165,7 @@ export async function readSearchDocument(libraryConfig: LibraryServerConfig, key
 /** A list result keeps only its public attachments that the item page reads. */
 export function toLightweightItem(item: ListItem, rules: PublicTagRules): ListItem {
 	return {
-		...item,
+		...displayFields(item),
 		// Read before the files readers can't have are taken out, so a page drawn from this copy names its held PDF at once.
 		// A record read for readers already (`publicItemFrom`: browse pages, digest editions) has lost them, and keeps its own.
 		heldPdf: item.heldPdf ?? heldPdf(item, rules),

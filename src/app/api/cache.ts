@@ -4,6 +4,7 @@ import { getItem } from "./item/[key]/route";
 import { and, eq, sql } from "drizzle-orm";
 import { outbox } from "@opendeved/evidence-library-core";
 import { isIndexOnly } from "@/lib/search-index/index-only";
+import { displayFields } from "@/lib/search-index/document-fields";
 import { readIndexedStatus } from "@/lib/search-index/index-only-read";
 import { readPublicLibraryStatus, type PublicLibraryStatus } from "@/lib/library-export-records";
 import { getCollections } from "./collections/data";
@@ -165,6 +166,11 @@ export const getCachedItemSmall = cache(async (key: string) => {
 	if (isIndexOnly(config)) return getCachedItem(key);
 	return readCachedPublicItem(key, config.revision, await readItemVersion(key));
 });
+
+/** Leave the cached record intact for the API and give the browser just the record fields. */
+export function displayRecord<T extends { item: Item | null }>(data: T) {
+	return data.item ? { ...data, item: displayFields(data.item) } : data;
+}
 
 /** Both record pages reserve the citation while its text is loading. */
 export async function getPageItem(key: string) {

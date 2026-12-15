@@ -1,3 +1,4 @@
+import type { ListItem } from "@/app/api/item/types";
 import type { item } from "@/db/schema/tables/item";
 import { LIBRARY_OWNED_PAYLOAD_FIELDS } from "@/lib/admin/item-fields";
 
@@ -62,4 +63,11 @@ export function recordFields(row: ItemRow) {
 	const values = new Set<string>();
 	const fields = cleanRow(row, values);
 	return { fields, metadataSearch: [...values].sort() };
+}
+
+/** The search index needs the terms. On pages and list cards they repeat the title, abstract and other fields. */
+export function displayFields<T extends ListItem>(item: T) {
+	if (!("metadataSearch" in item)) return item;
+	const { metadataSearch: _terms, ...fields } = item;
+	return fields;
 }
