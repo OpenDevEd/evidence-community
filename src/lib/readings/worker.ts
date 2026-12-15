@@ -11,7 +11,6 @@ import { contentHashOf, readingText } from "./reading-text";
 import { keyArray, readingKey, refreshScreenedOut, screeningSubjects, settleScreening } from "./screening";
 import { SURE, type StudyTypeKey } from "./study-types";
 import { ruledOutTypes } from "./type-words";
-import { abstractPlainText } from "@/lib/abstract-text";
 import { withoutPdfPageMarks } from "@/lib/pdf-text";
 import { SUPPLEMENT_TAG } from "@/lib/attachment-visibility";
 
@@ -29,7 +28,7 @@ const GRADES_PER_CALL = 8;
  * A record as a read needs it: the title and abstract Jev reads, the whole abstract its type's words are looked for in,
  * and `pdf`, the opening of its PDF's text, empty without one.
  */
-type RecordFacts = { key: string; title: string; abstract: string; wholeAbstract: string; pdf: string; itemType: string; openAlexType: string | null; doi: string | null; sources: string[] };
+type RecordFacts = ReturnType<typeof readingText> & { key: string; pdf: string; itemType: string; openAlexType: string | null; doi: string | null; sources: string[] };
 /**
  * What is stored about a record already: its reading's text hash, question set, type and what it was read from, and
  * the subject hashes each source's grade and pending grade were made against.
@@ -140,7 +139,7 @@ async function recordFacts(database: Database, keys: string[]) {
 		SELECT "itemKey", "sourceConnectionKey", "subjectHash", "pendingSubjectHash" FROM "itemGrade" WHERE "itemKey" = ANY(${list})`);
 	return rows.map((row) => ({
 		record: {
-			key: row.key, ...readingText(row.title, row.abstractNote), wholeAbstract: abstractPlainText(row.abstractNote),
+			key: row.key, ...readingText(row.title, row.abstractNote),
 			pdf: withoutPdfPageMarks(row.pdf ?? ""),
 			itemType: row.itemType, openAlexType: row.openAlexType, doi: row.DOI, sources: row.sources,
 		},

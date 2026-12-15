@@ -1,3 +1,5 @@
+import { singleLine } from "@/lib/whitespace";
+
 /** A link's address, which may hold one level of balanced parentheses, and an optional quoted title. */
 const DESTINATION = String.raw`((?:[^()\s]|\([^()\s]*\))+)(?:\s+"[^"]*")?`;
 
@@ -23,8 +25,7 @@ export function markdownToPlainText(markdown: string, { links = "text-and-addres
 
 /** A summary's words on one line: no formatting, list markers or line breaks. What a clamped excerpt and a page's description show. */
 export function markdownExcerptText(markdown: string) {
-	return markdownToPlainText(markdown, { links: "text" })
-		.replace(/^\s*(?:[-*+]|\d+\.)\s+/gm, "")
-		.replace(/\s+/g, " ")
-		.trim();
+	const words = markdownToPlainText(markdown, { links: "text" })
+		.replace(/^\s*(?:[-*+]|\d+\.)\s+/gm, "");
+	return singleLine(words);
 }
