@@ -770,7 +770,7 @@ test("rate limits paid AI requests per browser when AI is enabled", async ({
 });
 
 for (const profileAvailable of [true, false]) {
-	test(`respects author filtering when a linked profile is ${profileAvailable ? "available" : "unavailable"}`, async ({ page, request, context }) => {
+	test(`respects author filtering when a linked profile is ${profileAvailable ? "available" : "unavailable"}`, { tag: "@smoke" }, async ({ page, request, context }) => {
 		test.skip(!expectedSearchItemKey, "Requires a public record in this runtime.");
 		const response = await request.get(`/api/item/${expectedSearchItemKey}`);
 		expect(response.ok()).toBe(true);

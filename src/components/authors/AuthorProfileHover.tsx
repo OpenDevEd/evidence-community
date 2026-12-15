@@ -35,7 +35,6 @@ export function AuthorProfileHover({
 			delay={HOVER_CARD_DELAY}
 			closeDelay={HOVER_CARD_CLOSE_DELAY}
 			placement={placement}
-			offset={12}
 			disableAnimation={Boolean(reducedMotion)}
 			className="w-max min-w-64 max-w-[min(352px,calc(100vw-32px))] items-stretch overflow-hidden rounded-2xl border border-black/10 bg-card_light p-0 shadow-xl dark:border-white/10 dark:bg-card"
 			content={
