@@ -14,6 +14,7 @@ import { previewItem } from "@/lib/admin/item-preview";
 import { createNativeItemDraft, getItemDraft, openItemDraft, publishItemDraft, saveItemDraft } from "@/lib/admin/native-item-service";
 import { completeNativePdfUpload, stageNativePdfUpload } from "@/lib/admin/native-file-service";
 import { AdminValidationError } from "@/lib/admin/errors";
+import { coveredPdf, isSupplement, isVisiblePdfAttachment, SUPPLEMENT_TAG } from "@/lib/attachment-visibility";
 import { approveItemReview, setItemPublishingChoice, submitItemReview } from "@/lib/admin/review-service";
 import { maximalLibraryConfig } from "../fixtures/library-config";
 import { MemoryFileStorage, createPdf, fileHash } from "../helpers/file-storage";
@@ -51,6 +52,30 @@ it("previews a never-published record and its private PDF without saving anythin
 		]);
 		expect(await savedState(db)).toEqual(before);
 		expect(await db.select().from(item).where(eq(item.key, parent.itemKey))).toEqual([]);
+	});
+}, 120_000);
+
+// #1039 review: a PDF an editor uploads and marks as a supplement shows in the preview as it will once published.
+it("previews a staged PDF marked as a supplement under its record's own files, never as its cover", async () => {
+	await withIsolatedPublicationDatabase(async (db) => {
+		const storage = new MemoryFileStorage();
+		const parent = await createNativeItemDraft(db, { itemType: "Report", licence: { kind: "zenodo", id: "cc-by-4.0" }, title: "Report with an annex" });
+		const stage = async (title: string, tags: string[]) => {
+			const attachment = await createNativeItemDraft(db, { itemType: "Attachment", parentItem: parent.itemKey, title, tags });
+			const pdf = await createPdf(title);
+			const staged = await stageNativePdfUpload(db, storage, { itemKey: attachment.itemKey, filename: `${title}.pdf`, expectedSizeBytes: pdf.byteLength, expectedSha256: fileHash(pdf), maxPdfBytes: 10_000_000 });
+			storage.privateFiles.set(staged.upload.path, pdf);
+			await completeNativePdfUpload(db, storage, { itemKey: attachment.itemKey, expectedUploadRevision: staged.fileDraft.uploadRevision, maxPdfBytes: 10_000_000 });
+			return attachment.itemKey;
+		};
+		const annex = await stage("Annex", [SUPPLEMENT_TAG]);
+		const own = await stage("Full report", []);
+
+		const files = (await previewItem(db, parent.itemKey, config))?.attachmentsData ?? [];
+
+		expect(files.filter(isSupplement).map(({ key }) => key)).toEqual([annex]);
+		expect(files.filter(isVisiblePdfAttachment).map(({ key }) => key)).toEqual([own]);
+		expect(coveredPdf(files)?.key).toBe(own);
 	});
 }, 120_000);
 
