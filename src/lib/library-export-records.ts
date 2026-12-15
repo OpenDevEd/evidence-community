@@ -13,7 +13,7 @@ import {
 import { getDatabaseForConfig, type Database } from "@/db";
 import { item, sitemapCandidate } from "@/db/schema/tables/item";
 import { communityAddedAt, publicationReceipt } from "@/db/item-columns";
-import { itemTags } from "@/lib/item-tags";
+import { itemTags } from "@/lib/item-memberships";
 import type { LibraryServerConfig } from "@/config/library-config/schema";
 import type { Item } from "@/app/api/item/types";
 

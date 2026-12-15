@@ -1,3 +1,4 @@
+import { itemFileDraft } from "@opendeved/evidence-library-core";
 import { eq, getTableColumns, sql } from "drizzle-orm";
 
 import { notificationItem } from "./schema/notifications";
@@ -12,3 +13,4 @@ export const itemColumns = getTableColumns(item);
 
 /** Preserve the row shape without sending the PDF text back from PostgreSQL. */
 export const itemMetadataColumns = { ...itemColumns, fullTextPDF: sql<null>`null` };
+export const fileDraftMetadataColumns = { ...getTableColumns(itemFileDraft), extractedText: sql<null>`null` };

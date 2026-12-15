@@ -1,3 +1,6 @@
+import { itemDraft } from "@opendeved/evidence-library-core";
+import { sql } from "drizzle-orm";
+
 import { itemColumns } from "@/db/item-columns";
 
 import { isTopLevelAdminItemType } from "./item-fields";
@@ -8,6 +11,11 @@ import {
 } from "@/lib/admin/item-draft-merge";
 
 export { applyItemDraftPatch, createItemDraftPatch };
+
+/** Drafts that explicitly name this parent, including new and moved attachments. */
+export function draftNamesParent(key: string) {
+	return sql`${itemDraft.patch} ->> 'parentItem' = ${key}`;
+}
 
 const systemManagedItemFields = new Set([
 	"PDFCoverPageHeight",

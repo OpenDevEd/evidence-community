@@ -2,7 +2,15 @@ import { sql } from "drizzle-orm";
 import type { Client } from "pg";
 import { expect, it, vi } from "vitest";
 
+import { libraryConfigSchema } from "@/config/library-config/schema";
+import { getLibraryConfig } from "@/config/library-config/server";
+import { getAdminItemDetail } from "@/lib/admin/library-query-service";
+import { openItemDraft, saveItemDraft } from "@/lib/admin/native-item-service";
+import { minimalLibraryConfig } from "../fixtures/library-config";
 import { withIsolatedPublicationDatabase } from "../helpers/isolated-publication-database";
+
+vi.mock("server-only", () => ({}));
+vi.mock("@/config/library-config/server", () => ({ getLibraryConfig: vi.fn() }));
 
 async function reports(client: Client) {
 	await client.query(`
@@ -39,6 +47,31 @@ async function commitWhileBlocked(client: Client, relatedWrite: PromiseLike<unkn
 		await pending;
 	}
 }
+
+it("shows a moved attachment at its draft parent with its published fields intact", async () => {
+	vi.mocked(getLibraryConfig).mockResolvedValue(libraryConfigSchema.parse(minimalLibraryConfig));
+	await withIsolatedPublicationDatabase(async (database, client) => {
+		await reports(client);
+		await attachments(client);
+		const draft = await openItemDraft(database, "FILEAAAA");
+		await saveItemDraft(database, {
+			itemKey: draft.itemKey,
+			expectedDraftGeneration: draft.generation,
+			expectedDraftRevision: draft.draftRevision,
+			expectedPayload: draft.payload,
+			payload: { ...draft.payload, parentItem: "RPTBBBBB" },
+		});
+
+		const from = await getAdminItemDetail(database, "RPTAAAAA");
+		const to = await getAdminItemDetail(database, "RPTBBBBB");
+		expect(from.attachments.map(file => file.key)).toEqual(["FILEBBBB"]);
+		expect(to.attachments).toMatchObject([{
+			key: "FILEAAAA",
+			parentItem: "RPTBBBBB",
+			draft: { payload: { itemType: "Attachment", url: "https://example.org/a" } },
+		}]);
+	});
+});
 
 it("moves two PDFs together and updates each affected report once", async () => {
 	await withIsolatedPublicationDatabase(async (_database, client) => {

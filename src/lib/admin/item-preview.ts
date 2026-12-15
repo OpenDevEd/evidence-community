@@ -4,6 +4,7 @@ import type { Item } from "@/app/api/item/types";
 import type { LibraryServerConfig } from "@/config/library-config/schema";
 import type { Database, DatabaseTransaction } from "@/db/database-schema";
 import { itemFileRemoval, itemReview, itemReviewFile } from "@/db/schema/review";
+import { fileDraftMetadataColumns } from "@/db/item-columns";
 import { item } from "@/db/schema/tables/item";
 import { projectPublicItems } from "@/lib/search-index/projection";
 import { ItemNotFoundError, publishItemDraftWithContext } from "./native-item-service";
@@ -57,7 +58,7 @@ async function publishWorkingDrafts(transaction: DatabaseTransaction, rootKey: s
 	// As approval would, so a DOI the record is about to receive shows on the page.
 	await activateChosenIdentifiers(transaction, rootKey, choice, config, PREVIEW_ACTOR);
 	const [files, removals] = await Promise.all([
-		transaction.select().from(itemFileDraft).where(inArray(itemFileDraft.itemKey, keys)),
+		transaction.select(fileDraftMetadataColumns).from(itemFileDraft).where(inArray(itemFileDraft.itemKey, keys)),
 		transaction.select({ itemKey: itemFileRemoval.itemKey }).from(itemFileRemoval).where(inArray(itemFileRemoval.itemKey, keys)),
 	]);
 	return {

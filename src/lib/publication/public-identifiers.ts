@@ -8,7 +8,7 @@ import { buildPublicationIdentifierSummary, resolvePublicDoi, type PublicPublica
 import type { PublicationIdentifierSummary } from "./publication-display-adapter";
 import { item } from "@/db/schema/tables/item";
 import { itemToTag } from "@/db/schema/tables/itemToTag";
-import { itemTags } from "@/lib/item-tags";
+import { itemTags } from "@/lib/item-memberships";
 import { matchesItemKeys, prepareSingleRecord } from "@/db/record-queries";
 import { publicItemVisibility, publicParentVisibility } from "@/lib/public-item-visibility";
 
