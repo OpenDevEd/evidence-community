@@ -62,21 +62,29 @@ type Sources = {
 	files: BibliographicDoiInput["attachments"];
 };
 
-/** Read the evidence for the displayed DOI in the same snapshot as the parent.
- * The caller still chooses which parents it can read. */
-export function doiSources(database: Reader, publication: Publication, detail: Detail = "doi") {
+/** The record projection already has the files. Cards and citations also need the DOI files below. */
+export function identifierSources(database: Reader, publication: Publication) {
 	const ids = database.select(idColumns).from(id)
 		.where(and(eq(id.itemKey, item.key), currentIdentifiers(publication)));
 	const zenodo = database.select(stateColumns).from(state)
 		.where(and(eq(state.itemKey, item.key), currentZenodo(publication)));
 	return {
 		identifiers: sql<Identifiers | null>`(select json_agg(i) from (${ids}) i)`,
-		...(detail === "summary" && { state: sql<State | null>`(select row_to_json(z) from (${zenodo}) z)` }),
+		state: sql<State | null>`(select row_to_json(z) from (${zenodo}) z)`,
+	};
+}
+
+/** Read the evidence for the displayed DOI with the parent. The caller limits which parents it can read. */
+export function doiSources(database: Reader, publication: Publication, detail: Detail = "doi") {
+	const { identifiers, state } = identifierSources(database, publication);
+	return {
+		identifiers,
+		...(detail === "summary" && { state }),
 		files: sql<Sources["files"]>`(select json_agg(f) from (${doiFiles(database)}) f)`,
 	};
 }
 
-function summary(record: BibliographicDoiInput, publication: Publication, identifiers?: Identifiers | null, state?: State | null) {
+export function identifierSummary(record: BibliographicDoiInput, publication: Publication, identifiers?: Identifiers | null, state?: State | null) {
 	if (!identifiers && !state) return;
 	return buildPublicationIdentifierSummary({
 		identifiers: identifiers ?? [],
@@ -154,7 +162,7 @@ export async function readPublicDois(database: Reader, records: readonly (DoiRec
 	return new Map(records.map(record => {
 		const { sources, key } = record;
 		const identifiers = sources
-			? summary(record, publication, sources.identifiers, sources.state)
+			? identifierSummary(record, publication, sources.identifiers, sources.state)
 			: bulk?.identifiers.get(key);
 		const files = sources ? sources.files : bulk?.files.get(key);
 		return [key, resolve(record, identifiers, files, config)];
@@ -169,7 +177,7 @@ async function batchSources(database: Reader, records: readonly DoiRecord[], pub
 	return { identifiers, files: Map.groupBy(attachments, row => row.parent) };
 }
 
-/** The full projection already reads the files. Read just its provider identifiers in bulk. */
+/** Read provider identifiers in bulk when the caller has separate file data. */
 export async function readPublicIdentifiers(database: Reader, records: readonly DoiRecord[], publication: Publication, detail: Detail = "summary") {
 	const summaries = new Map<string, PublicationIdentifierSummary>();
 	const keys = records.map(record => record.key);
@@ -183,7 +191,7 @@ export async function readPublicIdentifiers(database: Reader, records: readonly 
 	const byKey = Map.groupBy(ids, row => row.itemKey);
 	const sync = new Map(states.map(row => [row.itemKey, row]));
 	for (const record of records) {
-		const value = summary(record, publication, byKey.get(record.key), sync.get(record.key));
+		const value = identifierSummary(record, publication, byKey.get(record.key), sync.get(record.key));
 		if (value) summaries.set(record.key, value);
 	}
 	return summaries;
