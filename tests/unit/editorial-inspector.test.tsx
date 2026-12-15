@@ -82,6 +82,8 @@ const submitted: AdminReviewSnapshot = {
 	sourceFileUrl: null,
 	sourcePdf: null,
 	sourcePdfChangePending: false,
+	fileKind: { linkMode: null, contentType: null },
+	parentSourceConnectionKey: null,
 	links: {
 		fromSources: [],
 		citedBy: [],

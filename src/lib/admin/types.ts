@@ -188,6 +188,13 @@ export type AdminItemDetail = AdminItemSummary & {
 	parentState: AdminRecordState | null;
 	published: Record<string, unknown> | null;
 	publishedCollectionKeys: string[];
+	/**
+	 * What it holds now, from its row: a web link or a stored file, and the file's type. A draft never changes these; a
+	 * staged upload or a pending removal changes them on publish (admin-schema.ts `editedAttachment`).
+	 */
+	fileKind: { linkMode: string | null; contentType: string | null };
+	/** Its record's source, whose publish tags decide whether readers get a note or a link on it; null for a record. */
+	parentSourceConnectionKey: string | null;
 	publishedTags: string[];
 	/** What removing it does to its DOI, from its active DOI targets in every environment; absent reads as none. */
 	removalDoi?: RemovalDoi;

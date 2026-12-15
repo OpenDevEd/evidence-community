@@ -181,8 +181,8 @@ export function publicFrontPdf<T extends FileCandidate>(record: RecordWithFiles<
 
 /**
  * Remove non-public attachments before a record reaches readers or exports. A note or an ordinary link is public only
- * when it carries one of its record's publish tags; the rest are private working notes and links, so they never leave
- * the server. Published PDFs and identifier links always stay.
+ * when it carries one of its record's publish tags (`needsPublishTag`); the rest are private working notes and links, so
+ * they never leave the server. Published PDFs, identifier links and supplements always stay.
  */
 export function filterPublicAttachments<T extends FileCandidate>(
 	/** The record, whose licence and file access decide whether readers get its files (`filesHiddenFor`). */
@@ -197,16 +197,19 @@ export function filterPublicAttachments<T extends FileCandidate>(
 			attachment.deleted === 0 &&
 			shownFile(attachment, filesHidden) &&
 			!hasAnyTag(attachment.tags, rules.hidden) &&
-			(attachment.itemType !== "Note" || hasAnyTag(attachment.tags, publish)) &&
-			shownLink(attachment, publish),
+			(!needsPublishTag(attachment) || hasAnyTag(attachment.tags, publish)),
 		)
 		// Only published notes show their text; a note kept on a file is never shown.
 		.map(attachment => attachment.itemType === "Note" || attachment.note == null ? attachment : { ...attachment, note: null });
 }
 
-/** Whether a link reaches readers: a published PDF, an identifier, a supplement, or one its source publishes. */
-function shownLink(attachment: AttachmentVisibilityFields, publish: readonly string[]) {
-	return attachment.linkMode !== "linked_url" || isVisiblePdfAttachment(attachment) || isIdentifierAttachment(attachment) || isSupplement(attachment) || hasAnyTag(attachment.tags, publish);
+/**
+ * A note or an ordinary link, which readers get only with one of its record's publish tags. A stored file, a published
+ * PDF link, an identifier and a supplement need none. The admin asks the same of an attachment as it is being edited.
+ */
+export function needsPublishTag(attachment: AttachmentVisibilityFields & { itemType?: string | null }) {
+	if (attachment.itemType === "Note") return true;
+	return attachment.linkMode === "linked_url" && !isVisiblePdfAttachment(attachment) && !isIdentifierAttachment(attachment) && !isSupplement(attachment);
 }
 
 /**

@@ -1735,12 +1735,14 @@ export default function AdminWorkbench({
 						await flushDraft(parent.key);
 						if (!parent.draft) await openAdminDraft(parent.key);
 						const existing = documentAttachment(parent, true);
+						// The one made here before the record lists it; once listed, documentAttachment decides (a supplement isn't the PDF).
+						const created = createdPdfAttachments.current.get(parent.key);
 						attachmentKey =
 							existing?.sourceConnectionKey === "native"
 								? existing.key
-								: (createdPdfAttachments.current.get(
-										parent.key,
-									) ?? "");
+								: created && !parent.attachments.some((attachment) => attachment.key === created)
+									? created
+									: "";
 						if (!attachmentKey) {
 							const created = await createAdminDraft({
 								collections: [],

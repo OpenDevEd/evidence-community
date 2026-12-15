@@ -64,17 +64,25 @@ export function definitionFor(
 }
 
 /**
- * What kind of file an attachment is: a web link or a stored file, and its type. The form edits only the attachment's
- * schema fields (title, URL, access date), so a published attachment's editable payload never carries these; they
- * come from its published row unless the working draft says otherwise.
+ * An attachment as its working version leaves it, for the rules readers see it by (attachment-visibility.ts). The
+ * payload gives its tags and URL. What it holds never comes from the payload, which a draft can't change it in: a
+ * staged upload makes it a PDF, a pending removal leaves it empty, and otherwise it is what its row holds now.
  */
-export function attachmentFileKind(
-	detail: Pick<AdminItemDetail, "published">,
+export function editedAttachment(
+	detail: Pick<AdminItemDetail, "itemType" | "fileKind" | "fileDraft" | "fileRemovalPending">,
 	payload: Record<string, unknown>,
 ) {
-	const read = (field: "linkMode" | "contentType") =>
-		String(payload[field] ?? detail.published?.[field] ?? "");
-	return { linkMode: read("linkMode"), contentType: read("contentType") };
+	const held = detail.fileRemovalPending
+		? { linkMode: null, contentType: null }
+		: detail.fileDraft
+			? { linkMode: "imported_file", contentType: "application/pdf" }
+			: detail.fileKind;
+	return {
+		itemType: detail.itemType,
+		...held,
+		url: typeof payload.url === "string" ? payload.url : null,
+		tags: Array.isArray(payload.tags) ? payload.tags.filter((tag): tag is string => typeof tag === "string") : [],
+	};
 }
 
 export function editablePayloadFromDetail(

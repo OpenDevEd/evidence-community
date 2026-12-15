@@ -167,3 +167,32 @@ it("does not restore an old publisher when attachments are tagged during a draft
 		`)).rows).toEqual([{ institutionName: "New press" }]);
 	});
 });
+
+it("says what an attachment holds from its row, and which source's publish tags reach it from its record", async () => {
+	vi.mocked(getLibraryConfig).mockResolvedValue(libraryConfigSchema.parse(minimalLibraryConfig));
+	await withIsolatedPublicationDatabase(async (database, client) => {
+		await reports(client);
+		await client.query(`
+			INSERT INTO "itemIdentity" (key, "sourceConnectionKey", "sourceRecordKey")
+			VALUES ('LINKPDFA', 'native', 'LINKPDFA'), ('LINKDATA', 'native', 'LINKDATA');
+			INSERT INTO item (key, "sourceConnectionKey", "sourceRecordKey", "itemType", "parentItem", "linkMode", "contentType", url, deleted)
+			VALUES ('LINKPDFA', 'native', 'LINKPDFA', 'Attachment', 'RPTAAAAA', 'linked_url', 'application/pdf', 'https://example.org/a.pdf', 0),
+				('LINKDATA', 'native', 'LINKDATA', 'Attachment', 'RPTAAAAA', 'linked_url', 'text/html', 'https://example.org/data', 0);
+		`);
+		// The form never carries these, so an open draft leaves them as the row has them.
+		await openItemDraft(database, "LINKPDFA");
+
+		expect(await getAdminItemDetail(database, "LINKPDFA")).toMatchObject({
+			fileKind: { linkMode: "linked_url", contentType: "application/pdf" },
+			parentSourceConnectionKey: "native",
+		});
+		expect(await getAdminItemDetail(database, "LINKDATA")).toMatchObject({
+			fileKind: { linkMode: "linked_url", contentType: "text/html" },
+			parentSourceConnectionKey: "native",
+		});
+		expect(await getAdminItemDetail(database, "RPTAAAAA")).toMatchObject({
+			fileKind: { linkMode: null, contentType: null },
+			parentSourceConnectionKey: null,
+		});
+	});
+});
