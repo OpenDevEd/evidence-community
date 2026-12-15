@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { coveredPdf, filesHiddenFor, filterPublicAttachments, heldPdf, isListedAttachment, isVisiblePdfAttachment, itemPageAttachments, SUPPLEMENT_TAG } from "@/lib/attachment-visibility";
+import { coveredPdf, filesHiddenFor, filterPublicAttachments, heldPdf, isListedAttachment, isSupplement, isVisiblePdfAttachment, itemPageAttachments, SUPPLEMENT_TAG } from "@/lib/attachment-visibility";
 
 const pdfLink = {
 	linkMode: "linked_url",
@@ -66,6 +66,13 @@ it("lists a kept file an editor marked as a supplement under its record's own, n
 	// A file the community never published lists nothing: a name is no file readers can get (#1039 review).
 	expect(isListedAttachment({ ...marked, url: null, PDFCoverPageImage: null })).toBe(false);
 	expect(isListedAttachment({ linkMode: "imported_file", contentType: "text/csv", filename: "data.csv", url: null, tags: [SUPPLEMENT_TAG] })).toBe(false);
+	// The admin preview shows a staged file at this site's own path: it groups there as it will once published (#1039 review).
+	const staged = { ...marked, url: "/api/admin/items/SUPP0002/file/pdf?revision=1", PDFCoverPageImage: "/api/admin/items/SUPP0002/file/cover?revision=1" };
+	expect(isSupplement(staged)).toBe(true);
+	expect(isVisiblePdfAttachment(staged)).toBe(false);
+	expect(coveredPdf([staged, own])?.key).toBe("PDF00002");
+	// Another host's address written without its scheme is no file here.
+	expect(isSupplement({ ...marked, url: "//files.example/translation.pdf" })).toBe(false);
 	const rules = { hidden: [], publishBySource: {} };
 	const record = { licence: { kind: "zenodo", id: "cc-by-4.0" }, attachmentsData: [marked], sourceConnectionKey: "native" };
 	expect(filterPublicAttachments({ ...record, fileAccess: { mode: "private" } }, rules)).toEqual([]);
