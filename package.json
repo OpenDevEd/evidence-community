@@ -117,6 +117,7 @@
 		"@radix-ui/react-collapsible": "^1.1.20",
 		"@radix-ui/react-hover-card": "^1.1.23",
 		"@radix-ui/react-navigation-menu": "^1.4.1",
+		"@react-aria/interactions": "3.28.1",
 		"@supabase/supabase-js": "^2.118.0",
 		"@tanstack/react-form": "^1.6.3",
 		"@tanstack/react-table": "^8.21.3",
@@ -236,7 +237,24 @@
 			"esbuild": "^0.27.2"
 		},
 		"postcss": "^8.5.26",
+		"@react-aria/button": "3.15.1",
+		"@react-aria/dialog": "3.6.1",
+		"@react-aria/focus": "3.22.1",
+		"@react-aria/form": "3.2.1",
+		"@react-aria/grid": "3.15.1",
 		"@react-aria/i18n": "^3.13.1",
+		"@react-aria/interactions": "$@react-aria/interactions",
+		"@react-aria/label": "3.8.1",
+		"@react-aria/listbox": "3.16.1",
+		"@react-aria/menu": "3.22.1",
+		"@react-aria/selection": "3.28.1",
+		"@react-aria/utils": "3.34.1",
+		"@react-stately/collections": "3.13.1",
+		"@react-stately/list": "3.14.1",
+		"@react-stately/menu": "3.10.1",
+		"@react-stately/overlays": "3.7.1",
+		"@react-stately/selection": "3.21.1",
+		"@react-stately/utils": "3.12.1",
 		"@parcel/watcher": {
 			"picomatch": "^4.0.4"
 		}

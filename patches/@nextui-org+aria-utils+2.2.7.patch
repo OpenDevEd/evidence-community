@@ -579,9 +579,9 @@ index fc05c5a..1b2a5d7 100644
      "@nextui-org/shared-utils": "2.1.2",
 -    "@nextui-org/react-rsc-utils": "2.1.1"
 +    "@nextui-org/react-rsc-utils": "2.1.1",
-+    "@react-aria/focus": "3.19.0",
-+    "@react-aria/interactions": "3.22.5",
-+    "@react-aria/overlays": "3.24.0"
++    "@react-aria/focus": "^3.19.0",
++    "@react-aria/interactions": "^3.22.5",
++    "@react-aria/overlays": "^3.24.0"
    },
    "clean-package": "../../../clean-package.config.json",
    "module": "dist/index.mjs",

@@ -53,9 +53,41 @@ through the existing `patch-package` postinstall command.
 | Tabs, theme | [#5705](https://github.com/heroui-inc/heroui/pull/5705), [#5816](https://github.com/heroui-inc/heroui/pull/5816), and [#5846](https://github.com/heroui-inc/heroui/pull/5846). Replace the shared Framer Motion cursor with the upstream measured cursor, including resize handling. Theme changes are limited to cursor positioning, visibility and transitions. |
 
 The shared overlay hook lives in the existing aria-utils package so all callers
-use one stack without upgrading React Aria or the theme. Its added dependencies
-already exist at the specified versions in the lockfile. Both ESM and CommonJS
-entry points are patched, along with their type declarations.
+use one stack. Its added dependencies already exist at the specified versions
+in the lockfile. Both ESM and CommonJS entry points are patched, along with
+their type declarations.
+
+On touch screens, NextUI could start a ripple on pointer release before
+WebKit sent the click, leaving a link on the same page. The React Aria
+overrides give NextUI the press handler that waits for the click. Menus
+need the matching focus and selection hooks to return focus on Escape.
+The multiselect patch gives the menu trigger NextUI's toggle action so
+a second press closes the list.
+
+Most of these packages re-export the implementations the app ships with
+React Aria Components. Updating `react-aria` also changes their behaviour.
+Keeping the associated list, button and form packages together also
+keeps the old copies of those hooks out of the browser bundle.
+
+React Aria's `usePress` adds a layer to the document after the first
+paint. On Statistics that made Chromium lay out the whole page again.
+Its touch rule now ships in `src/styles/globals.css`. The React Aria
+patch removes the code that installs the rule. When updating it,
+check that `data-react-aria-pressable` and the touch action still match
+upstream, including Safari's handling of a scroll during a press.
+
+Statistics tables have no row selection. They used to render again on the
+first press anywhere on the page to update a long-press hint they never
+show. The grid now listens for input changes only when it can show that
+hint. When updating React Aria, check this on a table with row actions
+and replace selection as well as on Statistics.
+
+React Aria handles spaces within a typed search during capture and
+letters on keydown. NextUI's Select forwards only keydown to its button.
+The multiselect patch runs the two handlers in order and skips keys
+already consumed in capture. This lets readers choose an option by
+typing without opening the list. The Accordion and Table patches use
+`disallowTypeAhead` to keep typing from moving focus there.
 
 NextUI's modal hook pins `@react-aria/overlays` to 3.24.0. Its `ariaHideOutside`
 observer leaves newly opened `data-dialog-overlay` portals readable while the

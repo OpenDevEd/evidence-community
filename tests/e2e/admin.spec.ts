@@ -731,17 +731,24 @@ test.describe("overlay lifecycle", () => {
 		await page.keyboard.press("Escape");
 		await expect(page.getByRole("listbox", { includeHidden: true })).toHaveCount(0);
 		await expect(filters).toBeVisible();
+		await expect(add).toBeFocused();
 		await add.click();
 		await page.getByRole("option", { name: "Title", exact: true }).click();
 		const value = filters.getByRole("textbox", { name: "Title value" });
 		await value.fill("evidence");
-		await filters.locator('button[aria-label="Filter 1 field"]').click();
+		const field = filters.locator('button[aria-label="Filter 1 field"]');
+		await field.click();
 		await expect(page.getByRole("listbox", { includeHidden: true })).toHaveCount(1);
 		await expect(page.getByRole("listbox", { name: "Filter 1 field" })).toBeVisible();
 		await value.click();
 		await expect(page.getByRole("listbox", { includeHidden: true })).toHaveCount(0);
 		await expect(value).toBeFocused();
 		await expect(value).toHaveValue("evidence");
+		// Typing on the closed selector chooses a field without opening the list.
+		await field.press("c");
+		await expect(field).toBeFocused();
+		await expect(filters.getByRole("textbox", { name: "Creators value" })).toBeVisible();
+		await expect(page.getByRole("listbox")).toHaveCount(0);
 		await page.keyboard.press("Escape");
 		await expect(page.getByRole("dialog", { includeHidden: true })).toHaveCount(0);
 	});
