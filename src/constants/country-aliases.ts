@@ -439,7 +439,8 @@ export const COUNTRY_ALIASES: Readonly<Record<string, readonly string[]>> = {
 // Phrases that contain a country name or demonym but name something else: a dataset, a place in another country, a
 // region, a species, a donor, a journal or a language. Automatic country focus skips them; other mentions still count.
 // Found in October 2026 by reading what tagged the top countries of every library. Each entry is a regular expression
-// over lowercased text without accents, where hyphens are spaces.
+// over lowercased text without accents, where hyphens are spaces. Check preceding words in isQualifiedCountryName
+// below. A lookbehind here slows the scan of every word, even in records with no countries.
 export const NOT_COUNTRY_PHRASES: readonly string[] = [
 	// Datasets and publishers
 	"luxembourg (?:income|wealth) study",
@@ -456,7 +457,6 @@ export const NOT_COUNTRY_PHRASES: readonly string[] = [
 	"sudan savannah?",
 	"lake chad|chad basin",
 	"indian (?:ocean|subcontinent)",
-	"(?<=american )indians?",
 	"persian gulf",
 	"(?:south|east) china sea|sea of japan",
 	"lao cai|thai (?:nguyen|binh)",
@@ -488,5 +488,11 @@ export const NOT_COUNTRY_PHRASES: readonly string[] = [
 	"(?:chinese|french|spanish|german|russian|japanese|portuguese) as an? (?:foreign|second|additional) language",
 	"(?:french|spanish|portuguese|german) speaking",
 	"(?:in english and|available in) (?:french|spanish)|(?:french|spanish) version",
-	"(?<=brazilian )portuguese",
 ];
+
+// Only the second name is excluded. "Brazilian Portuguese" still counts for Brazil.
+export function isQualifiedCountryName(text: string, name: string, end: number) {
+	if (name === "indian" || name === "indians") return text.endsWith("american ", end - name.length);
+	if (name === "portuguese") return text.endsWith("brazilian ", end - name.length);
+	return false;
+}
