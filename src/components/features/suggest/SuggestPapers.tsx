@@ -12,10 +12,12 @@ import DialogModal from "@/components/nextui/DialogModal";
 import { Button } from "@/components/nextui/Button";
 import { Textarea } from "@/components/nextui/Textarea";
 import { Spinner } from "@/components/nextui/Spinner";
-import { SUGGEST_PARAM, useOpenScholarUrl, useReaderSession } from "@/components/layout/navbar/ReaderSession";
+import { SUGGEST_PARAM, useOpenScholarUrl, useReaderAccount, useReaderSession } from "@/components/layout/navbar/ReaderSession";
 import { useLibraryFeature } from "@/context/LibraryConfigProvider";
 import { useDebouncedValue } from "@/hooks/useDebounce";
-import { call, findPapers, messageOf, parse, PER_REQUEST, post, TITLE_MAX, TITLE_MIN, unnamed, type Row } from "./papers";
+import { readerKeys } from "@/lib/readers/collection-pages";
+import { fetcher } from "@/lib/utils";
+import { findPapers, messageOf, parse, PER_REQUEST, post, TITLE_MAX, TITLE_MIN, unnamed, type Row } from "./papers";
 
 type Translate = ReturnType<typeof useTranslations<"suggestPapers">>;
 type Picks = ReturnType<typeof useBasket>;
@@ -39,11 +41,8 @@ export function useSuggest() {
 	return (text?: string) => (reader ? void openSuggestPapers(text) : signInToSuggest(text ?? searchedFor()));
 }
 
-/** How many more papers the reader may suggest here today, read while they are signed in so the dialog opens knowing it. */
-const LEFT_KEY = "suggest-papers-left";
-const useLeft = () => useSWR(LEFT_KEY, () => call<{ left: number }>().then(({ left }) => left));
-/** The day's allowance as the dialog takes it: how many are left once known, and whether it couldn't be read, which is tried again by itself. */
-type Allowance = { left: number | undefined; failed: boolean };
+/** Papers left today, whether the read failed, and how to check again after sending papers. */
+type Allowance = { left: number | undefined; failed: boolean; refresh: () => void };
 
 /** A paper's name: its title, or what was pasted for it when nothing was found. */
 const nameOf = (row: Row) => row.title ?? row.raw;
@@ -248,7 +247,7 @@ const stayed = (result: { outcome: string } | undefined) => result?.outcome === 
  * stays, with why. What a failed send left behind is sent again whole, whatever the day's allowance has become:
  * the community counted those papers when it took the request, and takes the same request again.
  */
-function useSend({ basket, requestId, failure, remove, fail, renew }: Picks, room: number) {
+function useSend({ basket, requestId, failure, remove, fail, renew }: Picks, room: number, refresh: () => void) {
 	const t = useTranslations("suggestPapers");
 	const { mutate } = useSWRConfig();
 	const [sent, setSent] = useState<number | null>(null);
@@ -261,7 +260,7 @@ function useSend({ basket, requestId, failure, remove, fail, renew }: Picks, roo
 		remove(ready.filter((_, at) => !stayed(results[at])).map((row) => row.key));
 		if (refused) return fail(refused.message ?? t("failed"));
 		// What the day still allows is read again once everything went.
-		void mutate(LEFT_KEY);
+		refresh();
 		renew();
 		setSent(results.filter((result) => result.outcome === "queued").length);
 	};
@@ -306,7 +305,7 @@ function useSuggestion(first: string, allowance: Allowance, picks: Picks) {
 	const [text, setText] = useState(first);
 	const room = roomOf(allowance.left);
 	const find = useFind(text, room, add);
-	const sending = useSend(picks, room);
+	const sending = useSend(picks, room, allowance.refresh);
 	return {
 		...sending, text, basket,
 		...listStateOf(Boolean(text.trim()), find, allowance),
@@ -511,15 +510,10 @@ function SuggestContent({ first, allowance, picks, onClose }: { first: string; a
  * Suggest button comes back to that address, so the dialog is open when the page returns.
  */
 export function SuggestPapersDialog() {
-	const { reader } = useReaderSession();
-	// What a reader picked is theirs: once the session is another reader's, here or from another tab, the dialog starts with nothing.
-	return reader ? <ReaderSuggestDialog key={reader.id} /> : null;
-}
-
-function ReaderSuggestDialog() {
+	const reader = useReaderAccount();
 	const [text, setText] = useQueryState(SUGGEST_PARAM, parseAsString);
-	const left = useLeft();
-	const picks = useBasket(roomOf(left.data));
+	const { data, error, mutate } = useSWR<{ left: number }>(reader ? readerKeys(reader.id).allowance : null, fetcher);
+	const picks = useBasket(roomOf(data?.left));
 	// A window event, so the reader's menu and every Suggest button open the same dialog.
 	useEffect(() => {
 		const show = (event: Event) => void setText((event as CustomEvent<string>).detail);
@@ -530,7 +524,7 @@ function ReaderSuggestDialog() {
 	return (
 		<DialogModal isOpen={text !== null} onOpenChange={(next) => { if (!next) close(); }} size="2xl" classNames={{ base: "max-h-[calc(100dvh-0.5rem)] overflow-y-auto" }}>
 			<ModalContent>
-				<SuggestContent first={text ?? ""} allowance={{ left: left.data, failed: Boolean(left.error) }} picks={picks} onClose={close} />
+				<SuggestContent first={text ?? ""} allowance={{ left: data?.left, failed: Boolean(error), refresh: mutate }} picks={picks} onClose={close} />
 			</ModalContent>
 		</DialogModal>
 	);

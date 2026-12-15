@@ -26,7 +26,7 @@ import GenericHeader from "@/components/features/modals/GenericHeader";
 import { toast } from "@/components/layout/Toast";
 import { ReaderAvatar, readerDisplayName } from "@/components/layout/navbar/UserMenu";
 import { useReaderSession } from "@/components/layout/navbar/ReaderSession";
-import { useReaderData } from "@/hooks/useReaderData";
+import { useRefreshReaderData } from "@/hooks/useReaderData";
 import { fetcher } from "@/lib/utils";
 import { twMerge } from "@/lib/tw-merge";
 import type { ReaderCollectionRole } from "@/db/schema/tables/reader";
@@ -73,7 +73,7 @@ export function useSentInvitations(enabled: boolean) {
  * the tab. The lists' own hooks don't follow focus, and SWR sends focus only to a key's first hook.
  */
 function useSharingReload() {
-	const { refresh } = useReaderData();
+	const refresh = useRefreshReaderData();
 	const { mutate, error } = useSentInvitations(true);
 	const reload = () => Promise.all([refresh(), mutate()]);
 	const onFocus = useEffectEvent(() => void reload().catch((failure: unknown) => console.error("Reloading who a collection is shared with failed", failure)));

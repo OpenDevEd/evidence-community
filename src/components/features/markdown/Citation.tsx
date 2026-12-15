@@ -27,9 +27,9 @@ import {
 } from "@/components/ai-elements/InlineCitation";
 import CopyButton from "@/components/features/items/CopyButton";
 import { CompactBookmarkButton } from "@/components/features/items/LikeButton";
-import { CollectionPickerDialog, usePickerAhead } from "@/components/features/collections/CollectionPicker";
+import { useCollectionPicker, usePickerAhead } from "@/components/features/collections/CollectionPicker";
 import { Button } from "@/components/nextui/Button";
-import { useReaderData } from "@/hooks/useReaderData";
+import { ReaderControls } from "@/components/layout/navbar/ReaderSession";
 import {
 	PublicationHoverPreview,
 	publicationPreviewData,
@@ -99,10 +99,8 @@ function CitationCopyLink({
 
 /** Opens the collection picker for a record, read ahead as the pointer reaches for it. Only a signed-in reader has it. */
 function SaveToCollectionButton({ itemKey, onOpen }: { itemKey: string; onOpen: () => void }) {
-	const { reader } = useReaderData();
 	const picker = usePickerAhead(itemKey);
 	const t = useTranslations("ui");
-	if (!reader) return null;
 	return (
 		<Tooltip content={t("selectCollection")}>
 			<Button
@@ -477,10 +475,10 @@ export function PublicationLinkPreview({
 				<span className="pointer-events-auto flex shrink-0 items-center gap-1">
 					<AskAboutButton item={{ key: itemKey, title: preview.title === "-" ? itemKey : preview.title }} compact onAsked={onAsked} />
 					{onSaveToCollection ? (
-						<>
+						<ReaderControls>
 							<CompactBookmarkButton itemData={data.item} className={cardIconButtonClassName} />
 							<SaveToCollectionButton itemKey={itemKey} onOpen={onSaveToCollection} />
-						</>
+						</ReaderControls>
 					) : null}
 					<CitationCopyLink href={href} itemKey={itemKey} />
 				</span>
@@ -512,16 +510,12 @@ export function PublicationLink({
 	children: ReactNode;
 }) {
 	const [open, setOpen] = useState(false);
-	const [picking, setPicking] = useState(false);
-	// Mounted once first opened, then kept for its closing animation: an answer can hold many links.
-	const [pickerMounted, setPickerMounted] = useState(false);
+	const picker = useCollectionPicker({ itemKey, linksInNewTab: true });
 	const openAccess = use(CitedPublications)[itemKey]?.openAccess;
 	return (
 		<InlineCitation className="inline align-baseline">
 			{/* Beside the card, not in it: the card closes as the picker opens, and the picker stays. Its links open in a new tab, so the chat behind stays open. */}
-			{pickerMounted ? (
-				<CollectionPickerDialog itemKey={itemKey} isOpen={picking} onOpenChange={setPicking} onClose={() => setPicking(false)} linksInNewTab />
-			) : null}
+			{picker.dialog}
 			<InlineCitationCard open={open} onOpenChange={setOpen}>
 				<InlineCitationCardTrigger>
 					<a
@@ -550,8 +544,7 @@ export function PublicationLink({
 							onAsked={() => setOpen(false)}
 							onSaveToCollection={() => {
 								setOpen(false);
-								setPickerMounted(true);
-								setPicking(true);
+								picker.open();
 							}}
 						/>
 					</InlineCitationSource>

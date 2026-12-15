@@ -16,7 +16,7 @@ function useBookmark(itemData: Item | ListItem | undefined, revalidateResults?: 
   // The state being saved, until the lists reload.
   const [saving, setSaving] = useState<boolean>();
   const { trigger } = useSWRMutation(`/reader/bookmarks`, setter);
-  const { reader, data, refresh } = useReaderData();
+  const { data, refresh } = useReaderData();
   const saved = Boolean(itemData && data?.bookmarks[itemData.key]);
 
   const toggle = async () => {
@@ -37,17 +37,15 @@ function useBookmark(itemData: Item | ListItem | undefined, revalidateResults?: 
     setSaving(undefined);
   };
 
-  return { reader, saved, saving, mutationLoading, toggle };
+  return { saved, saving, mutationLoading, toggle };
 }
 
 const LikeButton = forwardRef<
   any,
   { itemData: Item | ListItem | undefined; className?: any, revalidateResults?: any }
 >(function LikeButton({ itemData, className, revalidateResults }, ref) {
-  const { reader, saved: isLiked, mutationLoading, toggle } = useBookmark(itemData, revalidateResults);
+  const { saved: isLiked, mutationLoading, toggle } = useBookmark(itemData, revalidateResults);
   const t = useTranslations("ui");
-
-  if (!reader) return null;
 
   return (
     <Button
@@ -74,9 +72,8 @@ export default LikeButton;
  * saving at once, rather than a spinner in its small space.
  */
 export function CompactBookmarkButton({ itemData, className }: { itemData: Item | ListItem | undefined; className?: string }) {
-  const { reader, saved, saving, mutationLoading, toggle } = useBookmark(itemData);
+  const { saved, saving, mutationLoading, toggle } = useBookmark(itemData);
   const t = useTranslations("ui");
-  if (!reader) return null;
   const isLiked = saving ?? saved;
   const label = isLiked ? t("removeBookmarkAction") : t("bookmarkAction");
   return (

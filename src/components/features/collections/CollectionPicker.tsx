@@ -32,7 +32,8 @@ import { CoverStack } from "@/components/features/collections/CoverStack";
 import { ListPager } from "@/components/features/collections/ListPager";
 import { MemberFaces } from "@/components/features/collections/CollectionPeople";
 import { useDebounce } from "@/hooks/useDebounce";
-import { useReaderData } from "@/hooks/useReaderData";
+import { useReaderAccount } from "@/components/layout/navbar/ReaderSession";
+import { useRefreshReaderData } from "@/hooks/useReaderData";
 import { Link } from "@/i18n/routing";
 import { twMerge } from "@/lib/tw-merge";
 import { READER_COLLECTION_NAME_LIMIT } from "@/lib/readers/collection-limits";
@@ -49,7 +50,7 @@ const SORT_ICONS = { recent: TimeQuarterPassIcon, name: SortingAZ01Icon } as con
  * shared with them that they edit, or all of them by name. While the next page is on its way, the last one stays.
  */
 function usePickerPage(itemKey: string | undefined, search: string, sort: Sort, page: number) {
-	const { reader } = useReaderData();
+	const reader = useReaderAccount();
 	const viewer = reader?.id ?? null;
 	const { data, isLoading } = useSWR<CollectionsPage<PickerCollection>>(reader ? pickerCollectionsKey({ viewer, search, sort, page, itemKey }) : null, fetcher, {
 		keepPreviousData: true,
@@ -80,7 +81,7 @@ const readingAhead = new Map<string, Promise<void>>();
  * that page is in, so it opens with its rows. A failed read opens it anyway, and the picker reads the page again.
  */
 export function usePickerAhead(itemKey: string | undefined) {
-	const { reader } = useReaderData();
+	const reader = useReaderAccount();
 	const { cache, mutate } = useSWRConfig();
 	const key = firstPickerPageKey(reader?.id ?? null, itemKey);
 	// Into the cache, so the picker's first frame has it; the picker reads it again as it opens.
@@ -106,29 +107,43 @@ async function post(path: string, body: object) {
 	return (await response.json()) as { id?: string };
 }
 
-/**
- * The collections a record goes into, as a dialog. `linksInNewTab` opens a collection in a new tab, for a dialog
- * opened over the chat, which a page change would close.
- */
-export function CollectionPickerDialog({
-	itemKey,
-	isOpen,
-	onOpenChange,
-	onClose,
-	revalidateResults,
-	collectionId,
-	linksInNewTab = false,
-}: {
+type PickerTarget = {
 	itemKey: string | undefined;
-	isOpen: boolean;
-	onOpenChange: (isOpen: boolean) => void;
-	onClose: () => void;
 	revalidateResults?: () => unknown;
 	/** The collection the list behind shows, if any. */
 	collectionId?: string;
 	linksInNewTab?: boolean;
-}) {
-	const { refresh } = useReaderData();
+};
+
+/** A long list has many pickers. Mount each on its first opening, then keep it for its closing animation. */
+export function useCollectionPicker(target: PickerTarget) {
+	const reader = useReaderAccount();
+	const [picker, setPicker] = useState<{ viewer: string; open: boolean }>();
+	// A picker can outlive its button in a chat. Drop its last page when its reader leaves.
+	if (picker && picker.viewer !== reader?.id) setPicker(undefined);
+	const change = (open: boolean) => {
+		if (reader) setPicker({ viewer: reader.id, open });
+	};
+	return {
+		open: () => change(true),
+		dialog: picker && picker.viewer === reader?.id ? <CollectionPickerDialog {...target} isOpen={picker.open} onOpenChange={change} /> : null,
+	};
+}
+
+/**
+ * The collections a record goes into, as a dialog. `linksInNewTab` opens a collection in a new tab, for a dialog
+ * opened over the chat, which a page change would close.
+ */
+function CollectionPickerDialog({
+	itemKey,
+	isOpen,
+	onOpenChange,
+	revalidateResults,
+	collectionId,
+	linksInNewTab = false,
+}: PickerTarget & { isOpen: boolean; onOpenChange: (isOpen: boolean) => void }) {
+	const onClose = () => onOpenChange(false);
+	const refresh = useRefreshReaderData();
 	const t = useTranslations("ui");
 	// Puts the record in the collection or takes it out. Taking it out of the collection this list shows closes the picker, as the record leaves the list behind it.
 	const onCollectionSelect = async (pressedCollectionId: string, heldRecord: boolean) => {
@@ -179,7 +194,7 @@ function CollectionPicker({
 	linksInNewTab?: boolean;
 }) {
 	const t = useTranslations("ui");
-	const { refresh } = useReaderData();
+	const refresh = useRefreshReaderData();
 	const [sort, setSort] = useState<Sort>("recent");
 	const [page, setPage] = useState(1);
 	const query = usePickerSearch(() => setPage(1));

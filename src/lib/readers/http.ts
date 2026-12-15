@@ -14,7 +14,8 @@ import type { Database } from "@/db/database-schema";
 
 import { invitationRefusal } from "./collection-invitations";
 import { clerkUserIdOf, MAX_COLLECTIONS_PAGE_SIZE } from "./data";
-import { getSignedInReader, type SignedInReader } from "./session";
+import type { Reader } from "./identity";
+import { getSignedInReader } from "./session";
 
 export const READER_RESPONSE_HEADERS = { "Cache-Control": "private, no-store" };
 
@@ -24,7 +25,7 @@ export function readerError(status: number, error: string) {
 
 type ReaderRequest =
 	| { response: Response }
-	| { response?: undefined; config: LibraryServerConfig; database: Database; reader: SignedInReader };
+	| { response?: undefined; config: LibraryServerConfig; database: Database; reader: Reader };
 
 /** The signed-in reader and their library's database, or the response to send instead. */
 export async function readReaderRequest(request: Request): Promise<ReaderRequest> {
@@ -93,7 +94,7 @@ const INVITATION_REFUSALS: Record<string, [number, string]> = {
  * anything else is logged and answered as OpenScholar being unreachable.
  */
 export async function forOpenScholar(
-	access: { database: Database; reader: SignedInReader; config: LibraryServerConfig },
+	access: { database: Database; reader: Reader; config: LibraryServerConfig },
 	label: string,
 	run: (clerkUserId: string) => Promise<Response>,
 ) {

@@ -2,26 +2,28 @@
 
 import useSWR, { useSWRConfig } from "swr";
 
-import { useReaderSession } from "@/components/layout/navbar/ReaderSession";
-import { useLibraryFeature } from "@/context/LibraryConfigProvider";
-import { isCollectionsKey } from "@/lib/readers/collection-pages";
+import { useReaderAccount } from "@/components/layout/navbar/ReaderSession";
+import { isCollectionsKey, readerKeys } from "@/lib/readers/collection-pages";
 import { fetcher } from "@/lib/utils";
 
 type ReaderData = { bookmarks: Record<string, string> };
 
-/**
- * The signed-in reader's bookmarks; nothing for anyone signed out. Their collections are read a page at a time where
- * they are listed. `refresh` reloads the bookmarks and every reader list already shown, such as a profile's list,
- * its collection covers and the pages of collections, after a bookmark or collection change.
- */
-export function useReaderData() {
-	const { reader } = useReaderSession();
-	const readerAccounts = useLibraryFeature("readerAccounts");
+/** After a change, reload the reader's bookmarks and the record and collection lists already shown. */
+function useReaderLists() {
+	const reader = useReaderAccount();
+	const bookmarks = reader ? readerKeys(reader.id).bookmarks : null;
 	const { mutate } = useSWRConfig();
-	const { data, mutate: mutateOwn } = useSWR<ReaderData>(reader && readerAccounts ? "/reader" : null, fetcher, {
-		revalidateOnFocus: false,
-	});
-	const refresh = () =>
-		Promise.all([mutateOwn(), mutate((key) => (typeof key === "string" && key.startsWith("/user/items/")) || isCollectionsKey(key))]);
-	return { reader: readerAccounts ? reader : null, data, refresh };
+	const refresh = () => mutate((key) => (typeof key === "string" && (key === bookmarks || key.startsWith("/user/items/"))) || isCollectionsKey(key));
+	return { bookmarks, refresh };
+}
+
+export function useRefreshReaderData() {
+	return useReaderLists().refresh;
+}
+
+/** Only bookmark buttons and the profile need to subscribe to these marks. The session decides whose data the server sends. */
+export function useReaderData() {
+	const { bookmarks, refresh } = useReaderLists();
+	const { data } = useSWR<ReaderData>(bookmarks, fetcher, { revalidateOnFocus: false });
+	return { data, refresh };
 }
