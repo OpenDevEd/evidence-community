@@ -5,12 +5,22 @@ import { item } from "@/db/schema/tables/item";
 import { contentHashOf, readingText } from "./reading-text";
 import type { StudyReading, StudyTypeKey } from "./study-types";
 
-type ReadingRow = Pick<typeof itemReading.$inferSelect, "studyType" | "typeConfidence" | "typedBy" | "input">;
+export const studyReadingColumns = {
+	studyType: itemReading.studyType,
+	typeConfidence: itemReading.typeConfidence,
+	typedBy: itemReading.typedBy,
+	input: itemReading.input,
+	contentHash: itemReading.contentHash,
+};
 
-/** A record's study type as readers see it: an editor's correction wins over what the reading found. */
-export function studyReadingOf(row: ReadingRow | undefined, corrected: StudyTypeKey | null | undefined): StudyReading | null {
-	if (corrected) return { type: corrected, by: "editor" };
-	return row ? { type: row.studyType, confidence: row.typeConfidence, by: row.typedBy, input: row.input } : null;
+type ReadingRow = Pick<typeof itemReading.$inferSelect, keyof typeof studyReadingColumns>;
+type RecordText = Pick<typeof item.$inferSelect, "title" | "abstractNote"> & { studyType?: StudyTypeKey | null };
+
+/** An editor's correction wins. Otherwise use a reading only if it was made from the record's current text. */
+export function studyReadingOf(record: RecordText, row: ReadingRow | null): StudyReading | null {
+	if (record.studyType) return { type: record.studyType, by: "editor" };
+	if (!row || row.contentHash !== contentHashOf(readingText(record.title, record.abstractNote))) return null;
+	return { type: row.studyType, confidence: row.typeConfidence, by: row.typedBy, input: row.input };
 }
 
 /**
@@ -18,12 +28,12 @@ export function studyReadingOf(row: ReadingRow | undefined, corrected: StudyType
  * text the record no longer has, as readers see it.
  */
 export async function readStudyReading(db: Pick<Database, "select">, itemKey: string) {
+	// Leave the editor's choice out of text so the inspector can show what the reading itself found.
 	const [row] = await db
-		.select({ studyType: itemReading.studyType, typeConfidence: itemReading.typeConfidence, typedBy: itemReading.typedBy, input: itemReading.input, contentHash: itemReading.contentHash, title: item.title, abstractNote: item.abstractNote })
+		.select({ text: { title: item.title, abstractNote: item.abstractNote }, reading: studyReadingColumns })
 		.from(itemReading)
 		.innerJoin(item, eq(item.key, itemReading.itemKey))
 		.where(eq(itemReading.itemKey, itemKey))
 		.limit(1);
-	if (!row || row.contentHash !== contentHashOf(readingText(row.title, row.abstractNote))) return null;
-	return studyReadingOf(row, null);
+	return row ? studyReadingOf(row.text, row.reading) : null;
 }
