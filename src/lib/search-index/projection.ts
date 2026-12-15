@@ -23,7 +23,7 @@ import {
 	institutionNameKey,
 } from "@/config/library-config/institutions";
 import { itemToCollection } from "@/db/schema/tables/itemToCollection";
-import { readItemTags } from "@/lib/item-memberships";
+import { itemMemberships, itemTags, readItemTags } from "@/lib/item-memberships";
 import { collectionBranchKeys } from "@/lib/collections";
 import { matchesItemKeys } from "@/db/record-queries";
 import { itemReading } from "@/db/schema/readings";
@@ -43,7 +43,7 @@ import { PDF_PRESENCE_ATTRIBUTE, SOURCES_FIELD } from "@/lib/search-filter-const
 import type { Item } from "@/app/api/item/types";
 import { bibliographicDateSearchFields } from "@/lib/bibliographic-date";
 import { resolvePublicDoi } from "@/lib/publication/publication-identifier-summary";
-import { readPublicIdentifiers } from "@/lib/publication/public-identifiers";
+import { identifierSources, identifierSummary, readPublicIdentifiers } from "@/lib/publication/public-identifiers";
 import { resolveTopicAncestry } from "@/lib/topics/catalog";
 
 export type SearchProjectionEvent = {
@@ -334,11 +334,32 @@ export async function resolveIndexEvents(
 	return { keys: [...keys].sort(), collections };
 }
 
-async function readProjectionRows(database: SearchProjectionDatabase, topLevelKeys: readonly string[], content: RecordContent) {
+type Publication = LibraryServerConfig["services"]["publication"];
+
+const institutionOrder = asc(itemInstitution.institutionName);
+const recordInstitutions = sql<(typeof itemInstitution.$inferSelect)[] | null>`(
+	select json_agg(${itemInstitution} order by ${institutionOrder}) from ${itemInstitution}
+	where ${itemInstitution.itemKey} = ${item.key}
+)`;
+
+async function readProjectionRows(
+	database: SearchProjectionDatabase,
+	topLevelKeys: readonly string[],
+	content: RecordContent,
+	publication: Publication,
+) {
+	// With a single key, equality lets PostgreSQL reuse its plan. Fetch the record's
+	// details at the same time. Batches read each list once across all the keys.
+	const one = topLevelKeys.length === 1;
 	const fields = content === "metadata" ? itemMetadataColumns : itemColumns;
 	const itemRows = await database
 		.select({
 			item: itemMetadataColumns,
+			...(one && { details: {
+				...itemMemberships,
+				...identifierSources(database, publication),
+				institutions: recordInstitutions,
+			} }),
 			addedAt: communityAddedAt,
 			reading: {
 				screenedOut: itemReading.screenedOut, studyType: itemReading.studyType,
@@ -355,29 +376,63 @@ async function readProjectionRows(database: SearchProjectionDatabase, topLevelKe
 		)
 		.leftJoin(itemReading, eq(itemReading.itemKey, item.key))
 		.leftJoin(...publicationReceipt)
-		.where(matchesItemKeys(item.key, topLevelKeys))
+		.where(one ? eq(item.key, topLevelKeys[0]) : matchesItemKeys(item.key, topLevelKeys))
 		.orderBy(asc(item.key))
-		.prepare("projection_parents").execute();
+		.prepare(one ? "projection_parent" : "projection_parents").execute();
 	// A record its sources screen out leaves the index, and comes back if a grade or source lets it in again.
 	const activeParents = itemRows.filter(
 		(row) => isPublicTopLevelItem(row.item) && row.item.deleted !== 1 && !row.reading?.screenedOut,
 	);
-	const activeParentKeys = activeParents.map(row => row.item.key);
-	const children = activeParentKeys.length ? await database.select(fields)
+	const records = activeParents.map(row => row.item);
+	const activeParentKeys = records.map(record => record.key);
+	const children = activeParentKeys.length ? await database.select({ ...fields, ...(one && { tags: itemTags(item.key) }) })
 		.from(item)
-		.where(matchesItemKeys(item.parentItem, activeParentKeys))
+		.where(one ? eq(item.parentItem, activeParentKeys[0]) : matchesItemKeys(item.parentItem, activeParentKeys))
 		.orderBy(asc(item.key))
-		.prepare(`projection_children_${content}`).execute() : [];
+		.prepare(`projection_children_${content}${one ? "_one" : ""}`).execute() : [];
 	const recordKeys = new Set(itemRows.filter(row => row.item.parentItem === null).map(row => row.item.key));
-	return { activeParents, activeParentKeys, children, recordKeys };
+	return { activeParents, activeParentKeys, records, children, recordKeys };
 }
 
-async function readMemberships(database: DatabaseTransaction, keys: readonly string[], catalog?: CollectionTree) {
-	const memberships = await database
-		.select({ itemKey: itemToCollection.itemKey, collectionKey: itemToCollection.collectionKey })
-		.from(itemToCollection)
-		.where(matchesItemKeys(itemToCollection.itemKey, keys))
-		.prepare("projection_collections").execute();
+async function readProjectionDetails(
+	database: SearchProjectionDatabase,
+	{ activeParents, activeParentKeys: keys, records, children }: Awaited<ReturnType<typeof readProjectionRows>>,
+	publication: Publication,
+) {
+	const parent = activeParents[0];
+	if (parent?.details) {
+		const { item: record } = parent;
+		const { identifiers, state, institutions, collectionKeys, tags } = parent.details;
+		const tagsByItem = new Map(children.map(child => [child.key, child.tags ?? []]));
+		tagsByItem.set(record.key, tags);
+		return {
+			tagsByItem,
+			memberships: collectionKeys.map(collectionKey => ({ itemKey: record.key, collectionKey })),
+			institutionRows: institutions ?? [],
+			identifiersByItem: new Map([[record.key, identifierSummary(record, publication, identifiers, state)]]),
+		};
+	}
+
+	const [tagsByItem, memberships, institutionRows, identifiersByItem] = await Promise.all([
+		readItemTags(database, [...keys, ...children.map(child => child.key)]),
+		database.select({ itemKey: itemToCollection.itemKey, collectionKey: itemToCollection.collectionKey })
+			.from(itemToCollection)
+			.where(matchesItemKeys(itemToCollection.itemKey, keys))
+			.prepare("projection_collections").execute(),
+		database.select().from(itemInstitution)
+			.where(matchesItemKeys(itemInstitution.itemKey, keys))
+			.orderBy(asc(itemInstitution.itemKey), institutionOrder)
+			.prepare("projection_institutions").execute(),
+		readPublicIdentifiers(database, records, publication),
+	]);
+	return { tagsByItem, memberships, institutionRows, identifiersByItem };
+}
+
+async function readMemberships(
+	database: DatabaseTransaction,
+	memberships: { itemKey: string; collectionKey: string }[],
+	catalog?: CollectionTree,
+) {
 	const byItem = Map.groupBy(memberships, row => row.itemKey);
 	// Without a shared tree, follow only these memberships. Unfiled records need no folder read.
 	const byKey = catalog ?? collectionTree(await readAncestors(database, memberships.map(row => row.collectionKey)));
@@ -413,17 +468,12 @@ async function buildSearchProjectionPlanForKeys(
 	// Only the indexer needs to read and split the text of PDF attachments.
 	const content = index ? "full" : "metadata";
 	const hiddenTags = config.content.tags.hidden;
-	const { activeParents, activeParentKeys, children, recordKeys } = await readProjectionRows(database, topLevelKeys, content);
+	const { publication } = config.services;
+	const rows = await readProjectionRows(database, topLevelKeys, content, publication);
+	const { activeParents, activeParentKeys, records, children, recordKeys } = rows;
 	if (!activeParentKeys.length) return projectionPlan(topLevelKeys, recordKeys, []);
-	const records = activeParents.map(row => row.item);
-	const [tagsByItem, membershipsOf, institutionRows, identifiersByItem, sources] = await Promise.all([
-		readItemTags(database, [...activeParentKeys, ...children.map(child => child.key)]),
-		readMemberships(database, activeParentKeys, index?.collections),
-		database.select().from(itemInstitution)
-			.where(matchesItemKeys(itemInstitution.itemKey, activeParentKeys))
-			.orderBy(asc(itemInstitution.itemKey), asc(itemInstitution.institutionName))
-			.prepare("projection_institutions").execute(),
-		readPublicIdentifiers(database, records, config.services.publication),
+	const [{ institutionRows, tagsByItem, identifiersByItem, memberships }, sources] = await Promise.all([
+		readProjectionDetails(database, rows, publication),
 		readItemSources(database, activeParentKeys),
 	]);
 	// The record's own institutions, and those plus its authors' affiliations.
@@ -436,9 +486,10 @@ async function buildSearchProjectionPlanForKeys(
 		institutionRows.filter((row) => row.source === "author"),
 	);
 	// Only linked works can have a snapshot. A DOI lookup can also belong to an unlinked record.
-	const [linksByItem, openAccessOf] = await Promise.all([
+	const [linksByItem, openAccessOf, membershipsOf] = await Promise.all([
 		getPublicItemLinksForKeys(database, activeParentKeys, { hiddenTags }),
 		readOpenAccess(database, { records, workKeys: sources.workKeys }),
+		readMemberships(database, memberships, index?.collections),
 	]);
 	const childrenByParent = Map.groupBy(children, child => child.parentItem);
 	const directTopicIds = uniqueSorted(
