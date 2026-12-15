@@ -1,3 +1,4 @@
+import { fileDisposition } from "@/lib/file-disposition";
 import { and, eq, isNotNull } from "drizzle-orm";
 import { itemFileDraft } from "@opendeved/evidence-library-core";
 import { NextResponse, type NextRequest } from "next/server";
@@ -94,7 +95,7 @@ const PDF_OBJECT_HEADERS: Record<PdfObject, (located: { filename: string; path: 
 	cover: ({ path }) => ({ "Content-Type": coverContentType(path) }),
 	file: ({ filename }) => ({
 		"Content-Type": "application/pdf",
-		"Content-Disposition": `inline; filename="${filename.replace(/["\\\r\n]/g, "_")}"`,
+		"Content-Disposition": fileDisposition(filename, "inline"),
 	}),
 };
 

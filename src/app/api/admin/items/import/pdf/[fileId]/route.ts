@@ -1,3 +1,4 @@
+import { fileDisposition } from "@/lib/file-disposition";
 import { type NextRequest, NextResponse } from "next/server";
 
 import { getNativeFileRuntime } from "@/lib/admin/file-runtime";
@@ -13,7 +14,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
 		const [{ fileId }, runtime] = await Promise.all([params, getNativeFileRuntime()]);
 		const { bytes, filename } = await readPdfImportFile(runtime.db, runtime.storage, fileId);
 		return new NextResponse(responseBytes(bytes), {
-			headers: { "Cache-Control": "private, max-age=3600", "Content-Disposition": `inline; filename*=UTF-8''${encodeURIComponent(filename)}`, "Content-Type": "application/pdf" },
+			headers: { "Cache-Control": "private, max-age=3600", "Content-Disposition": fileDisposition(filename, "inline"), "Content-Type": "application/pdf" },
 		});
 	} catch (error) {
 		return adminErrorResponse(error);
