@@ -4,7 +4,7 @@ import { Suspense } from "react";
 import { connection } from "next/server";
 import { getFormatter, getTranslations } from "next-intl/server";
 import { getLibraryConfig } from "@/config/library-config/server";
-import { BROWSE_PAGE_SIZE, BROWSE_YEAR, browsePageOf, neighboursOf, readBrowseMonths, readBrowsePage } from "@/lib/browse-records";
+import { BROWSE_PAGE_SIZE, BROWSE_YEAR, browsePageOf, neighboursOf, readBrowsePage } from "@/lib/browse-records";
 import { BrowseRecords, BrowseYearPlaceholder } from "@/components/browse/BrowsePages";
 
 type Props = { params: Promise<{ year: string; month: string }>; searchParams: Promise<{ page?: string }> };
@@ -39,9 +39,9 @@ async function Records({ params, searchParams }: Props) {
   const year = Number(rawYear), month = monthOf(rawMonth);
   const page = browsePageOf(rawPage);
   const config = await getLibraryConfig();
-  const [data, months, format] = await Promise.all([readBrowsePage(config, year, page, month), readBrowseMonths(config, year), getFormatter()]);
+  const [data, format] = await Promise.all([readBrowsePage(config, year, page, month), getFormatter()]);
   if (!data.total || page > data.pages) notFound();
   // The neighbours are the months beside this one that hold records, newest first as the year lists them.
-  const { older, newer } = neighboursOf(months.months.map((each) => each.month), month, (each) => ({ label: format.dateTime(new Date(Date.UTC(year, each - 1, 1)), { month: "long", timeZone: "UTC" }), href: `/browse/${year}/${String(each).padStart(2, "0")}` }));
+  const { older, newer } = neighboursOf(data.months, month, (each) => ({ label: format.dateTime(new Date(Date.UTC(year, each - 1, 1)), { month: "long", timeZone: "UTC" }), href: `/browse/${year}/${String(each).padStart(2, "0")}` }));
   return <BrowseRecords title={await titleOf(year, month)} back={{ label: String(year), href: `/browse/${year}` }} older={older} newer={newer} base={`/browse/${year}/${rawMonth}`} page={page} perPage={BROWSE_PAGE_SIZE} data={data} />;
 }
