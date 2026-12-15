@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { eq, like, sql } from "drizzle-orm";
+import { PDFDict, PDFDocument, PDFName, StandardFonts } from "pdf-lib";
 import { fetch as transport, Response } from "undici";
 import { forgetHosts } from "@opendeved/paper-pdf";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -576,6 +577,43 @@ describe("OpenAlex PDF processing", () => {
 		},
 		120_000,
 	);
+	it("stores both PDFs in a batch when one font maps glyphs to unpaired surrogates", async () => {
+		const document = await PDFDocument.create();
+		const font = await document.embedFont(StandardFonts.Helvetica);
+		document.addPage().drawText("A#B$C%D", { font });
+		await document.flush();
+		// Map # and $ to isolated surrogate halves and % to a valid supplementary character.
+		document.context.lookup(font.ref, PDFDict).set(PDFName.of("Encoding"), document.context.obj({
+			Type: "Encoding",
+			BaseEncoding: "WinAnsiEncoding",
+			Differences: [35, "uDF9F", "uD800", "u1F642"],
+		}));
+		vi.mocked(transport)
+			.mockResolvedValueOnce(new Response(await document.save()))
+			.mockResolvedValueOnce(new Response(await createPdf("Second paper")));
+
+		await withIsolatedPublicationDatabase(async (database) => {
+			await sources(database);
+			const processor = createOpenAlexAttachmentProcessor({ database, storage: new MemoryFileStorage(), maxPdfBytes: 1_000_000 });
+			const [first, firstPdf] = mapped();
+			const [second, secondPdf] = mapped(externalUrl + "?second", undefined, 124);
+			const sourceConnectionKey = "openalex-pdf-a";
+			await writeSourceIngestionBatch(database, {
+				sourceConnectionKey,
+				expectedCursor: {},
+				nextCursor: { completed: true },
+				mappingProfileVersion: "test",
+				fetchedAt: new Date(),
+				items: [first, await processor(firstPdf!, sourceConnectionKey), second, await processor(secondPdf!, sourceConnectionKey)],
+			});
+			const texts = await database.select({ text: item.fullTextPDF }).from(item).where(eq(item.itemType, "Attachment"));
+			expect(texts.map((row) => row.text)).toEqual(expect.arrayContaining([
+				expect.stringContaining("ABC🙂D"),
+				expect.stringContaining("Second paper"),
+			]));
+		});
+	});
+
 	it("publishes actual PDF bytes, consumes staging in the writer and reuses an unchanged publication", async () => {
 		await withIsolatedPublicationDatabase(async (database) => {
 			await sources(database);
