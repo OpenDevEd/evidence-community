@@ -2,7 +2,7 @@ import { and, asc, eq, inArray, or, sql } from "drizzle-orm";
 import { unionAll } from "drizzle-orm/pg-core";
 
 import { replaceSourcePairs, type SourcePair } from "./source-pairs";
-import { matchesItemKeys, prepareSingleRecord } from "@/db/record-queries";
+import { recordRead } from "@/db/record-queries";
 import { noHiddenTag } from "@/lib/public-item-visibility";
 import type { Database, DatabaseTransaction } from "@/db/database-schema";
 import { item } from "@/db/schema/tables/item";
@@ -95,13 +95,14 @@ export async function getPublicItemLinksForKeys(
 	if (keys.length === 0) return result;
 	// Each direction follows its own index. When both ends are wanted the
 	// link contributes to both records, with visibility checked on the other end.
+	const records = recordRead(keys);
 	const edges = (outgoing: boolean) => db.select({
 		fromKey: itemLink.fromKey,
 		kind: itemLink.kind,
 		toKey: itemLink.toKey,
 		createdAt: itemLink.createdAt,
 		other: sql<string>`${outgoing ? itemLink.toKey : itemLink.fromKey}`.as("other"),
-	}).from(itemLink).where(matchesItemKeys(outgoing ? itemLink.fromKey : itemLink.toKey, keys));
+	}).from(itemLink).where(records.match(outgoing ? itemLink.fromKey : itemLink.toKey));
 	const links = unionAll(edges(true), edges(false)).as("links");
 	const hiddenTags = options.hiddenTags ?? [];
 	const query = db.select({
@@ -113,7 +114,7 @@ export async function getPublicItemLinksForKeys(
 		.innerJoin(item, eq(item.key, links.other))
 		.where(and(eq(item.deleted, 0), noHiddenTag(db, hiddenTags, item.key)))
 		.orderBy(asc(links.createdAt), asc(links.fromKey), asc(links.toKey));
-	const rows = await prepareSingleRecord(keys, `record_links_${hiddenTags.length}`, query);
+	const rows = await records.prepareSingle(`record_links_${hiddenTags.length}`, query);
 	const sets = new Map<
 		string,
 		{ cites: Set<string>; citedBy: Set<string>; related: Set<string> }

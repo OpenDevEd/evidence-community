@@ -6,7 +6,7 @@ import { item } from "@/db/schema/tables/item";
 import { itemOpenAccessLookup } from "@/db/schema/tables/itemOpenAccessLookup";
 import { resolvePublicDoi } from "@/lib/publication/publication-identifier-summary";
 import { currentWork } from "./item-sources";
-import { matchesItemKeys, prepareSingleRecord } from "@/db/record-queries";
+import { recordRead } from "@/db/record-queries";
 
 const matchingLink = and(
 	eq(itemSourceLink.itemKey, sourceSnapshot.itemKey),
@@ -41,13 +41,14 @@ export async function readOpenAccess(
 ): Promise<(key: string, doi: string | null) => boolean | null> {
 	const keys = "records" in input ? input.records.map(row => row.key) : input;
 	if (keys.length === 0) return () => null;
+	const records = recordRead(keys);
 	const [fromSources, choices] = await Promise.all([
 		readSourceOpenAccess(database, keys, "records" in input ? input.workKeys : keys),
 		"records" in input ? input.records : database
 			.select({ key: item.key, openAccess: item.openAccess })
 			.from(item)
-			.where(and(matchesItemKeys(item.key, keys), isNotNull(item.openAccess)))
-			.prepare("record_access_choices").execute(),
+			.where(and(records.match(item.key), isNotNull(item.openAccess)))
+			.prepare(records.name("record_access_choices")).execute(),
 	]);
 	const choiceOf = new Map(choices.map((row) => [row.key, row.openAccess]));
 	return (key, doi) => choiceOf.get(key) ?? fromSources(key, doi);
@@ -62,8 +63,10 @@ async function readSourceOpenAccess(
 	keys: readonly string[],
 	workKeys: readonly string[] = keys,
 ): Promise<(key: string, doi?: string | null) => boolean | null> {
+	const records = recordRead(keys);
+	const linked = recordRead(workKeys);
 	const [works, lookups] = await Promise.all([
-		workKeys.length === 0 ? [] : prepareSingleRecord(workKeys, "record_access_works", database
+		workKeys.length === 0 ? [] : linked.prepareSingle("record_access_works", database
 			.select({
 				itemKey: sourceSnapshot.itemKey,
 				isOpenAccess: sql<boolean>`(array_agg((${accessFlag})::boolean ORDER BY ${newestFirst}))[1]`,
@@ -71,13 +74,13 @@ async function readSourceOpenAccess(
 			.from(sourceSnapshot)
 			.innerJoin(itemSourceLink, matchingLink)
 			.innerJoin(sourceConnection, matchingWork)
-			.where(and(matchesItemKeys(sourceSnapshot.itemKey, workKeys), knownAccess))
+			.where(and(linked.match(sourceSnapshot.itemKey), knownAccess))
 			.groupBy(sourceSnapshot.itemKey)),
 		database
 			.select({ itemKey: itemOpenAccessLookup.itemKey, doi: itemOpenAccessLookup.doi, isOpenAccess: itemOpenAccessLookup.isOpenAccess })
 			.from(itemOpenAccessLookup)
-			.where(and(matchesItemKeys(itemOpenAccessLookup.itemKey, keys), isNotNull(itemOpenAccessLookup.isOpenAccess)))
-			.prepare("record_access_lookups").execute(),
+			.where(and(records.match(itemOpenAccessLookup.itemKey), isNotNull(itemOpenAccessLookup.isOpenAccess)))
+			.prepare(records.name("record_access_lookups")).execute(),
 	]);
 	const fromWork = new Map(works.map((row) => [row.itemKey, row.isOpenAccess]));
 	const lookupOf = new Map(lookups.map((row) => [row.itemKey, row]));

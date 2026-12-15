@@ -1,6 +1,6 @@
 import type { LibraryServerConfig } from "@/config/library-config/schema";
 import { publicRecordReader } from "@/lib/publication/public-identifiers";
-import { matchesItemKeys } from "@/db/record-queries";
+import { recordRead } from "@/db/record-queries";
 import { cardFiles, type CardFile } from "@/lib/public-item-files";
 import { publicParentVisibility } from "@/lib/public-item-visibility";
 import { and } from "drizzle-orm";
@@ -15,10 +15,11 @@ type Reader = Pick<Database, "select">;
 export async function getPublicItemCovers(database: Reader, keys: readonly string[], config: LibraryServerConfig): Promise<Record<string, string>> {
 	if (!keys.length) return {};
 	const rules = publicTagRules(config);
+	const records = recordRead(keys);
 	const rows = await database.select({
 		key: item.key, ...cardFiles(database, rules.hidden, "cover"),
-	}).from(item).where(and(matchesItemKeys(item.key, keys), publicParentVisibility(database, rules.hidden)))
-		.prepare(`shelf_covers_${rules.hidden.length}`).execute();
+	}).from(item).where(and(records.match(item.key), publicParentVisibility(database, rules.hidden)))
+		.prepare(records.name(`shelf_covers_${rules.hidden.length}`)).execute();
 	return Object.fromEntries(rows.flatMap(row => {
 		const cover = publicFrontPdf(row, rules)?.PDFCoverPageImage;
 		return cover ? [[row.key, cover]] : [];

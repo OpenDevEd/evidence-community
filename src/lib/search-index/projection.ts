@@ -25,7 +25,7 @@ import {
 import { itemToCollection } from "@/db/schema/tables/itemToCollection";
 import { itemMemberships, itemTags, readItemTags } from "@/lib/item-memberships";
 import { collectionBranchKeys } from "@/lib/collections";
-import { matchesItemKeys } from "@/db/record-queries";
+import { matchesItemKeys, recordRead } from "@/db/record-queries";
 import { itemReading } from "@/db/schema/readings";
 import { studyReadingOf } from "@/lib/readings/reading";
 import { SURE, UNCERTAIN } from "@/lib/readings/study-types";
@@ -350,7 +350,8 @@ async function readProjectionRows(
 ) {
 	// With a single key, equality lets PostgreSQL reuse its plan. Fetch the record's
 	// details at the same time. Batches read each list once across all the keys.
-	const one = topLevelKeys.length === 1;
+	const parents = recordRead(topLevelKeys);
+	const { one } = parents;
 	const fields = content === "metadata" ? itemMetadataColumns : itemColumns;
 	const itemRows = await database
 		.select({
@@ -376,9 +377,9 @@ async function readProjectionRows(
 		)
 		.leftJoin(itemReading, eq(itemReading.itemKey, item.key))
 		.leftJoin(...publicationReceipt)
-		.where(one ? eq(item.key, topLevelKeys[0]) : matchesItemKeys(item.key, topLevelKeys))
+		.where(parents.match(item.key))
 		.orderBy(asc(item.key))
-		.prepare(one ? "projection_parent" : "projection_parents").execute();
+		.prepare(parents.name("projection_parents")).execute();
 	// A record its sources screen out leaves the index, and comes back if a grade or source lets it in again.
 	const activeParents = itemRows.filter(
 		(row) => isPublicTopLevelItem(row.item) && row.item.deleted !== 1 && !row.reading?.screenedOut,
@@ -387,9 +388,9 @@ async function readProjectionRows(
 	const activeParentKeys = records.map(record => record.key);
 	const children = activeParentKeys.length ? await database.select({ ...fields, ...(one && { tags: itemTags(item.key) }) })
 		.from(item)
-		.where(one ? eq(item.parentItem, activeParentKeys[0]) : matchesItemKeys(item.parentItem, activeParentKeys))
+		.where(one ? parents.match(item.parentItem) : matchesItemKeys(item.parentItem, activeParentKeys))
 		.orderBy(asc(item.key))
-		.prepare(`projection_children_${content}${one ? "_one" : ""}`).execute() : [];
+		.prepare(parents.name(`projection_children_${content}`)).execute() : [];
 	const recordKeys = new Set(itemRows.filter(row => row.item.parentItem === null).map(row => row.item.key));
 	return { activeParents, activeParentKeys, records, children, recordKeys };
 }
@@ -413,16 +414,17 @@ async function readProjectionDetails(
 		};
 	}
 
+	const active = recordRead(keys);
 	const [tagsByItem, memberships, institutionRows, identifiersByItem] = await Promise.all([
 		readItemTags(database, [...keys, ...children.map(child => child.key)]),
 		database.select({ itemKey: itemToCollection.itemKey, collectionKey: itemToCollection.collectionKey })
 			.from(itemToCollection)
-			.where(matchesItemKeys(itemToCollection.itemKey, keys))
-			.prepare("projection_collections").execute(),
+			.where(active.match(itemToCollection.itemKey))
+			.prepare(active.name("projection_collections")).execute(),
 		database.select().from(itemInstitution)
-			.where(matchesItemKeys(itemInstitution.itemKey, keys))
+			.where(active.match(itemInstitution.itemKey))
 			.orderBy(asc(itemInstitution.itemKey), institutionOrder)
-			.prepare("projection_institutions").execute(),
+			.prepare(active.name("projection_institutions")).execute(),
 		readPublicIdentifiers(database, records, publication),
 	]);
 	return { tagsByItem, memberships, institutionRows, identifiersByItem };

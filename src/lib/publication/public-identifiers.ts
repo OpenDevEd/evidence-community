@@ -9,7 +9,7 @@ import type { PublicationIdentifierSummary } from "./publication-display-adapter
 import { item } from "@/db/schema/tables/item";
 import { itemToTag } from "@/db/schema/tables/itemToTag";
 import { itemTags } from "@/lib/item-memberships";
-import { matchesItemKeys, prepareSingleRecord } from "@/db/record-queries";
+import { matchesItemKeys, recordRead } from "@/db/record-queries";
 import { publicItemVisibility, publicParentVisibility } from "@/lib/public-item-visibility";
 
 type Reader = Pick<Database, "select">;
@@ -41,9 +41,9 @@ function currentZenodo(publication: Publication) {
 
 const file = alias(item, "doiFile");
 
-function doiFiles(database: Reader, keys?: readonly string[]) {
+function doiFiles(database: Reader, parent = eq(file.parentItem, item.key)) {
 	return database.select({ parent: file.parentItem, url: file.url, tags: itemTags(file.key) }).from(file).where(and(
-		keys ? matchesItemKeys(file.parentItem, keys) : eq(file.parentItem, item.key),
+		parent,
 		publicItemVisibility(database, [], file),
 		// Only narrow candidates here. resolveBibliographicDoi owns the exact tag
 		// match, including whitespace that PostgreSQL trim() leaves in place.
@@ -142,7 +142,7 @@ export function publicRecordReader<Fields extends SelectedFields>(
 	const single = reader(true);
 	const batch = reader(false);
 	return async (db: Reader, keys: readonly string[], config: LibraryServerConfig) => {
-		const records = keys.length === 1
+		const records = recordRead(keys).one
 			? await single(db, config).execute({ key: keys[0] })
 			: await batch(db, config).execute({ keys });
 		const dois = await readPublicDois(db, records, config, detail);
@@ -170,9 +170,10 @@ export async function readPublicDois(database: Reader, records: readonly (DoiRec
 }
 
 async function batchSources(database: Reader, records: readonly DoiRecord[], publication: Publication, detail: Detail) {
+	const parents = recordRead(records.map(record => record.key));
 	const [identifiers, attachments] = await Promise.all([
 		readPublicIdentifiers(database, records, publication, detail),
-		doiFiles(database, records.map(record => record.key)).prepare("public_doi_attachments").execute(),
+		doiFiles(database, parents.match(file.parentItem)).prepare(parents.name("public_doi_attachments")).execute(),
 	]);
 	return { identifiers, files: Map.groupBy(attachments, row => row.parent) };
 }
@@ -182,11 +183,12 @@ export async function readPublicIdentifiers(database: Reader, records: readonly 
 	const summaries = new Map<string, PublicationIdentifierSummary>();
 	const keys = records.map(record => record.key);
 	if (!keys.length) return summaries;
+	const parents = recordRead(keys);
 	const [ids, states] = await Promise.all([
-		prepareSingleRecord(keys, "public_identifiers", database.select({ itemKey: id.itemKey, ...idColumns }).from(id)
-			.where(and(matchesItemKeys(id.itemKey, keys), currentIdentifiers(publication)))),
+		parents.prepareSingle("public_identifiers", database.select({ itemKey: id.itemKey, ...idColumns }).from(id)
+			.where(and(parents.match(id.itemKey), currentIdentifiers(publication)))),
 		detail === "doi" ? [] : database.select({ itemKey: state.itemKey, ...stateColumns }).from(state)
-			.where(and(matchesItemKeys(state.itemKey, keys), currentZenodo(publication))).prepare("public_zenodo_state").execute(),
+			.where(and(parents.match(state.itemKey), currentZenodo(publication))).prepare(parents.name("public_zenodo_state")).execute(),
 	]);
 	const byKey = Map.groupBy(ids, row => row.itemKey);
 	const sync = new Map(states.map(row => [row.itemKey, row]));
