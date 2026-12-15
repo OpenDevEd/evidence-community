@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
+import { coveredPdf } from "@/lib/attachment-visibility";
 import useSWR from "swr";
 import { useFormatter, useTranslations } from "next-intl";
 import { ModalBody, ModalContent, ModalFooter } from "@nextui-org/react";
@@ -1112,7 +1113,7 @@ function CoverWall({ userId, hasBookmarks }: { userId: string; hasBookmarks: boo
 						>
 							{record ? (
 								<PdfCover
-									src={record.attachmentsData?.find((attachment) => attachment.PDFCoverPageImage)?.PDFCoverPageImage}
+									src={coveredPdf(record.attachmentsData)?.PDFCoverPageImage}
 									alt=""
 									title={record.title ?? undefined}
 									className="aspect-[3/4] w-full object-cover shadow-md"

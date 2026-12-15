@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getItemRaw } from "../../route";
 import { readPublicDownload } from "@/lib/public-item-files";
 import { PDFDocument } from "pdf-lib";
-import { fetchPublicFile } from "@/lib/public-fetch";
+import { fetchPublicFile, publicRequest } from "@/lib/public-fetch";
 import { getLibraryConfig } from "@/config/library-config/server";
 import { buildSiteUrl } from "@/lib/site-url";
 import { responseBytes } from "@/lib/response-bytes";
@@ -28,12 +28,33 @@ async function modifyPDFMetadata(
 	}
 }
 
+/**
+ * A file saved rather than shown: the source's own answer when it already says so, otherwise its bytes passed through
+ * with this address's name on them, so a picture or a text file a browser would show still saves and the reader stays
+ * on the record. Passed through as it arrives, never held, whatever its size.
+ */
+async function savedFile(url: string, filename: string | null | undefined) {
+	const response = await publicRequest(new URL(url), { method: "GET" }).catch(() => null);
+	if (!response?.ok || !response.body || /^\s*attachment/iu.test(response.headers.get("content-disposition") ?? "")) {
+		await response?.body?.cancel();
+		return NextResponse.redirect(url);
+	}
+	const headers = new Headers({
+		"Content-Type": response.headers.get("content-type") ?? "application/octet-stream",
+		"Content-Disposition": filename ? fileDisposition(filename, "attachment") : "attachment",
+		"X-Content-Type-Options": "nosniff",
+	});
+	const length = response.headers.get("content-length");
+	if (length) headers.set("Content-Length", length);
+	return new NextResponse(response.body as ReadableStream<Uint8Array>, { status: 200, headers });
+}
+
 export async function GET(
 	request: NextRequest,
 	props: { params: Promise<{ key: string; attachmentKey: string }> }
 ) {
 	const { key: itemKey, attachmentKey } = await props.params;
-	// `?download` saves the PDF (a supplement's Download); without it, the browser shows it.
+	// `?download` saves the file (a supplement's Download); without it, the browser shows a PDF.
 	const disposition = request.nextUrl.searchParams.has("download") ? "attachment" : "inline";
 
 	const config = await getLibraryConfig();
@@ -93,6 +114,6 @@ export async function GET(
 		console.warn("PDF modification failed, falling back to original URL");
 	}
 
-	// For non-PDF attachments or failed PDF modification, redirect to source
-	return NextResponse.redirect(attachment.url);
+	// Any other file, or a PDF that could not be read: saved when asked, otherwise from its source.
+	return disposition === "attachment" ? savedFile(attachment.url, attachment.filename) : NextResponse.redirect(attachment.url);
 }

@@ -3,6 +3,7 @@ import { getCachedItemPage, getCachedItemSmall } from "@/app/api/cache";
 import { Item } from "@/app/api/item/types";
 import { Metadata } from "next";
 import { creatorDisplayName } from "@/lib/creator-display-name";
+import { coveredPdf } from "@/lib/attachment-visibility";
 import { getLibraryConfig } from "@/config/library-config/server";
 import { getRecordCitationLinks } from "@/config/library-config/exports";
 import { buildSiteUrl } from "@/lib/site-url";
@@ -54,9 +55,7 @@ export async function generateMetadata(props: {
 	const item: Item = data.item;
 	const authors = (item.creators ?? []).filter(creator => creator.creatorType === "author").map(creatorDisplayName).filter(Boolean);
 	const extraValues = getExtraValues(item.extra ?? "");
-	const pdfWithImage = item.attachmentsData?.find(
-		(a: any) => a.PDFCoverPageImage
-	);
+	const pdfWithImage = coveredPdf(item.attachmentsData);
 
 	const shareImage = pdfWithImage?.PDFCoverPageImage
 		? { url: convertToImageURL(pdfWithImage.PDFCoverPageImage), width: pdfWithImage.PDFCoverPageWidth ?? undefined, height: pdfWithImage.PDFCoverPageHeight ?? undefined, alt: item.title ?? "" }

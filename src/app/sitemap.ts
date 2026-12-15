@@ -3,6 +3,7 @@ import { PHASE_PRODUCTION_BUILD } from "next/constants";
 import { notFound } from "next/navigation";
 import { connection } from "next/server";
 import { cacheLife, cacheTag } from "next/cache";
+import { isVisiblePdfAttachment } from "@/lib/attachment-visibility";
 import { getDatabaseForConfig } from "@/db";
 import { readSitemapKeys } from "@/lib/library-export-records";
 import { searchKeys } from "@/lib/search";
@@ -56,7 +57,7 @@ async function readSitemapRecordEntries(configRevision: string, libraryConfig: L
 		try {
 			const response = await searchKeys(libraryConfig, keys, { number: 1, size: keys.length }, {
 				exactTotal: false,
-				returned: { only: ["key", "updatedAt", "attachmentsData.PDFCoverPageImage", "attachmentsData.title"] },
+				returned: { only: ["key", "updatedAt", "attachmentsData.PDFCoverPageImage", "attachmentsData.title", "attachmentsData.tags", "attachmentsData.url"] },
 			});
 			records = response.hits;
 			break;
@@ -79,7 +80,7 @@ async function readSitemapRecordEntries(configRevision: string, libraryConfig: L
 		lastModified: item.updatedAt,
 		// No language alternates: every language version of a record names this address as canonical.
 		images: item.attachmentsData
-			?.filter((attachment: any) => attachment.PDFCoverPageImage)
+			?.filter((attachment: any) => attachment.PDFCoverPageImage && isVisiblePdfAttachment(attachment))
 				.map((attachment: any) =>
 					convertToImageURL(
 						attachment.PDFCoverPageImage,

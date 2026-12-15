@@ -305,10 +305,18 @@ function SideCard({ children }: { children: ReactNode }) {
 }
 
 /** The format a supplement's name or type gives, said beside its title; none for a link to a page. */
+/** The type a supplement's link says it serves, or nothing for a web page. */
+function linkedType(data: Item) {
+	const type = data.contentType?.split(";")[0]?.trim().toLowerCase();
+	return type && type !== "text/html" ? type : null;
+}
+
+/** A supplement's format as readers know it: its file's extension, or its type's short name (CSV, PNG, PDF). */
 function supplementFormat(data: Item) {
 	const extension = data.filename?.match(/\.([a-z0-9]{1,5})$/iu)?.[1];
 	if (extension) return extension.toUpperCase();
-	return data.contentType?.toLowerCase() === "application/pdf" ? "PDF" : null;
+	const short = linkedType(data)?.split("/")[1];
+	return short && /^[a-z0-9]{2,5}$/u.test(short) ? short.toUpperCase() : null;
 }
 
 /**
@@ -330,7 +338,8 @@ export function SupplementList({ supplements, item }: { supplements: Item[]; ite
 function SupplementRow({ data, item }: { data: Item; item: Item }) {
 	const t = useTranslations("ui");
 	const format = supplementFormat(data);
-	const page = data.linkMode === "linked_url" && !data.filename && format !== "PDF";
+	// A web page opens where it is; a file, whatever its source, is viewed or saved through the record.
+	const page = data.linkMode === "linked_url" && !data.filename && !linkedType(data);
 	return (
 		<li className="flex flex-wrap items-center gap-x-4 gap-y-1 py-2.5">
 			<span className="flex min-w-0 flex-1 basis-56 items-start gap-2.5">

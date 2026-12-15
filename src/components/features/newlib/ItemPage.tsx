@@ -1370,7 +1370,8 @@ function ItemNotes({ item }: { item: Item | undefined }) {
 	const links = item?.attachmentsData?.filter(
 		(attachment) =>
 			isPublishedLink(attachment, publishTags) &&
-			!isVisiblePdfAttachment(attachment),
+			!isVisiblePdfAttachment(attachment) &&
+			!isSupplement(attachment),
 	);
 
 	const notesDescription = useNotesDescription();

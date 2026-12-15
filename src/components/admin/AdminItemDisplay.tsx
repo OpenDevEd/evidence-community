@@ -164,13 +164,17 @@ export function AttachmentDisplay({ tags, readOnly, onChange, publishTags, suppl
 	onChange: (tags: string[]) => void;
 	/** The tags that make this note or link public; omitted for attachments shown without one. */
 	publishTags?: readonly string[];
-	/** Whether it is a file, which may be listed as a supplement of its record; a note may not. */
+	/**
+	 * Whether readers could get it as a supplement of its record (attachment-visibility.ts `canBeSupplement`); a note
+	 * may not be one. One already marked keeps its switch so the mark can be undone.
+	 */
 	supplement?: boolean;
 }) {
 	const { content } = useLibraryConfig();
 	const hidden = hasAnyTag(tags, content.tags.hidden);
 	const unpublished = Boolean(publishTags) && !hasAnyTag(tags, publishTags ?? []);
-	const isSupplement = supplement && hasSupplementTag(tags);
+	const isSupplement = hasSupplementTag(tags);
+	const offered = supplement || isSupplement;
 	return (
 		<section aria-label="Community display">
 			<AdminStatusAccordion
@@ -191,7 +195,7 @@ export function AttachmentDisplay({ tags, readOnly, onChange, publishTags, suppl
 				}
 			>
 				<DisplayToggles tags={tags} readOnly={readOnly} onChange={onChange} keys={["hidden"]}>
-					{supplement ? (
+					{offered ? (
 						<Switch
 							color="accent"
 							isSelected={isSupplement}

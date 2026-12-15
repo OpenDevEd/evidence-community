@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { filesHiddenFor, filterPublicAttachments, heldPdf, isListedAttachment, isVisiblePdfAttachment, itemPageAttachments, SUPPLEMENT_TAG } from "@/lib/attachment-visibility";
+import { coveredPdf, filesHiddenFor, filterPublicAttachments, heldPdf, isListedAttachment, isVisiblePdfAttachment, itemPageAttachments, SUPPLEMENT_TAG } from "@/lib/attachment-visibility";
 
 const pdfLink = {
 	linkMode: "linked_url",
@@ -56,11 +56,16 @@ it("never takes a report's PDF supplement for its record's PDF, and still lists 
 
 // An editor marks any attachment as a supplement in the admin, a file the community keeps as well as a link.
 it("lists a kept file an editor marked as a supplement under its record's own, never as its PDF, and keeps it private with them", () => {
-	const marked = { key: "SUPP0002", deleted: 0, itemType: "Attachment", linkMode: "imported_file", filename: "translation.pdf", PDFCoverPageImage: "https://files.example/cover.png", tags: [SUPPLEMENT_TAG] };
+	const marked = { key: "SUPP0002", deleted: 0, itemType: "Attachment", linkMode: "imported_file", filename: "translation.pdf", url: "https://files.example/translation.pdf", PDFCoverPageImage: "https://files.example/cover.png", tags: [SUPPLEMENT_TAG] };
 	expect(isVisiblePdfAttachment(marked)).toBe(false);
 	expect(isListedAttachment(marked)).toBe(true);
-	// One with no file yet lists nothing.
-	expect(isListedAttachment({ ...marked, filename: null, PDFCoverPageImage: null })).toBe(false);
+	// Its cover never stands for the record, wherever the record's picture shows.
+	const own = { ...marked, key: "PDF00002", tags: [], PDFCoverPageImage: "https://files.example/own.png" };
+	expect(coveredPdf([marked, own])?.key).toBe("PDF00002");
+	expect(coveredPdf([marked])).toBeUndefined();
+	// A file the community never published lists nothing: a name is no file readers can get (#1039 review).
+	expect(isListedAttachment({ ...marked, url: null, PDFCoverPageImage: null })).toBe(false);
+	expect(isListedAttachment({ linkMode: "imported_file", contentType: "text/csv", filename: "data.csv", url: null, tags: [SUPPLEMENT_TAG] })).toBe(false);
 	const rules = { hidden: [], publishBySource: {} };
 	const record = { licence: { kind: "zenodo", id: "cc-by-4.0" }, attachmentsData: [marked], sourceConnectionKey: "native" };
 	expect(filterPublicAttachments({ ...record, fileAccess: { mode: "private" } }, rules)).toEqual([]);

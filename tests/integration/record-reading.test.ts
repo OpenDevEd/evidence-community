@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { SUPPLEMENT_TAG } from "@/lib/attachment-visibility";
 import { expect, it, vi } from "vitest";
 vi.mock("server-only", () => ({}));
 import { libraryConfigSchema } from "@/config/library-config/schema";
@@ -291,15 +292,20 @@ it("asks a type Jev was unsure of again from the record's PDF once it arrives", 
 		});
 		await runReadingCycle(db, config, undefined, jev(unsure).request);
 
-		await client.query(`INSERT INTO "itemIdentity" (key, "sourceConnectionKey", "sourceRecordKey") VALUES ('UNSUREP2', $1, 'UNSUREP2')`, [source.key]);
+		await client.query(`INSERT INTO "itemIdentity" (key, "sourceConnectionKey", "sourceRecordKey") VALUES ('UNSUREM2', $1, 'UNSUREM2'), ('UNSUREP2', $1, 'UNSUREP2')`, [source.key]);
+		// A supplement, first by key, is never read as the record's PDF.
 		await client.query(`INSERT INTO item (key, "sourceConnectionKey", "sourceRecordKey", "itemType", "parentItem", "fullTextPDF", revision)
-			VALUES ('UNSUREP2', $1, 'UNSUREP2', 'Attachment', 'UNSURE22', '**|| PAGE 1 ||** Methods. We searched five databases and pooled 30 trials in a meta-analysis.', 1)`, [source.key]);
+			VALUES ('UNSUREM2', $1, 'UNSUREM2', 'Attachment', 'UNSURE22', '**|| PAGE 1 ||** Annex. Interview guide for teachers.', 1),
+				('UNSUREP2', $1, 'UNSUREP2', 'Attachment', 'UNSURE22', '**|| PAGE 1 ||** Methods. We searched five databases and pooled 30 trials in a meta-analysis.', 1)`, [source.key]);
+		await client.query(`INSERT INTO tag (name) VALUES ($1) ON CONFLICT DO NOTHING`, [SUPPLEMENT_TAG]);
+		await client.query(`INSERT INTO "itemToTag" ("itemKey", "tagName") VALUES ('UNSUREM2', $1)`, [SUPPLEMENT_TAG]);
 		await client.query(`INSERT INTO outbox ("entityType", "entityKey", operation, revision) VALUES ('item', 'UNSUREP2', 'upsert', 1)`);
 		const fromPdf = jev(answering);
 		await runReadingCycle(db, config, undefined, fromPdf.request);
 		expect(fromPdf.asked).toEqual([["type"]]);
 		const sent = JSON.parse(String(vi.mocked(fromPdf.request).mock.calls[0]![1]!.body)) as { state: { fullTextOpening?: string } };
 		expect(sent.state.fullTextOpening).toContain("pooled 30 trials");
+		expect(sent.state.fullTextOpening).not.toContain("Interview guide");
 		expect(await db.select({ type: itemReading.studyType, input: itemReading.input }).from(itemReading)).toEqual([{ type: "meta-analysis", input: "pdf" }]);
 	});
 }, 120_000);

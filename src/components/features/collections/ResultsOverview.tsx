@@ -1,6 +1,7 @@
 "use client";
 
 import { HugeiconsIcon } from "@/components/icons/Hugeicon";
+import { coveredPdf } from "@/lib/attachment-visibility";
 import { AiMagicIcon, ArrowDown01Icon, ArrowRight01Icon, BalanceScaleIcon, Cancel01Icon, Database02Icon, FileSearchIcon, PercentCircleIcon, Tick01Icon, UserEdit01Icon, UserMultiple02Icon } from "@hugeicons/core-free-icons";
 import type { FacetDistribution } from "@/lib/search-engine";
 import { useFormatter, useTranslations } from "next-intl";
@@ -787,7 +788,7 @@ function CitedRow({ item, stale }: { item: ListItem; stale: boolean }) {
 			{/* The list is widened by this row's padding, so its clip never cuts the row's hover. */}
 			<Link {...link} onClick={handOff} className="group/row flex min-w-0 gap-4 rounded-xl p-2 outline-none transition-colors hover:bg-black/5 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent dark:hover:bg-white/5">
 				<span className="block w-16 shrink-0 self-start overflow-hidden rounded-md shadow-md transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover/row:-translate-y-0.5 motion-reduce:transition-none [&_img]:aspect-[3/4] [&_img]:object-cover [&_img]:object-top">
-					<PdfCover src={item.attachmentsData?.find((attachment) => attachment.PDFCoverPageImage)?.PDFCoverPageImage} alt="" width={64} title={item.title ?? undefined} />
+					<PdfCover src={coveredPdf(item.attachmentsData)?.PDFCoverPageImage} alt="" width={64} title={item.title ?? undefined} />
 				</span>
 				<span className="flex min-w-0 flex-1 flex-col gap-1.5">
 					<span className="flex items-baseline gap-1.5">

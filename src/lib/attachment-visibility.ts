@@ -33,6 +33,11 @@ export function isVisiblePdfAttachment(
 	);
 }
 
+/** The record's own PDF with a cover, which stands for it wherever its picture shows: never a supplement's. */
+export function coveredPdf<T extends AttachmentVisibilityFields>(attachments: readonly T[] | null | undefined) {
+	return attachments?.find((attachment) => attachment.PDFCoverPageImage && isVisiblePdfAttachment(attachment));
+}
+
 /** Readers see a PDF with a cover first, then the first linked PDF. */
 export function frontPdf<T extends AttachmentVisibilityFields>(pdfs: readonly T[]) {
 	return pdfs.find(pdf => pdf.PDFCoverPageImage) ?? pdfs[0];
@@ -48,12 +53,21 @@ export const SUPPLEMENT_TAG = "_r:supplement";
 export const hasSupplementTag = (tags: readonly string[] | null | undefined) =>
 	Boolean(tags?.some((tag) => tag.trim().toLowerCase() === SUPPLEMENT_TAG));
 
-/** A supplement of its record, listed under the record's own files: a file the community keeps, or a link to one. */
+/**
+ * A supplement of its record, listed under the record's own files once readers can get it: a file the community has
+ * published, or a link. A stored file's name alone is no file: the community publishes only PDFs (a source's other
+ * files stay with it), and a PDF only once it is published.
+ */
 export function isSupplement(attachment: AttachmentVisibilityFields) {
-	if (!hasSupplementTag(attachment.tags)) return false;
-	return attachment.linkMode === "linked_url"
-		? /^https?:\/\//u.test(attachment.url ?? "")
-		: Boolean(attachment.filename || attachment.PDFCoverPageImage);
+	return hasSupplementTag(attachment.tags) && /^https?:\/\//u.test(attachment.url ?? "");
+}
+
+/**
+ * Whether readers could get this attachment as a supplement once its record is published: a link, or a PDF, which the
+ * community publishes. Another kind of stored file stays in its source, so the admin offers no switch for it.
+ */
+export function canBeSupplement(attachment: Pick<AttachmentVisibilityFields, "linkMode" | "contentType">) {
+	return attachment.linkMode === "linked_url" || attachment.contentType?.toLowerCase() === "application/pdf";
 }
 
 /** What a record's page lists under Attachments: the PDFs readers get, then its supplements. */
