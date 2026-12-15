@@ -32,7 +32,7 @@ import { SURE, UNCERTAIN } from "@/lib/readings/study-types";
 import { contentHashOf, readingText } from "@/lib/readings/reading-text";
 import type { StudyTypeKey } from "@/lib/readings/study-types";
 import { chunkValues } from "@/lib/chunk-values";
-import { getSourceCitationMetricsForKeys } from "@/lib/links/citation-metrics";
+import { sourceCitationMetrics } from "@/lib/links/citation-metrics";
 import { readOpenAccess } from "./open-access";
 import { readItemSources } from "./item-sources";
 import { getPublicItemLinksForKeys } from "@/lib/links/item-links";
@@ -416,7 +416,7 @@ async function buildSearchProjectionPlanForKeys(
 	const { activeParents, activeParentKeys, children, recordKeys } = await readProjectionRows(database, topLevelKeys, content);
 	if (!activeParentKeys.length) return projectionPlan(topLevelKeys, recordKeys, []);
 	const records = activeParents.map(row => row.item);
-	const [tagsByItem, membershipsOf, institutionRows, identifiersByItem] = await Promise.all([
+	const [tagsByItem, membershipsOf, institutionRows, identifiersByItem, sources] = await Promise.all([
 		readItemTags(database, [...activeParentKeys, ...children.map(child => child.key)]),
 		readMemberships(database, activeParentKeys, index?.collections),
 		database.select().from(itemInstitution)
@@ -424,6 +424,7 @@ async function buildSearchProjectionPlanForKeys(
 			.orderBy(asc(itemInstitution.itemKey), asc(itemInstitution.institutionName))
 			.prepare("projection_institutions").execute(),
 		readPublicIdentifiers(database, records, config.services.publication),
+		readItemSources(database, activeParentKeys),
 	]);
 	// The record's own institutions, and those plus its authors' affiliations.
 	const institutionsOf = institutionNamesByItem(
@@ -434,11 +435,10 @@ async function buildSearchProjectionPlanForKeys(
 		database,
 		institutionRows.filter((row) => row.source === "author"),
 	);
-	const [linksByItem, citationMetricsByItem, openAccessOf, { sourcesOf, workOf }] = await Promise.all([
+	// Only linked works can have a snapshot. A DOI lookup can also belong to an unlinked record.
+	const [linksByItem, openAccessOf] = await Promise.all([
 		getPublicItemLinksForKeys(database, activeParentKeys, { hiddenTags }),
-		getSourceCitationMetricsForKeys(database, activeParentKeys),
-		readOpenAccess(database, { records }),
-		readItemSources(database, activeParentKeys),
+		readOpenAccess(database, { records, workKeys: sources.workKeys }),
 	]);
 	const childrenByParent = Map.groupBy(children, child => child.parentItem);
 	const directTopicIds = uniqueSorted(
@@ -469,7 +469,7 @@ async function buildSearchProjectionPlanForKeys(
 	const documents = activeParents.map(
 		({ item: parent, addedAt, reading, provider, sourceExternalScopeKey }) => {
 			const parentChildren = childrenByParent.get(parent.key) ?? [];
-			const citationMetrics = citationMetricsByItem.get(parent.key) ?? [];
+			const citationMetrics = sourceCitationMetrics(sources.linksOf(parent.key));
 			const links = linksByItem.get(parent.key) ?? {
 				cites: [],
 				citedBy: [],
@@ -532,7 +532,7 @@ async function buildSearchProjectionPlanForKeys(
 				metadataSearch: metadataSearchValues(fields),
 				// A record made here is open access by its own licence and who may get its files; any other is looked up.
 				openAccess: openAccessFor(parent, () => openAccessOf(parent.key, doi)),
-				openalexId: workOf(parent.key),
+				openalexId: sources.workOf(parent.key),
 				topicAncestors: topicAncestry(parent.topics),
 				topics: config.topics.enabled ? uniqueSorted(parent.topics) : [],
 				key: parent.key,
@@ -544,7 +544,7 @@ async function buildSearchProjectionPlanForKeys(
 				sourceConnectionKey: parent.sourceConnectionKey,
 				sourceExternalScopeKey,
 				sourceRecordKey: parent.sourceRecordKey,
-				[SOURCES_FIELD]: sourcesOf(parent.key),
+				[SOURCES_FIELD]: sources.sourcesOf(parent.key),
 				tags: uniqueSorted(tagsByItem.get(parent.key) ?? []),
 			} satisfies ItemSearchDocument;
 		},

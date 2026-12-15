@@ -7,8 +7,7 @@ import type { LibraryServerConfig } from "@/config/library-config/schema";
 import type { Database, DatabaseTransaction } from "@/db/database-schema";
 import { notificationEdition, notificationItem, notificationState } from "@/db/schema/notifications";
 import { getPublicItemCard, getPublicItemCards } from "@/lib/public-item-card";
-import { readOpenAccess } from "@/lib/search-index/open-access";
-import { OPENALEX_WORK_PROVIDERS } from "@/lib/source-providers";
+import { newestWorkAccess, readOpenAccess } from "@/lib/search-index/open-access";
 import { AdminValidationError } from "@/lib/admin/errors";
 import { draftIsEdited, queueEditionDeliveries, recordDigestEvent } from "./editorial";
 import { completedHourlyWindow, nextDigestDate } from "./schedule";
@@ -95,11 +94,7 @@ async function rankPublications(db: DatabaseTransaction, candidates: SQL | undef
         FROM "sourceSnapshot" WHERE "itemKey" = ${item.key}) record ON true
       -- Open access as readers see it (readOpenAccess): an editor's choice, else the newest copy of the record's OpenAlex
       -- work that a search still finds, else what OpenAlex said about the record's DOI.
-      LEFT JOIN LATERAL (SELECT (s."payload" #>> '{open_access,is_oa}')::boolean AS open FROM "sourceSnapshot" s
-        JOIN "itemSourceLink" link ON link."itemKey" = s."itemKey" AND link."sourceConnectionKey" = s."sourceConnectionKey" AND NOT link."remoteDeleted"
-        JOIN "sourceConnection" c ON c.key = s."sourceConnectionKey" AND c.status <> 'removed' AND c.provider IN (${sql.join(OPENALEX_WORK_PROVIDERS.map(provider => sql`${provider}`), sql`, `)})
-        WHERE s."itemKey" = ${item.key} AND jsonb_typeof(s."payload" #> '{open_access,is_oa}') = 'boolean'
-        ORDER BY s."remoteVersion" DESC NULLS LAST, s."fetchedAt" DESC, s."sourceConnectionKey" LIMIT 1) work ON true
+      LEFT JOIN LATERAL (${newestWorkAccess(item.key)}) work ON true
       -- The last answer for the record's DOI, wherever the record gives it: a changed DOI is looked up again soon after.
       LEFT JOIN LATERAL (SELECT "isOpenAccess" AS open FROM "itemOpenAccessLookup" WHERE "itemKey" = ${item.key}) lookup ON true
       -- A retracted record, or a journal's front matter, is in no digest.

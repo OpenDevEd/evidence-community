@@ -1,14 +1,9 @@
-import { and, asc, eq } from "drizzle-orm";
-import { matchesItemKeys } from "@/db/record-queries";
 import type { SourceProvider } from "@opendeved/evidence-library-core";
 
 import type { Database, DatabaseTransaction } from "@/db/database-schema";
-import { itemSourceLink, sourceConnection } from "@/db/schema/source";
-import { itemCitationMetric } from "@/db/schema/tables/itemCitationMetric";
 import { sourceDisplayLabel } from "@/lib/admin/source-label";
+import { readSourceCounts, type SourceCount } from "@/lib/search-index/item-sources";
 import { isOpenAlexWorkProvider } from "@/lib/source-providers";
-
-type Executor = Database | DatabaseTransaction;
 
 export type SourceCitationMetric = {
 	sourceConnectionKey: string;
@@ -21,46 +16,11 @@ export type SourceCitationMetric = {
 	observedAt: string;
 };
 
-export async function getSourceCitationMetricsForKeys(
-	db: Pick<Executor, "select">,
-	itemKeys: readonly string[],
-): Promise<Map<string, SourceCitationMetric[]>> {
-	if (itemKeys.length === 0) return new Map();
-	const rows = await db
-		.select({
-			itemKey: itemCitationMetric.itemKey,
-			sourceConnectionKey: itemCitationMetric.sourceConnectionKey,
-			provider: sourceConnection.provider,
-			displayName: sourceConnection.displayName,
-			externalScopeKey: sourceConnection.externalScopeKey,
-			citedByCount: itemCitationMetric.citedByCount,
-			referencedWorksCount: itemCitationMetric.referencedWorksCount,
-			observedAt: itemCitationMetric.observedAt,
-			sourceRecordKey: itemSourceLink.sourceRecordKey,
-		})
-		.from(itemCitationMetric)
-		.innerJoin(
-			sourceConnection,
-			eq(sourceConnection.key, itemCitationMetric.sourceConnectionKey),
-		)
-		.innerJoin(
-			itemSourceLink,
-			and(
-				eq(itemSourceLink.itemKey, itemCitationMetric.itemKey),
-				eq(itemSourceLink.sourceConnectionKey, itemCitationMetric.sourceConnectionKey),
-			),
-		)
-		.where(matchesItemKeys(itemCitationMetric.itemKey, itemKeys))
-		.orderBy(
-			asc(itemCitationMetric.itemKey),
-			asc(sourceConnection.provider),
-			asc(sourceConnection.key),
-		)
-		.prepare("record_citation_metrics").execute();
-
-	const metricsByItem = new Map<string, SourceCitationMetric[]>();
-	for (const row of rows) {
-		const metrics = metricsByItem.get(row.itemKey) ?? [];
+/** Both readers return links in source key order, the tie-breaker within a provider. */
+export function sourceCitationMetrics(links: readonly SourceCount[]): SourceCitationMetric[] {
+	const metrics: SourceCitationMetric[] = [];
+	for (const row of links.toSorted((a, b) => a.provider.localeCompare(b.provider))) {
+		if (!row.observedAt) continue;
 		const openAlex = isOpenAlexWorkProvider(row.provider);
 		const metric: SourceCitationMetric = {
 			sourceConnectionKey: row.sourceConnectionKey,
@@ -86,17 +46,13 @@ export async function getSourceCitationMetricsForKeys(
 			: -1;
 		if (shown === -1) metrics.push(metric);
 		else if (metric.observedAt > metrics[shown]!.observedAt) metrics[shown] = metric;
-		metricsByItem.set(row.itemKey, metrics);
 	}
-	return metricsByItem;
+	return metrics;
 }
 
 export async function getSourceCitationMetrics(
-	db: Executor,
+	db: Database | DatabaseTransaction,
 	itemKey: string,
 ): Promise<SourceCitationMetric[]> {
-	return (
-		(await getSourceCitationMetricsForKeys(db, [itemKey])).get(itemKey) ??
-		[]
-	);
+	return sourceCitationMetrics(await readSourceCounts(db, itemKey));
 }
