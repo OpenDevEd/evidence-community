@@ -1,7 +1,8 @@
-import { and, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
+import { otherWorkLinks } from "@/db/record-identity";
 import { item } from "@/db/schema/tables/item";
-import { sourceSnapshot } from "@/db/schema/source";
+import { sourceConnection, sourceSnapshot } from "@/db/schema/source";
 import type { AdminCreator } from "@/lib/admin/types";
 import { mapWithConcurrency } from "@/lib/map-with-concurrency";
 import type { LiveOpenscholarReport } from "@/lib/openscholar-service";
@@ -93,11 +94,26 @@ function authorsOf(record: unknown) {
 	return new Set(work.data?.authorships.map(({ author }) => idOf(author?.id)).filter(Boolean));
 }
 
-async function previousBylines(context: SourceAdapterContext, keys: string[]) {
-	const rows = keys.length ? await context.database.select({ key: item.key, payload: sourceSnapshot.payload, creators: item.creators })
-		.from(item).leftJoin(sourceSnapshot, and(eq(sourceSnapshot.itemKey, item.key), eq(sourceSnapshot.sourceConnectionKey, context.sourceConnection.key)))
-		.where(inArray(item.key, keys)) : [];
-	return new Map(rows.map(({ key, payload, creators }) => [key, { snapshot: payload as Record<string, unknown> | null, creators }]));
+/** A collection can join a record before it has its own link. Resolve it as the writer does.
+ * The last completed check belongs to that shared record, whichever report source ran it. */
+async function previousBylines(context: SourceAdapterContext, batch: Live[]) {
+	const keys = new Map(batch.flatMap(({ recordKey, itemKey }) => itemKey ? [[recordKey, itemKey] as const] : []));
+	const unlinked = batch.filter(({ itemKey }) => !itemKey).map(({ recordKey }) => recordKey);
+	if (unlinked.length) {
+		const shared = await otherWorkLinks(context.database, context.sourceConnection.key, unlinked);
+		for (const { sourceRecordKey, itemKey } of shared) keys.set(sourceRecordKey, itemKey);
+	}
+	const sources = context.database.select({ key: sourceConnection.key }).from(sourceConnection)
+		.where(inArray(sourceConnection.provider, ["added", "openscholar"]));
+	const rows = keys.size ? await context.database.selectDistinctOn([item.key], { key: item.key, snapshot: sourceSnapshot.payload, creators: item.creators })
+		.from(item).leftJoin(sourceSnapshot, and(
+			eq(sourceSnapshot.itemKey, item.key), inArray(sourceSnapshot.sourceConnectionKey, sources),
+			sql`${sourceSnapshot.payload} ? 'verifiedAuthors'`,
+		))
+		.where(inArray(item.key, [...keys.values()]))
+		.orderBy(item.key, desc(sourceSnapshot.fetchedAt), sourceSnapshot.sourceConnectionKey) : [];
+	const byItem = new Map(rows.map((row) => [row.key, row]));
+	return new Map([...keys].map(([recordKey, key]) => [recordKey, byItem.get(key)]));
 }
 
 /** Remember both picker links and explicit removals, even when the next lookup agrees with an editor. */
@@ -117,8 +133,8 @@ function protectEditorialChoices(byline: Byline, manual: Set<string>) {
 	return byline.map((entry) => manual.has(entry.name) ? { ...entry, id: null, editorial: true as const } : entry);
 }
 
-function cachedLinks(prior: Record<string, unknown> | null | undefined, report: LiveOpenscholarReport, manual: Set<string>, previous?: Evidence): ReportLinks {
-	if (!previous || prior?.doi !== report.doi) return {};
+function cachedLinks(report: LiveOpenscholarReport, manual: Set<string>, previous?: Evidence): ReportLinks {
+	if (!previous) return {};
 	const byline = protectEditorialChoices(previous.byline, manual);
 	const saved = { ...previous, byline };
 	const fresh = saved.version === report.version && (saved.retryAt === null || saved.retryAt > Date.now());
@@ -132,9 +148,10 @@ function completedCheck(version: string, checked: Byline, manual: Set<string>): 
 }
 
 function bylineState(prior: { snapshot: Record<string, unknown> | null; creators: AdminCreator[] | null } | undefined, report: LiveOpenscholarReport) {
-	const previous = evidence.safeParse(prior?.snapshot?.verifiedAuthors).data;
+	const snapshot = prior?.snapshot;
+	const previous = snapshot?.doi === report.doi && snapshot.key === report.key ? evidence.safeParse(snapshot.verifiedAuthors).data : undefined;
 	const manual = editorialNames(prior?.creators ?? [], previous?.byline ?? []);
-	const entry = cachedLinks(prior?.snapshot, report, manual, previous);
+	const entry = cachedLinks(report, manual, previous);
 	return { entry, manual };
 }
 
@@ -143,13 +160,12 @@ export async function reportLinks(context: SourceAdapterContext, batch: Live[], 
 	const links = new Map<string, ReportLinks>();
 	const current = batch.filter(({ report }) => report.authors.some((author) => author.organisation !== undefined));
 	if (!current.length) return links;
-	const snapshots = await previousBylines(context, current.flatMap(({ itemKey }) => itemKey ?? []));
+	const snapshots = await previousBylines(context, current);
 	const key = await context.credentialResolver?.(context.sourceConnection.key).catch(() => null);
 	if (!key) console.warn("[reports] profile index credential unavailable, retrying next sync", { source: context.sourceConnection.key });
 	const client = key ? new OpenAlexClient({ apiKey: key, fetch: options.fetch, sleep: options.sleep }) : null;
-	for (const { report, recordKey, itemKey } of current) {
-		const prior = itemKey ? snapshots.get(itemKey) : undefined;
-		const { entry, manual } = bylineState(prior, report);
+	for (const { report, recordKey } of current) {
+		const { entry, manual } = bylineState(snapshots.get(recordKey), report);
 		links.set(recordKey, entry);
 		if (entry.current || !key || !client) continue;
 		await context.heartbeat();

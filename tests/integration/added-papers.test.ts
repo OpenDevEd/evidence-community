@@ -757,10 +757,10 @@ const liveReport = (doi: string, key: string): LiveOpenscholarReport => ({
 });
 
 /** A connected collection's source, writing a report as its own sync does. */
-async function collectionSource(db: Database, storage: MemoryFileStorage) {
+async function collectionSource(db: Database, storage: MemoryFileStorage, request?: typeof fetch) {
 	await db.insert(sourceConnection).values({ key: "openscholar-c1", provider: "openscholar", scopeKind: "collection", externalScopeKey: "c1", config: {} });
 	const context = async () => ({ database: db, sourceConnection: (await db.select().from(sourceConnection).where(eq(sourceConnection.key, "openscholar-c1")))[0]!, credentialResolver: async () => "test-key", heartbeat: async () => {} });
-	const options = { attachmentProcessor: createOpenAlexAttachmentProcessor({ database: db, storage, maxPdfBytes: 20 * 1024 * 1024 }) };
+	const options = { fetch: request, attachmentProcessor: createOpenAlexAttachmentProcessor({ database: db, storage, maxPdfBytes: 20 * 1024 * 1024 }) };
 	return {
 		hold: async (dois: string[], reports: ReadonlyMap<string, OpenscholarReport>) => syncDoiRecords(await context(), { dois, works: new Map(), reports }, options),
 		remove: () => db.update(sourceConnection).set({ status: "removed" }).where(eq(sourceConnection.key, "openscholar-c1")),
@@ -1021,7 +1021,7 @@ it("uses a confirmed co-author's earlier publication to distinguish a namesake w
 	});
 });
 
-it("retains a pre-existing picker link even if an automatic match agrees and then changes", async () => {
+it.each(["added papers", "joining collection"])("retains a pre-existing picker link even if an automatic match in %s agrees and then changes", async (source) => {
 	await withIsolatedPublicationDatabase(async (db) => {
 		const doi = "10.53832/openscholar-r.r100041";
 		const reportKey = "R100041";
@@ -1031,14 +1031,22 @@ it("retains a pre-existing picker link even if an automatic match agrees and the
 		const world = services([], {}, reports);
 		const { results } = await addPapers(db, new MemoryFileStorage(), config, automaticReport({ reportKey, doi }), world.lookup);
 		const key = results[0]!.itemKey!;
+		if (source === "joining collection") {
+			reports.set(doi, { ...liveReport(doi, reportKey), pdfUrl: null });
+			await sync(db, world.fetch);
+			reports.set(doi, report);
+		}
 		const byline = [{ creatorType: "author" as const, name: author.name, indexId: "A123" }];
 		await db.update(item).set({ creators: byline }).where(eq(item.key, key));
 		const request: typeof fetch = async (input, init) => new URL(String(input)).pathname === "/authors"
 			? Response.json({ meta: { count: 1 }, results: [{ id: "A123", display_name: author.name, orcid: author.orcid }] })
 			: world.fetch(input, init);
-		await sync(db, request);
+		const collection = source === "joining collection" ? await collectionSource(db, new MemoryFileStorage(), request) : null;
+		const refresh = () => collection ? collection.hold([doi], reports) : sync(db, request);
+		await refresh();
 		reports.set(doi, { ...report, version: "2026-11-11T08:00:00.000Z", authors: [{ ...author, orcid: "0000-0001-5109-3700" }] });
-		await sync(db, request);
+		await refresh();
+		expect(await publicWithDoi(db, doi)).toEqual([key]);
 		expect((await record(db, key))?.creators).toEqual(byline);
 	});
 });
@@ -1108,5 +1116,33 @@ it("retries missing evidence, keeps good links through outages and respects an e
 		} finally {
 			clock.mockRestore();
 		}
+	});
+});
+
+it("corrects a shared report's automatic match after the collection that made it is removed", async () => {
+	await withIsolatedPublicationDatabase(async (db) => {
+		const storage = new MemoryFileStorage();
+		const doi = "10.53832/openscholar-r.r100044";
+		const reportKey = "R100044";
+		const original = { ...liveReport(doi, reportKey), pdfUrl: null };
+		const reports = new Map<string, OpenscholarReport>([[doi, original]]);
+		const world = services([], {}, reports);
+		const { results } = await addPapers(db, storage, config, automaticReport({ reportKey, doi }), world.lookup);
+		const key = results[0]!.itemKey!;
+		await sync(db, world.fetch, storage);
+		const author = { name: "Chikondi Banda", organisation: false, orcid: "0000-0002-1825-0097", openalexId: "A123", affiliations: [] };
+		const request: typeof fetch = async (input, init) => new URL(String(input)).pathname === "/authors"
+			? Response.json({ meta: { count: 1 }, results: [{ id: "A123", display_name: author.name, orcid: author.orcid }] })
+			: world.fetch(input, init);
+		const collection = await collectionSource(db, storage, request);
+		await collection.hold([doi], reports);
+		reports.set(doi, { ...original, version: "2026-11-11T08:00:00.000Z", authors: [author] });
+		await collection.hold([doi], reports);
+		expect((await record(db, key))?.creators?.[0]?.indexId).toBe("A123");
+		await sync(db, request, storage);
+		await collection.remove();
+		reports.set(doi, { ...original, version: "2026-11-12T08:00:00.000Z", authors: [{ ...author, orcid: "0000-0001-5109-3700" }] });
+		await sync(db, request, storage);
+		expect((await record(db, key))?.creators).toEqual([{ creatorType: "author", name: author.name }]);
 	});
 });
