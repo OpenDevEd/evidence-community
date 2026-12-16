@@ -26,7 +26,7 @@ import { Card } from "@/components/nextui/Card";
 import { PANEL } from "./evidence/lists";
 import { BackButton } from "./evidence/paper";
 import { countryRows, differentMapCounts, listOf, measureOf, modeField, modeOf, modeParam, perPerson, scaleTop, shadeOf, totalIn, type CountryMode, type CountryRow, type Measure } from "./map-measure";
-import { MapPanel, MapSheet, SIDE_WIDTH, useCountryMode, useMeasure } from "./map-panel";
+import { MapPanel, MapSheet, SIDE_WIDTH, useCountryMode, useMeasure, useOfferedModes } from "./map-panel";
 import { TipFigures, useValueFormat } from "./map-figures";
 import { DOT, useInstitutionLayer } from "./map-institutions";
 import { SORT_OPTIONS } from "@/constants/items";
@@ -452,8 +452,7 @@ function placedSlide(view: View, place?: [number, number]) {
 /** The map's mode in the address, where the library offers it: Country Focus otherwise. */
 function useOfferedMode() {
 	const [by, setMode] = useCountryMode();
-	const institutions = useLibraryConfig().filters.institution.mode !== "hidden";
-	return [modeOf(by, institutions), setMode] as const;
+	return [modeOf(by, useOfferedModes()), setMode] as const;
 }
 
 /** The panel shows from 1,280 px wide; below that the map has the width and a sheet holds the list. */

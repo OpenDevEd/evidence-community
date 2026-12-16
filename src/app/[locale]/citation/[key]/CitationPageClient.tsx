@@ -23,7 +23,7 @@ import { Skeleton } from "@/components/nextui/Skeleton";
 import Resource from "@/components/features/items/Resource";
 import ItemHeader from "@/components/features/newlib/ItemHeader";
 import ItemTitle from "@/components/features/newlib/ItemTitle";
-import ResourceAuthors from "@/components/features/items/ResourceAuthors";
+import ResourceAuthors, { useAuthorLine } from "@/components/features/items/ResourceAuthors";
 import { Pagination } from "@/components/nextui/Pagination";
 import { useTranslations, useLocale } from "next-intl";
 import { intlLocale } from "@/i18n/intl-locale";
@@ -838,6 +838,7 @@ export default function CitationPageClient({
 		parseAsInteger.withDefault(1),
 	);
 	const listRef = useRef<HTMLDivElement>(null);
+	const authors = useAuthorLine(sourceItem);
 
 	const { data, isLoading } = useSWR<CitationsResponse>(
 		`/citations/${itemKey}?page=${page}&perPage=20`,
@@ -869,14 +870,13 @@ export default function CitationPageClient({
 					<ItemHeader item={sourceItem} isLoading={false} />
 					<div className="mt-4">
 						<ItemTitle item={sourceItem} loading={false} />
-						{sourceItem.creators &&
-							sourceItem.creators.length > 0 && (
+						{authors && (
 								<div className="flex items-center gap-2 mt-2 text-base text-black/60 dark:text-white/60">
 									<HugeiconsIcon
 										icon={UserIcon}
 										className=""
 									/>
-									<ResourceAuthors itemData={sourceItem} />
+									<ResourceAuthors line={authors} />
 								</div>
 							)}
 					</div>

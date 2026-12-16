@@ -6,6 +6,7 @@ import { NextIntlClientProvider } from "next-intl";
 import { LocaleMessages } from "@/i18n/LocaleMessages";
 import { getLangDir } from "rtl-detect";
 import { getCachedStatus } from "@/app/api/cache";
+import { getFilterValues } from "@/lib/filter-values";
 import MainWrapper from "./MainWrapper";
 import SiteChrome from "./SiteChrome";
 import { CrawlerProvider, PageBoundary } from "./PageBoundary";
@@ -44,8 +45,9 @@ async function BaseContent({
 	storedConsent: string | null;
 }>) {
 	const config = await getLibraryConfig();
-	const [status, t, signedIn, evidenceMap] = await Promise.all([
+	const [status, filterValues, t, signedIn, evidenceMap] = await Promise.all([
 		getCachedStatus(),
+		getFilterValues(),
 		getTranslations({ locale, namespace: "ui" }),
 		getSignedInOpenScholarUser(await headers(), config),
 		hasEvidenceMap(),
@@ -59,6 +61,7 @@ async function BaseContent({
 			<LocaleMessages>
 				<Providers
 					status={status}
+					filterValues={filterValues}
 					gapmaps={gapmaps}
 					storedConsent={storedConsent}
 					reader={reader}

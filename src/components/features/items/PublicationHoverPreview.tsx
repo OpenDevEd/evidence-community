@@ -9,6 +9,7 @@ import type { LibraryPublicConfig } from "@/config/library-config/schema";
 import { abstractPlainText } from "@/lib/abstract-text";
 import { shownOpenAccess, type OpenAccessLabel as OpenAccessLabelSetting } from "@/lib/open-access";
 import { hasAnyTag } from "@/lib/tags";
+import { BylineParts } from "./BylineParts";
 import { OpenAccessLabel } from "./OpenAccessLabel";
 
 type Formatter = ReturnType<typeof useFormatter>;
@@ -176,17 +177,13 @@ function PreviewByline({
 				institution={institution}
 				institutionAlt={institutionAlt}
 			/>
-			{authors && (
-				<span className="min-w-0 truncate font-medium text-black/70 dark:text-white/70">
-					{authors}
-				</span>
-			)}
-			{fullDate && (
-				<span className="ms-1 shrink-0 text-black/40 dark:text-white/40">
-					{fullDate}
-				</span>
-			)}
-			<OpenAccessLabel openAccess={openAccess} className="ms-1 gap-1" iconClassName="size-3.5" />
+			<BylineParts
+				parts={[
+					...(authors ? [{ key: "authors", node: <span className="min-w-0 truncate font-medium text-black/70 dark:text-white/70">{authors}</span> }] : []),
+					...(fullDate ? [{ key: "date", node: <span className="shrink-0 text-black/40 dark:text-white/40">{fullDate}</span> }] : []),
+					...(openAccess !== null ? [{ key: "open-access", node: <OpenAccessLabel openAccess={openAccess} className="gap-1" iconClassName="size-3.5" /> }] : []),
+				]}
+			/>
 		</div>
 	);
 }

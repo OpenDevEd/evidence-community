@@ -1,6 +1,8 @@
 import { scopeWithoutWords } from "@/config/library-config/search";
 import { COUNTRIES, COUNTRY_PARAMS } from "@/constants/misc";
 import POPULATION from "@/constants/population.json";
+import type { LibraryPublicConfig } from "@/config/library-config/schema";
+import type { FilterValues } from "@/lib/filter-values";
 import type { SearchQueryConfig } from "@/lib/search-query";
 import { RESULT_PARAMS, type resultParams } from "@/lib/searchParams";
 import { tagSelections } from "@/lib/tag-filters";
@@ -54,15 +56,23 @@ export function scaleTop(rows: { value: number | null }[], measure: Measure) {
 	return measure === "people" ? values[Math.floor(values.length * 0.05)] : values[0];
 }
 
-/** Whether the library offers a mode: the institutions' only where its institution filter isn't hidden, as the institutions are
- * counted and chosen through it. */
-const offered = (mode: CountryMode, institutions: boolean) => institutions || mode !== "institutions";
+/** The modes besides Country Focus a library offers. */
+export type OfferedModes = { authors: boolean; institutions: boolean };
+
+/** The authors' countries where some public record has one; the institutions where some record has one and the library's
+ * institution filter isn't hidden, as the institutions are counted and chosen through it. Country Focus always. */
+export const offeredModes = (institutionFilter: LibraryPublicConfig["filters"]["institution"]["mode"], values: FilterValues): OfferedModes => ({
+	authors: values.authorCountries,
+	institutions: institutionFilter !== "hidden" && values.institutions,
+});
+
+const offered = (mode: CountryMode, modes: OfferedModes) => mode === "focus" || modes[mode];
 
 /** The mode the address asks for, where the library offers it: Country Focus otherwise. */
-export const modeOf = (by: unknown, institutions: boolean): CountryMode => COUNTRY_MODES.find((mode) => mode === by && offered(mode, institutions)) ?? "focus";
+export const modeOf = (by: unknown, modes: OfferedModes): CountryMode => COUNTRY_MODES.find((mode) => mode === by && offered(mode, modes)) ?? "focus";
 
 /** The modes the library offers. */
-export const modesOf = (institutions: boolean) => COUNTRY_MODES.filter((mode) => offered(mode, institutions));
+export const modesOf = (modes: OfferedModes) => COUNTRY_MODES.filter((mode) => offered(mode, modes));
 
 /** What colours the countries: in the institutions' mode their records, as the circles already stand for institutions. */
 export const shadeOf = (mode: CountryMode, measure: Measure): Measure => (mode === "institutions" ? "records" : measure);

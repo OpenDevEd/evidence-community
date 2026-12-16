@@ -16,8 +16,8 @@ import { Item, ItemGetResponse, ListItem } from "@/app/api/item/types";
 import { fetcher, firstNonNullOrEmpty } from "@/lib/utils";
 import { Skeleton } from "@/components/nextui/Skeleton";
 import { Tooltip } from "@/components/nextui/Tooltip";
-import ResourceAuthors from "./ResourceAuthors";
-import ResourceDivider from "./ResourceDivider";
+import ResourceAuthors, { useAuthorLine } from "./ResourceAuthors";
+import { BylineParts, type BylinePart } from "./BylineParts";
 import ResourceData from "./ResourceData";
 import { FuturePublicationHint } from "./FuturePublicationHint";
 import { StudyTypeLabel } from "./StudyTypeLabel";
@@ -46,6 +46,7 @@ import { useLibraryConfig } from "@/context/LibraryConfigProvider";
 import { AskAboutButton } from "@/components/features/ai/AskAbout";
 import { EvidenceVerdict, useEvidenceRecord, VisualizeButton, type EvidenceRecord } from "@/components/pages/evidence/record-evidence";
 import { OpenAccessLabel } from "./OpenAccessLabel";
+import { shownOpenAccess } from "@/lib/open-access";
 import { ResourceCover, resourcePdfs } from "./ResourceCover";
 
 export function AddButton({
@@ -427,60 +428,73 @@ function ResourceFacts({ item, isLoading }: { item: Item | ListItem | undefined;
 }
 
 /** The record's date, when it has one a reader can read. */
-function ResourceDate({ item }: { item: Item | ListItem | undefined }) {
+function readableDate(item: Item | ListItem | undefined) {
 	const value = item?.datePublished;
-	if (!value || isNaN(new Date(value).getTime())) return null;
-	return (
-		<>
-			<ResourcePublishedDate value={value} />
-			<ResourceDivider />
-		</>
-	);
+	return value && !isNaN(new Date(value).getTime()) ? value : null;
 }
 
-/** The record's in-progress, internal and retracted marks. */
-function ResourceFlags({ item }: { item: Item | ListItem | undefined }) {
+/** The record's in-progress, internal and retracted marks, each a box of its own. */
+function useResourceMarks(item: Item | ListItem | undefined): { key: string; node: React.ReactNode }[] {
 	const t = useTranslations("ui");
 	const tLabels = useTranslations("item");
 	const { content } = useLibraryConfig();
-	return (
-		<>
-			{hasAnyTag(item?.tags, content.tags.comingSoon) && (
+	return [
+		hasAnyTag(item?.tags, content.tags.comingSoon) && {
+			key: "coming-soon",
+			node: (
 				<span className="bg-black/10 border border-accent rounded-lg px-4 py-1 text-accent font-medium w-full @[720px]:w-auto text-center">
 					{t("inProgress")}
 				</span>
-			)}
-			{hasAnyTag(item?.tags, content.tags.internal) && (
+			),
+		},
+		hasAnyTag(item?.tags, content.tags.internal) && {
+			key: "internal",
+			node: (
 				<span className="bg-black/10 border border-danger rounded-lg px-4 py-1 text-danger font-medium w-full @[720px]:w-auto text-center">
 					{t("internal")}
 				</span>
-			)}
-			{hasTag(item?.tags, "Retracted") && (
+			),
+		},
+		hasTag(item?.tags, "Retracted") && {
+			key: "retracted",
+			node: (
 				<span className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-danger bg-danger/10 px-4 py-1 font-medium text-danger @[720px]:w-auto">
 					<HugeiconsIcon icon={Alert02Icon} className="size-4" />
 					{tLabels("retractedPublication")}
 				</span>
-			)}
-		</>
-	);
+			),
+		},
+	].filter((mark) => mark !== false);
 }
 
 /** Who wrote it, when, and whether it can be read, with the gap map it belongs to and its marks. */
 function ResourceByline({ titleId, finalItemData, gapMapHref }: ArticleProps) {
 	const tNav = useTranslations("nav");
+	const { content } = useLibraryConfig();
+	const authors = useAuthorLine(finalItemData);
+	const date = readableDate(finalItemData);
+	const openAccess = shownOpenAccess(finalItemData?.openAccess, content.openAccessLabel) !== null;
+	const marks = useResourceMarks(finalItemData);
+	const parts: BylinePart[] = [
+		...(gapMapHref
+			? [{
+				key: "gap-map",
+				node: (
+					<span className="inline-flex items-center gap-1.5 text-accent font-medium">
+						<HugeiconsIcon icon={MapsIcon} className="size-3.5 shrink-0" />
+						<span id={`${titleId}-gap-map`}>{tNav("gapMap")}</span>
+					</span>
+				),
+			}]
+			: []),
+		...(authors ? [{ key: "authors", node: <ResourceAuthors line={authors} /> }] : []),
+		...(date ? [{ key: "date", node: <ResourcePublishedDate value={date} /> }] : []),
+		...(openAccess ? [{ key: "open-access", node: <OpenAccessLabel openAccess={finalItemData?.openAccess} /> }] : []),
+		...marks.map((mark) => ({ ...mark, mark: true })),
+	];
 	return (
 		<div className="flex w-full gap-1 items-center flex-wrap text-black/70 dark:text-white/70">
-			{gapMapHref && (
-				<span className="inline-flex items-center gap-1.5 text-accent font-medium">
-					<HugeiconsIcon icon={MapsIcon} className="size-3.5 shrink-0" />
-					<span id={`${titleId}-gap-map`}>{tNav("gapMap")}</span>
-				</span>
-			)}
-			<ResourceAuthors itemData={finalItemData} />
-			<ResourceDivider />
-			<ResourceDate item={finalItemData} />
-			<OpenAccessLabel openAccess={finalItemData?.openAccess} />
-			<ResourceFlags item={finalItemData} />
+			<BylineParts parts={parts} />
 		</div>
 	);
 }

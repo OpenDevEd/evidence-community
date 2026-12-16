@@ -144,6 +144,18 @@ function ItemHeaderInstitution({ item }: { item: Item | undefined }) {
 	);
 }
 
+/** A record still being written, marked as its card marks it. */
+function ItemHeaderComingSoon({ item }: { item: Item | undefined }) {
+	const t = useTranslations("ui");
+	const { content } = useLibraryConfig();
+	if (!hasAnyTag(item?.tags, content.tags.comingSoon)) return null;
+	return (
+		<Card className="p-1 px-3 text-sm bg-default-100 select-none">
+			{t("inProgress")}
+		</Card>
+	);
+}
+
 function ItemHeaderInternal({ item }: { item: Item | undefined }) {
 	const tLabels = useTranslations("item");
 	const { content } = useLibraryConfig();
@@ -252,6 +264,7 @@ export default function ItemHeader({
 						{t("itemBack")}
 					</Button>
 					<ItemHeaderInstitution item={item} />
+					<ItemHeaderComingSoon item={item} />
 					<ItemHeaderInternal item={item} />
 					<div className="flex items-center gap-4 flex-wrap">
 						<ItemHeaderYear
