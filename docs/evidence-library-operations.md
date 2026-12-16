@@ -449,7 +449,9 @@ not-found page.
 
 For a community whose records come from OpenAlex, each record's work id is in
 `itemSourceLink`. Run this in the library's database. Running it again after a
-sync adds the new records and changes nothing else:
+sync adds the new records and changes nothing else. A work id of eight
+characters can itself be a record's key here, and such a key stays with its
+record:
 
 ```sql
 INSERT INTO "itemRedirect" ("fromKey", "toKey")
@@ -457,6 +459,7 @@ SELECT link."sourceRecordKey", link."itemKey"
 FROM "itemSourceLink" link
 JOIN "sourceConnection" connection ON connection.key = link."sourceConnectionKey"
 WHERE connection.provider = 'openalex' AND link."sourceRecordKey" ~ '^W[0-9]+$'
+  AND NOT EXISTS (SELECT 1 FROM "itemIdentity" WHERE key = link."sourceRecordKey")
 ON CONFLICT ("fromKey") DO UPDATE SET "toKey" = excluded."toKey";
 ```
 
