@@ -2,14 +2,18 @@ import { Montserrat, Poppins, Ubuntu } from "next/font/google";
 
 import type { PLATFORM_FONT_CATALOG } from "@/config/library-config/catalogs";
 
-// The fonts a library can choose from Google (PLATFORM_FONT_CATALOG), self-hosted
-// by next/font with a size-adjusted fallback. A page renders only the variables
-// of the fonts its library uses, so only those are preloaded.
+// Next preloads every Latin file imported by the layout, even for unselected
+// families. Keep weight 300 available without fetching it on every page.
 const montserrat = Montserrat({ subsets: ["latin"], variable: "--font-montserrat" });
-const poppins = Poppins({ subsets: ["latin"], weight: ["300", "400", "500", "700"], variable: "--font-poppins" });
-const ubuntu = Ubuntu({ subsets: ["latin"], weight: ["300", "400", "500", "700"], variable: "--font-ubuntu" });
+const poppins = Poppins({ subsets: ["latin"], weight: ["400", "500", "700"], variable: "--font-poppins" });
+const ubuntu = Ubuntu({ subsets: ["latin"], weight: ["400", "500", "700"], variable: "--font-ubuntu" });
 
-export const PLATFORM_FONTS = { Montserrat: montserrat, Poppins: poppins, Ubuntu: ubuntu } satisfies Record<
-	keyof typeof PLATFORM_FONT_CATALOG,
-	{ variable: string }
->;
+// Both classes set the same family variable. Keep their fallbacks identical.
+const poppinsLight = Poppins({ weight: "300", variable: "--font-poppins", preload: false });
+const ubuntuLight = Ubuntu({ weight: "300", variable: "--font-ubuntu", preload: false });
+
+export const PLATFORM_FONTS = {
+	Montserrat: montserrat.variable,
+	Poppins: `${poppins.variable} ${poppinsLight.variable}`,
+	Ubuntu: `${ubuntu.variable} ${ubuntuLight.variable}`,
+} satisfies Record<keyof typeof PLATFORM_FONT_CATALOG, string>;
