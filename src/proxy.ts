@@ -13,6 +13,7 @@ import {
 } from "./i18n/runtime";
 import { PRIVATE_NO_STORE_CACHE_CONTROL } from "./lib/http-cache";
 import { readItemRedirect } from "./lib/item-redirects";
+import { isEarlierSiteRecordKey, isRecordKey } from "./lib/record-keys";
 import { normalizePathname } from "./lib/path";
 import { getSessionCookie } from "better-auth/cookies";
 import {
@@ -256,10 +257,6 @@ function mapLegacySearchParams(
 	return null;
 }
 
-function isLikelyZoteroKey(key: string) {
-	return /^[A-Z0-9]{8}$/.test(key);
-}
-
 function isLikelyBrokenKey(key: string) {
 	return /^\d+:[A-Z0-9]{8}$/.test(key);
 }
@@ -479,7 +476,9 @@ export default async function proxy(request: NextRequest) {
 			? String(key).split(":")[1]
 			: String(key);
 
-		if (isLikelyZoteroKey(resolvedKey)) {
+		const earlierSiteKey = !isRecordKey(resolvedKey) && isEarlierSiteRecordKey(resolvedKey);
+
+		if (isRecordKey(resolvedKey) || earlierSiteKey) {
 			let finalKey = resolvedKey;
 
 			if (libraryConfig.generation.redirects && !isInternalLocaleRewrite) {
@@ -496,7 +495,9 @@ export default async function proxy(request: NextRequest) {
 
 			if (finalKey !== key) {
 				const url = request.nextUrl.clone();
-				url.pathname = `/lib/${finalKey}${rest}`;
+				// A file's id on an earlier site names nothing here, so its link opens the record.
+				const kept = earlierSiteKey && rest.startsWith("/download") ? "" : rest;
+				url.pathname = `/lib/${finalKey}${kept}`;
 				return NextResponse.redirect(url, 301);
 			}
 		}

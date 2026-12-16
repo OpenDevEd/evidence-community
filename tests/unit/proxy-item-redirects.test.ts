@@ -60,6 +60,36 @@ it("shows the record under the key asked for when the lookup finds nothing or fa
 	expect((await proxy(new NextRequest("http://localhost/lib/OLDKEY01"))).status).not.toBe(301);
 });
 
+it.each([
+	{ from: "/lib/W4317716365", to: "/lib/NEWKEY01" },
+	{ from: "/fr/lib/5370/export/ris", to: "/lib/NEWKEY01/export/ris" },
+	// A file's id on the earlier site names nothing here, so its link opens the record.
+	{ from: "/lib/5370/download/5370-pdf", to: "/lib/NEWKEY01" },
+])("sends $from, a link to an earlier site at this address, to the record's current key", async ({ from, to }) => {
+	mocks.readItemRedirect.mockResolvedValue("NEWKEY01");
+	const response = await proxy(new NextRequest(`http://localhost${from}`));
+	expect(response.status).toBe(301);
+	expect(new URL(response.headers.get("location")!).pathname).toBe(to);
+});
+
+it("looks nothing up for a path under /lib that no site used as a record key", async () => {
+	mocks.readItemRedirect.mockResolvedValue("NEWKEY01");
+	expect((await proxy(new NextRequest("http://localhost/lib/not-a-key"))).status).not.toBe(301);
+	expect(mocks.readItemRedirect).not.toHaveBeenCalled();
+});
+
+it("leaves an earlier site's key alone when no record took its place or redirects are off", async () => {
+	mocks.readItemRedirect.mockResolvedValueOnce(null);
+	expect((await proxy(new NextRequest("http://localhost/lib/W4317716365"))).status).not.toBe(301);
+
+	const config = libraryConfigSchema.parse(structuredClone(minimalLibraryConfig));
+	config.generation.redirects = false;
+	mocks.loadLibraryConfig.mockResolvedValue(config);
+	mocks.readItemRedirect.mockClear();
+	expect((await proxy(new NextRequest("http://localhost/lib/W4317716365"))).status).not.toBe(301);
+	expect(mocks.readItemRedirect).not.toHaveBeenCalled();
+});
+
 it("looks a configured redirect up over plain HTTP from this server, which reads as https://localhost:3000 behind the community's proxy", async () => {
 	const fetchMock = vi.fn(async () => Response.json({ destination: "/lib/NEWKEY01" }));
 	vi.stubGlobal("fetch", fetchMock);

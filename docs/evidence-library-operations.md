@@ -435,6 +435,37 @@ documents that name no record key; check them if it isn't 0.
 changes nothing. Copy every library before it moves to Elasticsearch
 (OpenDevEd/new-el#722): after that the copy can't reach Meilisearch.
 
+## Keep an earlier site's record links working
+
+When a community takes over an address another site served, links to that
+site's records keep their old keys. `/lib/{key}` sends two kinds of earlier
+key to the record that took its place: an OpenAlex work id (`W4317716365`) and
+the earlier site's own number (`5370`). `/lib/{key}/export/ris` and
+`/export/bibtex` follow the record. An earlier file link,
+`/lib/{key}/download/...`, opens the record, because the earlier site's file
+ids name nothing here. This needs `generation.redirects` on and one
+`itemRedirect` row per earlier key. A key with no row shows the usual
+not-found page.
+
+For a community whose records come from OpenAlex, each record's work id is in
+`itemSourceLink`. Run this in the library's database. Running it again after a
+sync adds the new records and changes nothing else. A work id of eight
+characters can itself be a record's key here, and such a key stays with its
+record:
+
+```sql
+INSERT INTO "itemRedirect" ("fromKey", "toKey")
+SELECT link."sourceRecordKey", link."itemKey"
+FROM "itemSourceLink" link
+JOIN "sourceConnection" connection ON connection.key = link."sourceConnectionKey"
+WHERE connection.provider = 'openalex' AND link."sourceRecordKey" ~ '^W[0-9]+$'
+  AND NOT EXISTS (SELECT 1 FROM "itemIdentity" WHERE key = link."sourceRecordKey")
+ON CONFLICT ("fromKey") DO UPDATE SET "toKey" = excluded."toKey";
+```
+
+Add the earlier site's own numbers the same way, one row each, from a list of
+which record replaced which.
+
 ## Upgrade to a chosen search engine
 
 From the release with OpenDevEd/new-el#722 on, `services.search` names the

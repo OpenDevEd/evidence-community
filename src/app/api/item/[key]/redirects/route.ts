@@ -7,10 +7,7 @@ import {
 import { getLibraryConfig } from "@/config/library-config/server";
 import type { LibraryServerConfig } from "@/config/library-config/schema";
 import { readItemRedirect } from "@/lib/item-redirects";
-
-function isLikelyZoteroKey(key: string) {
-	return /^[A-Z0-9]{8}$/.test(key);
-}
+import { isEarlierSiteRecordKey, isRecordKey } from "@/lib/record-keys";
 
 async function getCachedRedirectData(
 	itemKey: string,
@@ -36,7 +33,7 @@ export async function GET(
 	const { key: URIkey } = params;
 
 	const itemKey = decodeURIComponent(URIkey);
-	if (!isLikelyZoteroKey(itemKey)) {
+	if (!isRecordKey(itemKey) && !isEarlierSiteRecordKey(itemKey)) {
 		return NextResponse.json(
 			{ value: itemKey },
 			{
