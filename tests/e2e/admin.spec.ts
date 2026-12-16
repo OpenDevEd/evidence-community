@@ -3852,14 +3852,18 @@ test("reveals and scrolls to a selected collection outside the first page", asyn
 			updatedAt: timestamp,
 		}),
 	);
-	await mockPublishedBook(page, { additionalCollectionEntries: collections });
 	const childrenRequests: URL[] = [];
-	await page.route("**/api/admin/collections?*", async (route) => {
-		const url = new URL(route.request().url());
-		if (url.searchParams.get("view") === "children") {
+	let releaseRootPage!: () => void;
+	const rootPage = new Promise<void>((resolve) => {
+		releaseRootPage = resolve;
+	});
+	await mockPublishedBook(page, {
+		additionalCollectionEntries: collections,
+		beforeCollectionPageResponse: async (url) => {
+			if (url.searchParams.get("view") !== "children") return;
 			childrenRequests.push(url);
-		}
-		await route.fallback();
+			await rootPage;
+		},
 	});
 	const selected = collections.at(-1)!;
 	const initialFilters = JSON.stringify([
@@ -3876,7 +3880,14 @@ test("reveals and scrolls to a selected collection outside the first page", asyn
 		name: selected.name,
 		exact: true,
 	});
+	// Resolve the selection first. The first page then inserts its rows above it.
 	await expect(selectedRow).toBeVisible();
+	releaseRootPage();
+	// Only the linked row has this prefix until the first page arrives.
+	await expect(
+		tree.getByRole("treeitem", { name: /^Deep collection / }).nth(1),
+	).toBeAttached();
+	await expect(selectedRow).toBeInViewport({ ratio: 1 });
 	await expect(selectedRow).toHaveAttribute("aria-selected", "true");
 	await expect(selectedRow).not.toHaveAttribute("aria-posinset");
 	expect(await tree.locator("[data-index]").count()).toBeLessThanOrEqual(32);
