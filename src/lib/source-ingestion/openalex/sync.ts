@@ -1169,6 +1169,8 @@ async function scanStages(scan: Scan) {
 		}
 		// Said before the first page, so a failure there still reads as the PDF stage.
 		await reportProgress(scan, 0);
+		// Every record is in and the PDFs can take days, through restarts: the map has its institutions meanwhile.
+		await placeInstitutions(scan);
 		await scanPdfPages(scan);
 		if (scan.cursor.stage === "pdfs") return;
 	}
@@ -1200,8 +1202,8 @@ export async function syncOpenAlexSource(
 }
 
 /**
- * Looks up the location of each institution met for the first time, once the import is complete. A failure leaves them
- * for the next run and does not fail this one, whose records are all in.
+ * Looks up the location of each institution met for the first time, once the records are in and again once the import
+ * is complete. A failure leaves them for the next run and does not fail this one, whose records are all in.
  */
 async function placeInstitutions(scan: Scan) {
 	try {

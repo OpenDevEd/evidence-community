@@ -1005,6 +1005,40 @@ it("locates the institutions an import meets for the first time, with their city
 	});
 }, 120_000);
 
+it("places the institutions once the records are in, so a PDF stage that stops leaves them on the map", async () => {
+	await withIsolatedPublicationDatabase(async (db) => {
+		const [connection] = await db
+			.insert(sourceConnection)
+			.values({ key: "oa-places-first", provider: "openalex", scopeKind: "query", config: { ...settings, downloadPdfs: true } })
+			.returning();
+		const processor = Object.assign(
+			async (): Promise<SourceItemUpsert> => {
+				throw new Error("storage unavailable");
+			},
+			{ reuse: async (record: SourceItemUpsert) => record, flushCleanup: async () => {} },
+		);
+		await expect(
+			syncOpenAlexSource(
+				{ database: db, sourceConnection: connection!, credentialResolver: async () => "test-key", heartbeat: async () => {} },
+				{
+					attachmentProcessor: processor,
+					fetch: async (input) =>
+						new URL(String(input)).pathname === "/institutions"
+							? Response.json({ meta: { count: 1 }, results: [{ id: "https://openalex.org/I10", geo: { city: "Nairobi", latitude: -1.28, longitude: 36.82 } }] })
+							: Response.json({
+									meta: { count: 1, next_cursor: null },
+									results: [{ ...work(1), best_oa_location: { is_oa: true, pdf_url: "https://host.example.org/W1.pdf", license: "cc-by" } }],
+								}),
+				},
+			),
+		).rejects.toThrow("storage unavailable");
+		const rows = await db.select().from(institutionCountry);
+		expect(rows.map(({ nameKey, city, latitude, longitude }) => ({ nameKey, city, latitude, longitude }))).toEqual([
+			{ nameKey: "university of nairobi", city: "Nairobi", latitude: -1.28, longitude: 36.82 },
+		]);
+	});
+}, 120_000);
+
 it("stops starting PDFs after one fails, and still cleans up", async () => {
 	await withIsolatedPublicationDatabase(async (db) => {
 		const [connection] = await db
