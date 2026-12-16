@@ -60,7 +60,7 @@ export function useGapMaps(): GapMap[] {
 /** The filters a library offers only when some public record has a value for them, as the layout read them. */
 export function useFilterValues(): FilterValues {
 	const { filterValues } = useContext(CacheContext);
-	return filterValues ?? { authorCountries: true, topics: true };
+	return filterValues ?? { authorCountries: true, topics: true, institutions: true };
 }
 
 function PageView() {

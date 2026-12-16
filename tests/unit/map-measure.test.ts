@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 
-import { countryRows, differentMapCounts, modeOf, modesOf, scaleTop } from "@/components/pages/map-measure";
+import { countryRows, differentMapCounts, modeOf, modesOf, offeredModes, scaleTop } from "@/components/pages/map-measure";
 import { libraryConfigSchema } from "@/config/library-config/schema";
 import { loadSearchParams } from "@/lib/searchParams";
 import { maximalLibraryConfig } from "../fixtures/library-config";
@@ -43,11 +43,16 @@ it("tops the per-person colour at the 95th percentile so one tiny state doesn't 
 	expect(scaleTop([{ value: null }], "people")).toBe(1);
 });
 
-it("offers the institutions' mode only where the library's institution filter isn't hidden, and falls back to Country Focus", () => {
-	expect(modesOf(true)).toEqual(["focus", "authors", "institutions"]);
-	expect(modesOf(false)).toEqual(["focus", "authors"]);
-	expect(modeOf("institutions", true)).toBe("institutions");
-	expect(modeOf("institutions", false)).toBe("focus");
-	expect(modeOf("authors", false)).toBe("authors");
-	expect(modeOf(undefined, true)).toBe("focus");
+it("offers a mode only where the library has values for it, the institutions' only with their filter shown, and falls back to Country Focus", () => {
+	const every = { authorCountries: true, topics: true, institutions: true };
+	expect(modesOf(offeredModes("facet", every))).toEqual(["focus", "authors", "institutions"]);
+	expect(modesOf(offeredModes("hidden", every))).toEqual(["focus", "authors"]);
+	// A Zotero group: institutions, but no authors' countries.
+	const zotero = offeredModes("facet", { ...every, authorCountries: false });
+	expect(modesOf(zotero)).toEqual(["focus", "institutions"]);
+	expect(modeOf("authors", zotero)).toBe("focus");
+	expect(modesOf(offeredModes("facet", { ...every, institutions: false }))).toEqual(["focus", "authors"]);
+	expect(modeOf("institutions", offeredModes("facet", every))).toBe("institutions");
+	expect(modeOf("institutions", offeredModes("hidden", every))).toBe("focus");
+	expect(modeOf(undefined, offeredModes("facet", every))).toBe("focus");
 });

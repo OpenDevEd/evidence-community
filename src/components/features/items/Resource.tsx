@@ -17,7 +17,7 @@ import { fetcher, firstNonNullOrEmpty } from "@/lib/utils";
 import { Skeleton } from "@/components/nextui/Skeleton";
 import { Tooltip } from "@/components/nextui/Tooltip";
 import ResourceAuthors, { useAuthorLine } from "./ResourceAuthors";
-import ResourceDivider from "./ResourceDivider";
+import { BylineParts, type BylinePart } from "./BylineParts";
 import ResourceData from "./ResourceData";
 import { FuturePublicationHint } from "./FuturePublicationHint";
 import { StudyTypeLabel } from "./StudyTypeLabel";
@@ -26,7 +26,7 @@ import { Link } from "@/i18n/routing";
 import { prepareItemCovers } from "./PdfCover";
 import { useFormatter, useTranslations, useLocale } from "next-intl";
 import { Button } from "@/components/nextui/Button";
-import { cloneElement, Fragment, useState, useMemo, useId, useRef } from "react";
+import { cloneElement, useState, useMemo, useId, useRef } from "react";
 import CopyButton from "./CopyButton";
 import LikeButton from "./LikeButton";
 import FullScreenModal from "@/components/nextui/FullScreenModal";
@@ -467,10 +467,7 @@ function useResourceMarks(item: Item | ListItem | undefined): { key: string; nod
 	].filter((mark) => mark !== false);
 }
 
-/**
- * Who wrote it, when, and whether it can be read, with the gap map it belongs to and its marks. Only the parts the record
- * has are drawn, with a bar between each two, so no bar is missing, doubled or left at either end.
- */
+/** Who wrote it, when, and whether it can be read, with the gap map it belongs to and its marks. */
 function ResourceByline({ titleId, finalItemData, gapMapHref }: ArticleProps) {
 	const tNav = useTranslations("nav");
 	const { content } = useLibraryConfig();
@@ -478,7 +475,7 @@ function ResourceByline({ titleId, finalItemData, gapMapHref }: ArticleProps) {
 	const date = readableDate(finalItemData);
 	const openAccess = shownOpenAccess(finalItemData?.openAccess, content.openAccessLabel) !== null;
 	const marks = useResourceMarks(finalItemData);
-	const parts: { key: string; node: React.ReactNode; mark?: boolean }[] = [
+	const parts: BylinePart[] = [
 		...(gapMapHref
 			? [{
 				key: "gap-map",
@@ -497,12 +494,7 @@ function ResourceByline({ titleId, finalItemData, gapMapHref }: ArticleProps) {
 	];
 	return (
 		<div className="flex w-full gap-1 items-center flex-wrap text-black/70 dark:text-white/70">
-			{parts.map((part, index) => (
-				<Fragment key={part.key}>
-					{index > 0 && <ResourceDivider beforeMark={part.mark} />}
-					{part.node}
-				</Fragment>
-			))}
+			<BylineParts parts={parts} />
 		</div>
 	);
 }

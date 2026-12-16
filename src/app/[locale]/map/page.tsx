@@ -6,13 +6,14 @@ import Map from "@/components/pages/Map";
 import { MAP_HEIGHT, MAP_WIDTH, type MapShape } from "@/components/pages/HomeMap";
 import { getWorldMap } from "@/components/pages/home-map-shapes";
 import { getLibraryConfig } from "@/config/library-config/server";
+import { getFilterValues } from "@/lib/filter-values";
 import { getPublicFacets } from "@/lib/search";
 import { loadSearchParams } from "@/lib/searchParams";
 import { geoEqualEarth } from "d3-geo";
 import { notFound } from "next/navigation";
 import { connection } from "next/server";
 import { preload } from "react-dom";
-import { differentMapCounts, modeField, modeOf, type CountryMode } from "@/components/pages/map-measure";
+import { differentMapCounts, modeField, modeOf, offeredModes, type CountryMode } from "@/components/pages/map-measure";
 
 type Places = Record<string, [number, number]>;
 type Counts = Record<string, number>;
@@ -48,7 +49,7 @@ export default async function MapPage({ searchParams }: Props) {
 	preload("/antarctica.json", { as: "fetch", crossOrigin: "anonymous" });
 	const places = placesOf((await getWorldMap()).shapes);
 	const params = await searchParams;
-	const mode = modeOf(params.by, config.filters.institution.mode !== "hidden");
+	const mode = modeOf(params.by, offeredModes(config.filters.institution.mode, await getFilterValues()));
 	// The whole library's counts place the map; the counts for the page's filters, chosen countries included, colour it and fill the list from the first frame.
 	const query = loadSearchParams(params);
 	const centre = countsOf({}, mode);

@@ -24,6 +24,7 @@ import { COUNTRIES, COUNTRY_PARAMS } from "@/constants/misc";
 import type { FacetDistribution } from "@/lib/search-engine";
 import { useFormatter, useTranslations } from "next-intl";
 import { CacheContext, useFilterValues } from "@/context/Providers";
+import { useLibraryTopics } from "@/hooks/useLibraryTopics";
 import { searchParamsLoader } from "@/lib/searchParams";
 import { inferParserType } from "nuqs";
 import {
@@ -755,16 +756,9 @@ function PlaceFilters({ queryParams, onCountry, facetDistribution, total }: { qu
 	);
 }
 
-/** Whether readers can filter by topic: the library uses topics and some public record has one. */
-function useTopicFilter() {
-	const { topics } = useLibraryConfig();
-	const values = useFilterValues();
-	return topics.enabled && values.topics;
-}
-
 /** The sources and topics offered among the filters: those that are not the tree below them. */
 function useFilterPickers(slot: TreeSlot, sources: PublicSource[]) {
-	const topicFilter = useTopicFilter();
+	const topicFilter = useLibraryTopics();
 	return { sourcePicker: sources.length > 0 && slot !== "sources", topicPicker: topicFilter && slot !== "topics" };
 }
 
@@ -1221,7 +1215,7 @@ export default function CollectionsList({
 	queryParams: inferParserType<typeof searchParamsLoader>;
 }) {
 	const isCollectionsEnabled = useLibraryFeature("collections");
-	const topics = useTopicFilter();
+	const topics = useLibraryTopics();
 	const sources = useOfferedSources();
 	const slot = treeSlot(isCollectionsEnabled, Boolean(sources?.length), topics);
 	// Sources decide which tree to show. The Most cited read decides whether its card appears.

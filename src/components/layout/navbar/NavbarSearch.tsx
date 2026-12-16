@@ -47,6 +47,7 @@ import {
 	publicationPreviewData,
 	type PublicationPreviewData,
 } from "@/components/features/items/PublicationHoverPreview";
+import { BylineParts } from "@/components/features/items/BylineParts";
 import { OpenAccessLabel } from "@/components/features/items/OpenAccessLabel";
 
 // Active-filter chips: lazy, and only mounted when filters actually exist. Until they load, a row of one chip's height
@@ -108,13 +109,13 @@ function SuggestionByline({
 				institutionAlt={labels.institutionAlt}
 				size="small"
 			/>
-			{authors && <span className="min-w-0 truncate">{authors}</span>}
-			<OpenAccessLabel openAccess={preview.openAccess} className="gap-1" iconClassName="size-3.5" />
-			<PublicationStatusBadges
-				comingSoon={isComingSoon}
-				internal={isInternal}
-				comingSoonLabel={labels.comingSoon}
-				internalLabel={labels.internal}
+			<BylineParts
+				parts={[
+					...(authors ? [{ key: "authors", node: <span className="min-w-0 truncate">{authors}</span> }] : []),
+					...(preview.openAccess !== null ? [{ key: "open-access", node: <OpenAccessLabel openAccess={preview.openAccess} className="gap-1" iconClassName="size-3.5" /> }] : []),
+					...(isComingSoon ? [{ key: "coming-soon", node: <PublicationStatusBadges comingSoon internal={false} comingSoonLabel={labels.comingSoon} internalLabel={labels.internal} /> }] : []),
+					...(isInternal ? [{ key: "internal", node: <PublicationStatusBadges comingSoon={false} internal comingSoonLabel={labels.comingSoon} internalLabel={labels.internal} /> }] : []),
+				]}
 			/>
 		</span>
 	);

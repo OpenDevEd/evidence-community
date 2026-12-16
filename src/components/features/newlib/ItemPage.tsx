@@ -103,6 +103,7 @@ import useBreakpoint from "@/hooks/useBreakpoint";
 import { creatorDisplayName } from "@/lib/creator-display-name";
 import { isOpenAlexWorkProvider } from "@/lib/source-providers";
 import { ItemTopics } from "@/components/topics/ItemTopics";
+import { useLibraryTopics } from "@/hooks/useLibraryTopics";
 
 export const LoadingContext = createContext<{ loading: boolean }>({
 	loading: false,
@@ -1144,6 +1145,8 @@ export function ItemCollections({ item }: { item: Item | undefined }) {
 	const isCollectionsEnabled = useLibraryFeature("collections");
 	const config = useLibraryConfig();
 	const t = useTranslations("ui");
+	// The section lists the record's collections; its title names topics only in a library that has them.
+	const hasTopics = useLibraryTopics();
 	const visibleCollections = isCollectionsEnabled
 		? ((item?.collectionsData as Collection[]) || []).filter((collection) => collection.originalFacet)
 		: [];
@@ -1171,7 +1174,7 @@ export function ItemCollections({ item }: { item: Item | undefined }) {
 	);
 
 	return (
-		<ItemPropertyRowWrapper title={t("itemTopicsCollectionsTitle")}>
+		<ItemPropertyRowWrapper title={t(hasTopics ? "itemTopicsCollectionsTitle" : "collections")}>
 			<div className="flex flex-col gap-4">
 				{Object.entries(groupedCollections).map(
 					([title, collections]) => (

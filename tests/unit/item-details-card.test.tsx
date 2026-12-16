@@ -18,6 +18,7 @@ const testState = vi.hoisted(() => ({
 	citationsEnabled: true,
 	citationsShowUrl: false,
 	collectionsEnabled: false,
+	topicsEnabled: true,
 }));
 
 vi.mock("server-only", () => ({}));
@@ -38,6 +39,7 @@ vi.mock("@/lib/citation-formatter", () => ({ formatCitation: vi.fn() }));
 vi.mock("@/context/LibraryConfigProvider", () => ({
 	useLibraryConfig: () => ({
 		filters,
+		topics: { enabled: testState.topicsEnabled },
 		identity: { baseUrl: "https://library.example.org" },
 		search: { scopes: ["title", "everywhere"], defaultScope: "everywhere" },
 		localization: {
@@ -79,6 +81,7 @@ describe("public item empty sections", () => {
 		testState.citationsEnabled = true;
 		testState.citationsShowUrl = false;
 		testState.collectionsEnabled = false;
+		testState.topicsEnabled = true;
 		container = document.createElement("div");
 		document.body.append(container);
 		root = createRoot(container);
@@ -255,9 +258,25 @@ describe("public item empty sections", () => {
 			);
 		});
 
-		expect(container.textContent).toContain("itemTopicsCollectionsTitle");
+		expect(container.querySelector("h3")?.textContent).toBe("itemTopicsCollectionsTitle");
 		expect(container.textContent).toContain("Public child");
 		expect(fetchCounts).toHaveBeenCalledExactlyOnceWith("/api/facets?scope=everywhere");
+	});
+
+	it("titles the section Collections in a library without topics", async () => {
+		testState.collectionsEnabled = true;
+		testState.topicsEnabled = false;
+		vi.stubGlobal("fetch", vi.fn(async () => Response.json({ facetDistribution: {}, totals: {} })));
+
+		await act(async () => {
+			root.render(
+				<ItemCollections
+					item={{ collectionsData: [{ key: "CHILD", name: "Public child", title: "Projects", originalFacet: "TOPLEVEL", ancestry: ["TOPLEVEL"] }] } as Item}
+				/>,
+			);
+		});
+
+		expect(container.querySelector("h3")?.textContent).toBe("collections");
 	});
 
 	afterEach(async () => {

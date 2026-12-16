@@ -84,7 +84,7 @@
     "from": "De",
     "to": "Até",
     "viewOnDocs": "Ver em {site}",
-    "inProgress": "Em Andamento",
+    "inProgress": "Em andamento",
     "futurePublicationDate": "As editoras costumam datar uma obra pela edição em que está prevista e publicá-la antes dessa data.",
     "resourcesCount": "<number>{count}</number> {count, plural, one {recurso} other {recursos}}",
     "likedItemsCount": "<number>{count}</number> {count, plural, one {recurso marcado} other {recursos marcados}}",

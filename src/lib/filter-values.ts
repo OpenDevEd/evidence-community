@@ -2,17 +2,18 @@ import "server-only";
 
 import { getLibraryConfig } from "@/config/library-config/server";
 import type { LibraryServerConfig } from "@/config/library-config/schema";
+import { INSTITUTION_FILTER_FIELD } from "@/config/library-config/institutions";
 import { publicRecordFilters, searchRecords } from "./search";
 import { staleWhileRevalidate } from "./stale-while-revalidate";
 
 /**
  * The filters a library offers only when some public record has a value for them. A library whose records carry no
- * authors' countries (a Zotero group) or no topics would otherwise show a filter with nothing in it.
+ * authors' countries (a Zotero group), no topics or no institutions would otherwise show a filter, or a map mode, with nothing in it.
  */
-export type FilterValues = { authorCountries: boolean; topics: boolean };
+export type FilterValues = { authorCountries: boolean; topics: boolean; institutions: boolean };
 
 /** While the search can't answer, every filter stays, as it did before this was asked. */
-const EVERY_FILTER: FilterValues = { authorCountries: true, topics: true };
+const EVERY_FILTER: FilterValues = { authorCountries: true, topics: true, institutions: true };
 
 const hasAny = (counts: Record<string, number> | undefined) => Object.values(counts ?? {}).some((count) => count > 0);
 
@@ -23,9 +24,9 @@ async function readFilterValues(config: LibraryServerConfig): Promise<FilterValu
 		filters: publicRecordFilters(config.content.tags.hidden),
 		size: 0,
 		exactTotal: false,
-		facets: ["authorCountry", "topicAncestors"],
+		facets: ["authorCountry", "topicAncestors", INSTITUTION_FILTER_FIELD],
 	});
-	return { authorCountries: hasAny(facets.authorCountry), topics: hasAny(facets.topicAncestors) };
+	return { authorCountries: hasAny(facets.authorCountry), topics: hasAny(facets.topicAncestors), institutions: hasAny(facets[INSTITUTION_FILTER_FIELD]) };
 }
 
 /**
