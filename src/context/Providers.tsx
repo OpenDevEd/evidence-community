@@ -28,6 +28,7 @@ import {
 } from "@/components/features/analytics/AnalyticsConsentProvider";
 import GoogleAnalyticsManager from "@/components/features/analytics/GoogleAnalyticsManager";
 import type { PublicLibraryStatus } from "@/lib/library-export-records";
+import type { FilterValues } from "@/lib/filter-values";
 import { toast as toastComponent } from "@/components/layout/Toast";
 import { UtmAttributionProvider } from "@/components/features/UtmProvider";
 import { trackPageView } from "@/lib/analytics";
@@ -54,6 +55,12 @@ export const CacheContext = createContext<any>({});
 export function useGapMaps(): GapMap[] {
 	const { gapmaps } = useContext(CacheContext);
 	return gapmaps ?? [];
+}
+
+/** The filters a library offers only when some public record has a value for them, as the layout read them. */
+export function useFilterValues(): FilterValues {
+	const { filterValues } = useContext(CacheContext);
+	return filterValues ?? { authorCountries: true, topics: true };
 }
 
 function PageView() {
@@ -91,10 +98,12 @@ function CacheProvider({
 	children,
 	status,
 	gapmaps,
+	filterValues,
 }: {
 	children: ReactNode;
 	status: RuntimeStatus;
 	gapmaps: GapMap[];
+	filterValues: FilterValues;
 }) {
 	const [cache, setCache] = useState({});
 	const itemsCache = useRef<Record<string, ItemsGetResponse>>({});
@@ -125,6 +134,7 @@ function CacheProvider({
 				setAccordionGlobalExpanded,
 				status,
 				gapmaps,
+				filterValues,
 			}}
 		>
 			{children}
@@ -177,6 +187,7 @@ function PramNotificationProvider({ children }: { children: ReactNode }) {
 export default function Providers({
 	children,
 	status,
+	filterValues,
 	gapmaps,
 	storedConsent,
 	reader,
@@ -185,6 +196,8 @@ export default function Providers({
 }: {
 	children: ReactNode;
 	status: RuntimeStatus;
+	/** Which filters the whole library has values for, as the server read it with the page. */
+	filterValues: FilterValues;
 	gapmaps: GapMap[];
 	/** The reader's stored answer to the cookie question, as the server read it. */
 	storedConsent: string | null;
@@ -216,7 +229,7 @@ export default function Providers({
 						<AnalyticsConsentProvider
 							storedConsentFromServer={storedConsent}
 						>
-							<CacheProvider status={status} gapmaps={gapmaps}>
+							<CacheProvider status={status} gapmaps={gapmaps} filterValues={filterValues}>
 								<NextUIProvider navigate={router.push} locale={uiLocale}>
 									<Suspense>
 										<PramNotificationProvider>

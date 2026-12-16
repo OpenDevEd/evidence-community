@@ -8,12 +8,15 @@ import { buildHierarchy } from "@/lib/collections";
 import { loadSearchParams } from "@/lib/searchParams";
 import messages from "@/messages/en-GB.json";
 
-// What the library offers, set per test: collections, its sources, and topics.
+// What the library offers, set per test: collections, its sources, topics and place filters.
 const library = vi.hoisted(() => ({
 	collections: true,
 	topics: false,
 	sources: [] as { key: string; name: string }[],
 	chosenSources: [] as string[],
+	countryFocus: false,
+	// Which optional filters the whole library has values for, as the layout reads them.
+	filterValues: { authorCountries: true, topics: true },
 }));
 
 vi.mock("server-only", () => ({}));
@@ -43,9 +46,10 @@ vi.mock("@/context/FiltersProvider", async () => {
 });
 vi.mock("@/context/Providers", () => ({
 	CacheContext: createContext({ globalExpanded: {}, accordionGlobalExpanded: null }),
+	useFilterValues: () => library.filterValues,
 }));
 vi.mock("@/context/LibraryConfigProvider", () => ({
-	useLibraryFeature: (feature: string) => feature === "collections" && library.collections,
+	useLibraryFeature: (feature: string) => (feature === "collections" && library.collections) || (feature === "countryFocus" && library.countryFocus),
 	useLibraryConfig: () => ({
 		filters: {
 			collectionsExpanded: true,
@@ -160,13 +164,13 @@ describe("what takes the place under the filters", () => {
 		container = document.createElement("div");
 		document.body.append(container);
 		root = createRoot(container);
-		Object.assign(library, { collections: false, topics: true, sources: [], chosenSources: [] });
+		Object.assign(library, { collections: false, topics: true, sources: [], chosenSources: [], countryFocus: false, filterValues: { authorCountries: true, topics: true } });
 	});
 	afterEach(async () => {
 		await act(async () => root.unmount());
 		container.remove();
 		vi.unstubAllGlobals();
-		Object.assign(library, { collections: true, topics: false, sources: [], chosenSources: [] });
+		Object.assign(library, { collections: true, topics: false, sources: [], chosenSources: [], countryFocus: false, filterValues: { authorCountries: true, topics: true } });
 	});
 
 	const climate = { key: "openalex-climate", name: "Climate" };
@@ -209,5 +213,31 @@ describe("what takes the place under the filters", () => {
 		await render();
 		expect(treeChoices().some((choice) => choice.includes("Economics"))).toBe(true);
 		expect(container.textContent).not.toContain("Searches");
+	});
+
+	it("offers no topics, as a tree or a filter, when no public record has one", async () => {
+		// The topics' own filter, offered among the others when the collections take the tree: here the only one.
+		const topicPicker = () => container.querySelectorAll('[role="combobox"]').length === 1;
+		library.filterValues = { authorCountries: true, topics: false };
+		await render();
+		expect(treeChoices().some((choice) => choice.includes("Economics"))).toBe(false);
+		library.collections = true;
+		library.filterValues = { authorCountries: true, topics: true };
+		await render();
+		expect(topicPicker()).toBe(true);
+		library.filterValues = { authorCountries: true, topics: false };
+		await render();
+		expect(topicPicker()).toBe(false);
+	});
+
+	it("offers the authors' countries only when some public record has one, and keeps the country focus", async () => {
+		library.countryFocus = true;
+		await render();
+		expect(container.textContent).toContain(messages.ui.countryFilter);
+		expect(container.textContent).toContain(messages.ui.authorCountries);
+		library.filterValues = { authorCountries: false, topics: true };
+		await render();
+		expect(container.textContent).toContain(messages.ui.countryFilter);
+		expect(container.textContent).not.toContain(messages.ui.authorCountries);
 	});
 });

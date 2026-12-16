@@ -23,7 +23,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import { COUNTRIES, COUNTRY_PARAMS } from "@/constants/misc";
 import type { FacetDistribution } from "@/lib/search-engine";
 import { useFormatter, useTranslations } from "next-intl";
-import { CacheContext } from "@/context/Providers";
+import { CacheContext, useFilterValues } from "@/context/Providers";
 import { searchParamsLoader } from "@/lib/searchParams";
 import { inferParserType } from "nuqs";
 import {
@@ -743,14 +743,29 @@ function PlaceFilters({ queryParams, onCountry, facetDistribution, total }: { qu
 	const t = useTranslations("ui");
 	const { handleAuthorCountrySelect } = useFiltersContext();
 	const enabled = useLibraryFeature("countryFocus");
+	const { authorCountries } = useFilterValues();
 	if (!enabled) return null;
 	const shared = { queryParams, facetDistribution, total, placeholder: t("countryFilterDescription") };
 	return (
 		<>
 			<PlaceFilter facet="country" queryParam="country" label={t("countryFilter")} onSelect={onCountry} {...shared} />
-			<PlaceFilter facet="authorCountry" queryParam="author_country" label={t("authorCountries")} onSelect={handleAuthorCountrySelect} {...shared} />
+			{/* Left out where no record has an author's country, such as a Zotero group: it would offer nothing. */}
+			{authorCountries && <PlaceFilter facet="authorCountry" queryParam="author_country" label={t("authorCountries")} onSelect={handleAuthorCountrySelect} {...shared} />}
 		</>
 	);
+}
+
+/** Whether readers can filter by topic: the library uses topics and some public record has one. */
+function useTopicFilter() {
+	const { topics } = useLibraryConfig();
+	const values = useFilterValues();
+	return topics.enabled && values.topics;
+}
+
+/** The sources and topics offered among the filters: those that are not the tree below them. */
+function useFilterPickers(slot: TreeSlot, sources: PublicSource[]) {
+	const topicFilter = useTopicFilter();
+	return { sourcePicker: sources.length > 0 && slot !== "sources", topicPicker: topicFilter && slot !== "topics" };
 }
 
 /** What takes the place under the filter card: the collections, else the sources, else the topics. */
@@ -799,9 +814,8 @@ function FiltersList({
 	slot: TreeSlot;
 	sources: PublicSource[];
 }) {
-	const { filters, topics } = useLibraryConfig();
-	const sourcePicker = sources.length > 0 && slot !== "sources";
-	const topicPicker = topics.enabled && slot !== "topics";
+	const { filters } = useLibraryConfig();
+	const { sourcePicker, topicPicker } = useFilterPickers(slot, sources);
 	const isInstitutionEnabled = filters.institution.mode !== "hidden";
 	const total = useFacetTotal("*");
 	// Topics are counted without the topic filter, so their shares are out of the results without it.
@@ -1207,9 +1221,9 @@ export default function CollectionsList({
 	queryParams: inferParserType<typeof searchParamsLoader>;
 }) {
 	const isCollectionsEnabled = useLibraryFeature("collections");
-	const { topics } = useLibraryConfig();
+	const topics = useTopicFilter();
 	const sources = useOfferedSources();
-	const slot = treeSlot(isCollectionsEnabled, Boolean(sources?.length), topics.enabled);
+	const slot = treeSlot(isCollectionsEnabled, Boolean(sources?.length), topics);
 	// Sources decide which tree to show. The Most cited read decides whether its card appears.
 	const citedSettled = useMostCitedSettled(isModal);
 	const ready = !!data && !!facetDistribution && !!sources && citedSettled;
