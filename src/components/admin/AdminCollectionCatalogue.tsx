@@ -542,6 +542,22 @@ function collectionLoading(
 	);
 }
 
+/** Show a linked collection as soon as it resolves. Earlier branches can still insert rows above it. */
+function selectionTarget(
+	rows: readonly AdminCollectionCatalogueRow[],
+	key: string,
+	loading: (row: AdminCollectionCatalogueRow) => boolean,
+) {
+	const index = rows.findIndex(
+		(row) => row.kind === "collection" && row.entry.key === key,
+	);
+	if (index < 0) return null;
+	for (let i = 0; i < index; i++) {
+		if (loading(rows[i]!)) return { index, settled: false };
+	}
+	return { index, settled: true };
+}
+
 function CatalogueChevron({
 	expanded,
 	loading,
@@ -976,15 +992,17 @@ export function AdminCollectionCatalogue({
 		}
 	}, [focusableRows, focusedId, rowId]);
 	const focusedIndex = rows.findIndex((row) => rowId(row) === focusedId);
-	const pendingFocusIndex = rows.findIndex(
-		(row) =>
-			row.kind === "collection" &&
-			row.entry.key === pendingFocusKey &&
-			(!pendingFocusEntry ||
-				(row.entry.parentCollection ===
-					pendingFocusEntry.parentCollection &&
-					row.entry.revision === pendingFocusEntry.revision)),
-	);
+	const pendingFocusIndex =
+		pendingFocusKey === null
+			? -1
+			: rows.findIndex(
+					(row) =>
+						row.kind === "collection" &&
+						row.entry.key === pendingFocusKey &&
+						(!pendingFocusEntry ||
+							(row.entry.parentCollection === pendingFocusEntry.parentCollection &&
+								row.entry.revision === pendingFocusEntry.revision)),
+				);
 	const rangeExtractor = useFocusedRange(focusedIndex, pendingFocusIndex);
 	const getItemKey = useCallback(
 		(index: number) => rowId(rows[index]!),
@@ -1003,16 +1021,35 @@ export function AdminCollectionCatalogue({
 		scrollMargin,
 		rangeExtractor,
 	});
-	useEffect(() => {
-		if (!selectedKey || searchMode) return;
+	const isLoading = useCallback(
+		(row: AdminCollectionCatalogueRow) =>
+			rowLoading(
+				row,
+				catalogueTreeState,
+				expandedSources,
+				expandedCollections,
+				searchMode,
+			),
+		[catalogueTreeState, expandedCollections, expandedSources, searchMode],
+	);
+	useLayoutEffect(() => {
+		if (!selectedKey || searchMode || !scrollElement) return;
 		if (scrolledSelection.current === selectedKey) return;
-		const index = rows.findIndex(
-			(row) => row.kind === "collection" && row.entry.key === selectedKey,
-		);
-		if (index < 0) return;
-		scrolledSelection.current = selectedKey;
-		virtualizer.scrollToIndex(index, { align: "center" });
-	}, [rows, searchMode, selectedKey, virtualizer]);
+		const target = selectionTarget(rows, selectedKey, isLoading);
+		if (!target) return;
+		virtualizer.scrollToIndex(target.index, { align: "center" });
+		if (target.settled) {
+			scrolledSelection.current = selectedKey;
+			return;
+		}
+		// The reader can scroll away before the branch above finishes loading.
+		const { scrollTop } = scrollElement;
+		const onScroll = () => {
+			if (scrollElement.scrollTop !== scrollTop) scrolledSelection.current = selectedKey;
+		};
+		scrollElement.addEventListener("scroll", onScroll);
+		return () => scrollElement.removeEventListener("scroll", onScroll);
+	}, [isLoading, rows, scrollElement, searchMode, selectedKey, virtualizer]);
 	const focusRow = (target: AdminCollectionCatalogueRow | undefined) => {
 		if (!target) return;
 		const id = rowId(target);
@@ -1113,16 +1150,7 @@ export function AdminCollectionCatalogue({
 	useEffect(() => {
 		// Rows kept from the list before are inert: focus waits for the new ones.
 		if (!pendingFocusKey || busy || stale) return;
-		const rowIndex = rows.findIndex(
-			(row) =>
-				row.kind === "collection" &&
-				row.entry.key === pendingFocusKey &&
-				(!pendingFocusEntry ||
-					(row.entry.parentCollection ===
-						pendingFocusEntry.parentCollection &&
-						row.entry.revision === pendingFocusEntry.revision)),
-		);
-		if (rowIndex < 0) {
+		if (pendingFocusIndex < 0) {
 			if (
 				searchMode &&
 				(catalogueState.search.status === "ready" ||
@@ -1139,7 +1167,7 @@ export function AdminCollectionCatalogue({
 			}
 			return;
 		}
-		virtualizer.scrollToIndex(rowIndex, { align: "center" });
+		virtualizer.scrollToIndex(pendingFocusIndex, { align: "center" });
 		let secondFrame = 0;
 		const firstFrame = window.requestAnimationFrame(() => {
 			secondFrame = window.requestAnimationFrame(() => {
@@ -1166,7 +1194,7 @@ export function AdminCollectionCatalogue({
 		busy,
 		catalogueState.search.loadingMore,
 		catalogueState.search.status,
-		pendingFocusEntry,
+		pendingFocusIndex,
 		pendingFocusCanSettle,
 		pendingFocusKey,
 		rows,
@@ -1360,13 +1388,7 @@ export function AdminCollectionCatalogue({
 					{virtualizer.getVirtualItems().map((virtualRow) => {
 						const row = rows[virtualRow.index]!;
 						const id = rowId(row);
-						const loading = rowLoading(
-							row,
-							catalogueTreeState,
-							expandedSources,
-							expandedCollections,
-							searchMode,
-						);
+						const loading = isLoading(row);
 						return (
 							<div
 								key={virtualRow.key}
