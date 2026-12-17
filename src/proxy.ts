@@ -4,6 +4,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { SCOPE_OPTIONS, SORT_OPTIONS } from "./constants/items";
 import configJSON from "./constants/config.json";
 import { PUBLIC_READ_CACHE_CONTROL } from "./lib/http-cache";
+import { shieldGate } from "./lib/shield";
 import meilisearch from "./lib/meilisearch";
 import { getConfiguredSiteOrigin } from "./lib/site-url";
 import { normalizePathname } from "./lib/path";
@@ -284,6 +285,12 @@ function redirectUnknownPathToNotFoundPage(request: NextRequest) {
 }
 
 export default async function proxy(request: NextRequest) {
+	// While the server is under pressure, visitors without a pass get the Turnstile check first (lib/shield).
+	const checked = await shieldGate(request);
+	if (checked) return checked;
+	// Matched only so the gate covers image resizing, which a flood keeps busy.
+	if (request.nextUrl.pathname === "/_next/image") return NextResponse.next();
+
 	if (request.nextUrl.pathname === "/") {
 		const url = request.nextUrl.clone();
 		url.pathname = "/lib";
@@ -494,6 +501,8 @@ export const config = {
 	matcher: [
 		// Match all pathnames except for specific prefixes and file extensions
 		"/((?!_next|_vercel|backend|.*\\..*).*)",
+		// Image resizing, for the pressure gate only.
+		"/_next/image",
 		// Updated matchers for new export URL format
 		"/([\\w-]+)?/lib/:path*/export/ris",
 		"/([\\w-]+)?/lib/:path*/export/bibtex",
