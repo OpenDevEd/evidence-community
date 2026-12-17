@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { clientIp } from "@/lib/client-ip";
 import { countPass } from "@/lib/shield";
 import { issuePass, passKey, PASS_COOKIE, PASS_TTL_S } from "@/lib/shield/pass";
 import { verifyTurnstile } from "@/lib/shield/turnstile";
@@ -23,7 +24,6 @@ async function tokenOf(request: NextRequest) {
 
 const isHttps = (request: NextRequest) => request.nextUrl.protocol === "https:" || request.headers.get("x-forwarded-proto") === "https";
 
-const visitorIp = (request: NextRequest) => request.headers.get("cf-connecting-ip") ?? request.headers.get("x-real-ip");
 
 function grantPass(request: NextRequest, key: Buffer) {
 	const pass = issuePass(key, Date.now());
@@ -39,7 +39,7 @@ export async function POST(request: NextRequest) {
 	if (!setup) return failure("NOT_CONFIGURED", 503);
 	const token = await tokenOf(request);
 	if (!token) return failure("BAD_TOKEN", 400);
-	const verdict = await verifyTurnstile(setup.secret, token, visitorIp(request));
+	const verdict = await verifyTurnstile(setup.secret, token, clientIp((name) => request.headers.get(name)));
 	if (!verdict.success) {
 		console.log(JSON.stringify({ event: "shield-check-failed", errors: verdict.errors }));
 		return failure("CHECK_FAILED", 403);

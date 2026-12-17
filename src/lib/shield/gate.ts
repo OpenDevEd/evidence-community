@@ -1,5 +1,6 @@
 // What the gate does with one request. Only while the server is under pressure (./pressure.ts) does anyone get
-// checked: a visitor with a valid pass (./pass.ts) or a real signed-in session goes through, and everyone else gets
+// checked: a visitor with a valid pass (./pass.ts), a real signed-in session or a verified search crawler
+// (./crawler.ts) goes through, and everyone else gets
 // the Turnstile check, as a page for a page load and as a 503 for anything else. A 503 with Retry-After is also what
 // Google asks a busy site to give its crawlers.
 import { PASS_COOKIE, readPass, type passBudget } from "./pass";
@@ -19,6 +20,8 @@ export type GateDeps = {
 	budget: ReturnType<typeof passBudget>;
 	/** Whether a session token belongs to a signed-in person right now. */
 	signedIn: (token: string) => Promise<boolean>;
+	/** Whether a visitor with this user agent is a verified search crawler. */
+	crawler: (userAgent: string | null) => Promise<boolean>;
 	/** Counts a visitor checked, which keeps the pressure on while a flood lasts. */
 	checked: () => void;
 };
@@ -55,8 +58,12 @@ async function hasSession(request: GateRequest, deps: GateDeps) {
 	return false;
 }
 
+async function admitted(request: GateRequest, deps: GateDeps & { key: Buffer }) {
+	return hasPass(request, deps) || (await hasSession(request, deps)) || deps.crawler(request.header("user-agent"));
+}
+
 export async function decide(request: GateRequest, deps: GateDeps): Promise<GateResult> {
-	if (!checking(request, deps) || hasPass(request, deps) || (await hasSession(request, deps))) return "through";
+	if (!checking(request, deps) || (await admitted(request, deps))) return "through";
 	deps.checked();
 	return checkFor(request);
 }

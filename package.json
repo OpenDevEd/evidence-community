@@ -13,7 +13,7 @@
 		"schema:generate": "npx tsx ./tools/generateSchema.ts",
 		"test:ai": "tsx --test src/lib/ai/ai-contract.test.ts src/lib/ai/rate-limit.test.ts",
 		"test:ai-rate-limit": "tsx --test src/lib/ai/rate-limit.test.ts",
-		"test:shield": "tsx --test src/lib/shield/pressure.test.ts src/lib/shield/gate.test.ts",
+		"test:shield": "tsx --test src/lib/client-ip.test.ts src/lib/shield/pressure.test.ts src/lib/shield/gate.test.ts src/lib/shield/crawler.test.ts",
 		"test:analytics": "NODE_OPTIONS='--conditions=react-server' tsx --test src/lib/analytics-consent.test.ts src/lib/analytics-event-schema.test.ts src/lib/analytics-shared.test.ts src/lib/analytics-boundary.test.ts src/lib/server-analytics.test.ts",
 		"test:citation-mode": "tsx --test src/lib/citationMode.test.mts src/lib/citationAnchor.test.tsx",
 		"test:meaning-search": "tsx --test src/lib/meaning-search-rules.test.ts",

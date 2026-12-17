@@ -22,6 +22,7 @@ function deps(overrides: Partial<GateDeps> = {}) {
 		now: () => now,
 		budget: passBudget(),
 		signedIn: async (token) => token === "live-session",
+		crawler: async (userAgent) => userAgent === "verified-crawler",
 		checked: () => void checked++,
 		...overrides,
 	};
@@ -75,4 +76,12 @@ test("passing the check, and the site's own redirect lookups, are never checked"
 	assert.equal(await decide(request({ method: "POST", pathname: "/api/shield/verify" }), deps().value), "through");
 	assert.equal(await decide(request({ pathname: "/api/redirects/old-note", headers: { "x-redirect-lookup": "1" } }), deps().value), "through");
 	assert.equal(await decide(request({ pathname: "/api/redirects/old-note", headers: {} }), deps().value), "refused");
+});
+
+test("a verified search crawler goes through while the gate is on, a pretend one is checked", async () => {
+	const crawler = await decide(request({ headers: { accept: "text/html", "user-agent": "verified-crawler" } }), deps().value);
+	assert.equal(crawler, "through");
+	const pretend = deps();
+	assert.equal(await decide(request({ headers: { accept: "text/html", "user-agent": "Googlebot/2.1" } }), pretend.value), "page");
+	assert.equal(pretend.checkedCount(), 1);
 });
