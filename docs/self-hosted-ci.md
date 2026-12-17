@@ -112,6 +112,38 @@ ssh -J hetzner ci-admin@192.168.122.185 '
 Do not run a global Docker prune. Inspect the named builder first and remove
 only a cache or container that belongs to this CI guest.
 
+Each builder keeps at most 15 GB of cache. BuildKit's default lets every
+builder keep up to 100 GB, and the four builders share one disk: by
+2026-12-17 they held 108 GB, the guest's disk image had grown to 250 GB, and
+the host had 128 GB left. `inspect` lists `Max Used Space: 15GiB` for a capped
+builder. The cap lives in each heavy user's
+`~/.config/buildkit/buildkitd.toml`:
+
+```toml
+[worker.oci]
+  gc = true
+  reservedSpace = "5GB"
+  maxUsedSpace = "15GB"
+  minFreeSpace = "30GB"
+```
+
+A builder reads that file only when it is created. To create or recreate one
+without losing its cache, run as the user (with the environment above):
+
+```sh
+docker buildx rm --keep-state evidence-library-runtime
+docker buildx create --name evidence-library-runtime --driver docker-container \
+  --buildkitd-flags --allow-insecure-entitlement=network.host \
+  --buildkitd-config ~/.config/buildkit/buildkitd.toml
+docker buildx prune --builder evidence-library-runtime --max-used-space 15GB -f
+```
+
+Use `evidence-library-release` for `gha-release`. A release build adds about
+1.8 GB of cache, so 15 GB keeps several builds warm. The guest trims its disk
+weekly (`fstrim.timer`) and libvirt passes the trim through
+(`discard='unmap'`), so space freed in the guest returns to the host within a
+week, or at once after `sudo fstrim /`.
+
 ## CI behavior
 
 Changes confined to the internal guidance in `.github/scripts/instructions-only.sh`
