@@ -5,6 +5,7 @@ import { SCOPE_OPTIONS, SORT_OPTIONS } from "./constants/items";
 import configJSON from "./constants/config.json";
 import { PUBLIC_READ_CACHE_CONTROL } from "./lib/http-cache";
 import { shieldGate } from "./lib/shield";
+import { clientIp } from "./lib/client-ip";
 import meilisearch from "./lib/meilisearch";
 import { getConfiguredSiteOrigin } from "./lib/site-url";
 import { normalizePathname } from "./lib/path";
@@ -406,15 +407,15 @@ export default async function proxy(request: NextRequest) {
 			(request.nextUrl.pathname === "/api/ai" ||
 				request.nextUrl.pathname.startsWith("/api/ai/"))
 		) {
-			const clientIp =
-				request.headers.get("x-real-ip")?.trim() || "unknown";
+			const visitorIp =
+				clientIp((name) => request.headers.get(name)) ?? "unknown";
 			const clientIdentity = resolveAIRateLimitClientIdentity(
 				request.cookies.get(AI_RATE_LIMIT_COOKIE_NAME)?.value,
 			);
 			let rateLimit;
 			try {
 				rateLimit = await consumeAIRateLimit(
-					{ clientId: clientIdentity.clientId, clientIp },
+					{ clientId: clientIdentity.clientId, clientIp: visitorIp },
 					request.nextUrl.pathname === "/api/ai/translate"
 						? translationRateLimitPolicy()
 						: undefined,
