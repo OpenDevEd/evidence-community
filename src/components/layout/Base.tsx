@@ -14,6 +14,7 @@ import MainWrapper from "./MainWrapper";
 import Banner from "./Banner";
 import { Suspense } from "react";
 import Script from "next/script";
+import ShieldRecovery from "./ShieldRecovery";
 import { getServerFeatureFlags } from "@/lib/server-feature-flags";
 
 const ubuntu = Ubuntu({
@@ -139,6 +140,7 @@ export default async function Base({
 						`}
 					</Script>
 				) : null}
+				<ShieldRecovery />
 				<Suspense fallback={null}>
 					<BaseContent locale={locale}>{children}</BaseContent>
 				</Suspense>
