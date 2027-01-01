@@ -56,6 +56,10 @@ class MemoryStorage implements EvidenceFileStorage {
 		return `https://storage.example.org/${path}`;
 	}
 
+	publicPath(): string | null {
+		throw new Error("not used");
+	}
+
 	async removePrivate(): Promise<void> {
 		throw new Error("not used");
 	}

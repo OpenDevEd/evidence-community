@@ -21,7 +21,7 @@ import { itemFilePublication, sourceSnapshot } from "../src/db/schema/source";
 import { item } from "../src/db/schema/tables/item";
 import { itemToCollection } from "../src/db/schema/tables/itemToCollection";
 import { itemToTag } from "../src/db/schema/tables/itemToTag";
-import { createSupabaseFileStorage } from "../src/lib/admin/file-storage";
+import { createFileStorage } from "../src/lib/admin/library-file-storage";
 import {
 	completeNativePdfUpload,
 	publishNativePdf,
@@ -210,7 +210,7 @@ async function deleteRemoteIfPresent(
 }
 
 async function assertPrivateObjectMissing(
-	storage: ReturnType<typeof createSupabaseFileStorage>,
+	storage: ReturnType<typeof createFileStorage>,
 	objectPath: string,
 ) {
 	try {
@@ -338,7 +338,7 @@ async function verifyLiveWriteback() {
 		config.services.database.url,
 	);
 	const database = databaseResource.database;
-	const storage = createSupabaseFileStorage(config.services.storage);
+	const storage = createFileStorage(config.services.storage);
 	const itemKeys: string[] = [];
 	const privatePaths = new Set<string>();
 	const publicPaths = new Set<string>();

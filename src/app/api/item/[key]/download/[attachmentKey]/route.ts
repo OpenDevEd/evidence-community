@@ -4,22 +4,32 @@ import { getItemRaw } from "../../route";
 import { readPublicDownload } from "@/lib/public-item-files";
 import { PDFDocument } from "pdf-lib";
 import { fetchPublicFile, publicRequest } from "@/lib/public-fetch";
+import type { LibraryServerConfig } from "@/config/library-config/schema";
 import { getLibraryConfig } from "@/config/library-config/server";
+import { getFileStorage } from "@/lib/admin/file-runtime";
 import { buildSiteUrl } from "@/lib/site-url";
 import { responseBytes } from "@/lib/response-bytes";
+
+/** A PDF's bytes: one this library stores from its storage, which knows where it is now, and any other from its address. */
+async function pdfBytes(url: string, config: LibraryServerConfig) {
+	const storage = await getFileStorage(config);
+	const stored = storage.publicPath(url);
+	if (stored !== null) return storage.downloadPublic(stored);
+	const { data } = await fetchPublicFile(new URL(url), {
+		accept: "application/pdf",
+		timeoutMs: 30_000,
+		maxBytes: config.services.storage.maxPdfBytes,
+	});
+	return data;
+}
 
 async function modifyPDFMetadata(
 	pdfUrl: string,
 	title: string | null,
-	maxBytes: number,
+	config: LibraryServerConfig,
 ): Promise<Uint8Array | null> {
 	try {
-		const { data } = await fetchPublicFile(new URL(pdfUrl), {
-			accept: "application/pdf",
-			timeoutMs: 30_000,
-			maxBytes,
-		});
-		const pdfDoc = await PDFDocument.load(data);
+		const pdfDoc = await PDFDocument.load(await pdfBytes(pdfUrl, config));
 		pdfDoc.setTitle(title || "");
 		return await pdfDoc.save();
 	} catch (error) {
@@ -108,7 +118,7 @@ export async function GET(
 		const modifiedPdf = await modifyPDFMetadata(
 			attachment.url,
 			attachment.title,
-			config.services.storage.maxPdfBytes,
+			config,
 		);
 
 		if (modifiedPdf) {

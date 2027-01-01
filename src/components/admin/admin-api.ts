@@ -761,13 +761,11 @@ export function stageAdminPdf(
 }
 
 export async function uploadAdminPdf(signedUrl: string, file: File) {
-	const body = new FormData();
-	body.append("cacheControl", "3600");
-	body.append("", file);
 	const response = await fetch(signedUrl, {
 		method: "PUT",
-		body,
-		headers: { "x-upsert": "true" },
+		body: file,
+		// Supabase replaces a file already at the address only when told to; R2 always does.
+		headers: { "Content-Type": "application/pdf", "x-upsert": "true" },
 	});
 	if (!response.ok) {
 		throw new AdminApiError(

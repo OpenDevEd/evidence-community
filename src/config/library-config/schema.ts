@@ -1440,6 +1440,8 @@ const meilisearchOnlySchema = meilisearchConnectionSchema.transform(
 
 const searchServiceSchema = z.union([chosenEngineSchema, meilisearchOnlySchema]);
 
+const bucketNameSchema = z.string().trim().min(3).max(63).regex(/^[a-z0-9][a-z0-9._-]*[a-z0-9]$/u);
+
 const servicesSchema = z
 	.object({
 		redis: z
@@ -1458,19 +1460,23 @@ const servicesSchema = z
 			.object({
 				url: serviceUrlSchema,
 				serviceRoleKey: secretSchema(1, 2048),
-				privateBucket: z
-					.string()
-					.trim()
-					.min(3)
-					.max(63)
-					.regex(/^[a-z0-9][a-z0-9._-]*[a-z0-9]$/u),
-				publicBucket: z
-					.string()
-					.trim()
-					.min(3)
-					.max(63)
-					.regex(/^[a-z0-9][a-z0-9._-]*[a-z0-9]$/u),
+				privateBucket: bucketNameSchema,
+				publicBucket: bucketNameSchema,
 				maxPdfBytes: z.number().int().min(1_024).max(524_288_000),
+				// Where files are kept once the library moves off Supabase. Every library shares the two buckets and
+				// keeps its files in folders named after its own `publicBucket` and `privateBucket`.
+				r2: z
+					.object({
+						endpoint: serviceUrlSchema,
+						accessKeyId: secretSchema(1, 512),
+						secretAccessKey: secretSchema(1, 512),
+						publicBucket: bucketNameSchema,
+						privateBucket: bucketNameSchema,
+						/** The address `publicBucket` is read at. */
+						publicUrl: serviceUrlSchema,
+					})
+					.strict()
+					.optional(),
 			})
 			.strict()
 			.refine(

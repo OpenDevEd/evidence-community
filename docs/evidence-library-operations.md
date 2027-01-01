@@ -113,6 +113,33 @@ exact commit. The workflow accepts only a commit in `main` with a successful
 `main` push run of `CI`. A commit that already has a release keeps it; only the
 image is checked again.
 
+## Move a library's files from Supabase to R2
+
+PDFs and covers are moving from Supabase Storage to Cloudflare R2, which doesn't
+charge for downloads. `services.storage.r2` in a library's configuration turns
+it on. Openscholar writes it for every library once its `EL_FILES_*` settings
+are set, so move every library to a release that knows the field first: an
+older one refuses its configuration.
+
+Every library shares two R2 buckets, `evidence-community-files`, read at
+`https://files.openscholar.ai`, and `evidence-community-private`. Each library's
+files are in a folder named after its own Supabase bucket.
+
+With R2 on:
+
+- New files go to R2 only.
+- A file R2 doesn't hold is read from Supabase. A public one is then kept in R2.
+- A removal deletes the file from both. Never restore a file in Supabase that a
+  library removed: it would be read from there again.
+
+Turning `r2` off again hides every file added since, which Supabase never had.
+Copy those back before going back to an older release or configuration.
+
+Supabase may be emptied once R2 holds every file and the saved addresses in
+`item` and `itemFilePublication` name R2. The Supabase half of
+`src/lib/admin/r2-file-storage.ts` goes then, and `services.storage` keeps only
+the R2 settings.
+
 ## Run the library runtime verifier
 
 Deploy one runtime verifier for the development server from

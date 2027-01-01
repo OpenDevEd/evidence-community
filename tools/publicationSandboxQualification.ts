@@ -518,13 +518,10 @@ async function createPdf(runId: string, createdAt: string) {
 }
 
 async function uploadSignedPdf(signedUrl: string, pdf: Uint8Array) {
-	const body = new FormData();
-	body.append("cacheControl", "3600");
-	body.append("", new Blob([new Uint8Array(pdf)], { type: "application/pdf" }));
 	const response = await fetch(signedUrl, {
 		method: "PUT",
-		body,
-		headers: { "x-upsert": "true" },
+		body: new Uint8Array(pdf),
+		headers: { "Content-Type": "application/pdf", "x-upsert": "true" },
 	});
 	assert(response.ok, `Signed PDF upload returned ${response.status}`);
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { RevisionAwareFileStorageFactory } from "@/lib/admin/file-storage";
+import { RevisionAwareFileStorageFactory } from "@/lib/admin/library-file-storage";
 import { RevisionResourceConflictError } from "@/lib/revision-aware-resource";
 
 function request({

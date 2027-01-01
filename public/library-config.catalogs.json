@@ -464,6 +464,8 @@
 			"services.search.elasticsearch.key",
 			"services.search.key",
 			"services.search.meilisearch.key",
+			"services.storage.r2.accessKeyId",
+			"services.storage.r2.secretAccessKey",
 			"services.storage.serviceRoleKey",
 			"sources[].apiKey"
 		]

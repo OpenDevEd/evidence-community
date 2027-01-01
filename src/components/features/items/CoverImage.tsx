@@ -3,8 +3,11 @@
 import Image from "next/image";
 import { useState, type ComponentProps } from "react";
 
-/** A file's storage host, bucket and place in it, from its public storage address. */
-const PUBLIC_STORAGE = /^https?:\/\/([^/?#]+)\/storage\/v1\/object\/public\/([^/?#]+)\/([^?#]+)/u;
+/**
+ * A file's storage host, library bucket and place in it, from its public address: in R2, where the library's bucket
+ * is a folder Openscholar names `el-public-` and its hash, or in Supabase.
+ */
+const PUBLIC_STORAGE = /^https?:\/\/([^/?#]+)\/(?:storage\/v1\/object\/public\/([^/?#]+)|(el-public-[0-9a-f]+))\/([^?#]+)/u;
 
 /**
  * A publication's cover, sized for where it is shown. Covers are stored as full first pages (1600 px wide), so one
@@ -22,6 +25,6 @@ export function CoverImage({ src, alt, ...props }: Omit<ComponentProps<typeof Im
 export function optimizedCover(src: string) {
 	const stored = PUBLIC_STORAGE.exec(src);
 	if (!stored) return null;
-	const [, host, bucket, path] = stored;
-	return `/covers/${host}/${bucket}/${path}`;
+	const [, host, supabaseBucket, r2Folder, path] = stored;
+	return `/covers/${host}/${supabaseBucket ?? r2Folder}/${path}`;
 }

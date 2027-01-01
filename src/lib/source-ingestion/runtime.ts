@@ -1,7 +1,7 @@
 import { paperLookupFor } from "@/lib/admin/added-papers-service";
 import type { LibraryServerConfig } from "@/config/library-config/schema";
 import type { Database } from "@/db/database-schema";
-import { createSupabaseFileStorage } from "@/lib/admin/file-storage";
+import { createFileStorage } from "@/lib/admin/library-file-storage";
 import { storedPdfLink } from "@/lib/openscholar-service";
 
 import { createOpenAlexAttachmentProcessor } from "./openalex/attachment-processor";
@@ -13,7 +13,7 @@ export function createSourceSyncRuntime(
 	config: LibraryServerConfig,
 	database: Database,
 ) {
-	const storage = createSupabaseFileStorage(config.services.storage);
+	const storage = createFileStorage(config.services.storage);
 	const credentialResolver = createManifestSourceCredentialResolver(
 		config.sources,
 		config.services.openAlex?.apiKey,

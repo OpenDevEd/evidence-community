@@ -1,12 +1,12 @@
 import { createClient } from "@supabase/supabase-js";
 
 import type { LibraryServerConfig } from "@/config/library-config/schema";
-import { RevisionAwareResourceFactory } from "@/lib/revision-aware-resource";
+
+type StorageConfiguration = LibraryServerConfig["services"]["storage"];
 
 export type SignedFileUpload = {
 	path: string;
 	signedUrl: string;
-	token: string;
 };
 
 export interface EvidenceFileStorage {
@@ -24,9 +24,14 @@ export interface EvidenceFileStorage {
 		contentType: string,
 	): Promise<void>;
 	publicUrl(path: string): string;
+	/** The path of a file this storage serves at a public address, or null for an address elsewhere. */
+	publicPath(url: string): string | null;
 	removePrivate(paths: string[]): Promise<void>;
 	removePublic(paths: string[]): Promise<void>;
 }
+
+/** Supabase's storage, which also says whether it still holds a file, without sending it. */
+export type SupabaseFileStorage = EvidenceFileStorage & { holdsPublic(path: string): Promise<boolean> };
 
 export class EvidenceFileStorageError extends Error {
 	constructor(
@@ -39,6 +44,10 @@ export class EvidenceFileStorageError extends Error {
 		this.name = "EvidenceFileStorageError";
 	}
 }
+
+/** What a stored file is, from its name: storage only holds PDFs and their covers. */
+export const fileContentType = (path: string) =>
+	/\.pdf$/iu.test(path) ? "application/pdf" : /\.png$/iu.test(path) ? "image/png" : /\.webp$/iu.test(path) ? "image/webp" : "image/jpeg";
 
 /** Supabase answers a missing object with 404, or 400 carrying `statusCode: "404"` on older servers. */
 const missingObject = (error: { message: string; status?: unknown; statusCode?: unknown }) =>
@@ -69,7 +78,7 @@ const STORAGE_WRITE_DELAYS_MS = [1_000, 4_000];
  * A write the storage service can fail for a moment (no response, a lock, 429 or a 5xx) is tried again twice, so one
  * hiccup doesn't end an import of thousands of files. Anything else fails at once.
  */
-async function storageWrite(operation: string, write: () => Promise<{ error: StorageFailure | null }>) {
+export async function storageWrite(operation: string, write: () => Promise<{ error: StorageFailure | null }>) {
 	for (let attempt = 0; ; attempt += 1) {
 		const { error } = await write();
 		if (!error) return;
@@ -82,8 +91,8 @@ async function storageWrite(operation: string, write: () => Promise<{ error: Sto
 }
 
 export function createSupabaseFileStorage(
-	configuration: LibraryServerConfig["services"]["storage"],
-): EvidenceFileStorage {
+	configuration: StorageConfiguration,
+): SupabaseFileStorage {
 	const client = createClient(
 		configuration.url,
 		configuration.serviceRoleKey,
@@ -107,7 +116,7 @@ export function createSupabaseFileStorage(
 					error.message,
 				);
 			}
-			return data;
+			return { path: data.path, signedUrl: data.signedUrl };
 		},
 
 		async downloadPrivate(path) {
@@ -156,6 +165,15 @@ export function createSupabaseFileStorage(
 				.getPublicUrl(path).data.publicUrl;
 		},
 
+		publicPath(url) {
+			const folder = client.storage.from(configuration.publicBucket).getPublicUrl("").data.publicUrl;
+			return url.startsWith(folder) ? decodeURIComponent(url.slice(folder.length)) : null;
+		},
+
+		async holdsPublic(path) {
+			return (await client.storage.from(configuration.publicBucket).exists(path)).data;
+		},
+
 		async removePrivate(paths) {
 			if (paths.length === 0) return;
 			await storageWrite("private removal", () => client.storage.from(configuration.privateBucket).remove(paths));
@@ -166,48 +184,4 @@ export function createSupabaseFileStorage(
 			await storageWrite("public removal", () => client.storage.from(configuration.publicBucket).remove(paths));
 		},
 	};
-}
-
-type StorageConfiguration =
-	LibraryServerConfig["services"]["storage"];
-
-function storageConfigurationsEqual(
-	left: StorageConfiguration,
-	right: StorageConfiguration,
-) {
-	return (
-		left.url === right.url &&
-		left.serviceRoleKey === right.serviceRoleKey &&
-		left.privateBucket === right.privateBucket &&
-		left.publicBucket === right.publicBucket &&
-		left.maxPdfBytes === right.maxPdfBytes
-	);
-}
-
-export class RevisionAwareFileStorageFactory {
-	readonly #factory = new RevisionAwareResourceFactory(
-		"Supabase storage",
-		(configuration: StorageConfiguration) => ({
-			value: createSupabaseFileStorage(configuration),
-		}),
-		{
-			configurationEquals: storageConfigurationsEqual,
-		},
-	);
-
-	get({
-		configuration,
-		revision,
-		updatedAt,
-	}: {
-		configuration: StorageConfiguration;
-		revision: string;
-		updatedAt: string;
-	}) {
-		return this.#factory.get({
-			configuration,
-			revision,
-			updatedAt,
-		});
-	}
 }

@@ -7,11 +7,10 @@ import { createSupabaseFileStorage } from "../src/lib/admin/file-storage";
 
 const url = process.env.SUPABASE_TEST_URL;
 const serviceRoleKey = process.env.SUPABASE_TEST_SERVICE_ROLE_KEY;
-const publishableKey = process.env.SUPABASE_TEST_PUBLISHABLE_KEY;
 
-if (!url || !serviceRoleKey || !publishableKey) {
+if (!url || !serviceRoleKey) {
 	throw new Error(
-		"SUPABASE_TEST_URL, SUPABASE_TEST_SERVICE_ROLE_KEY, and SUPABASE_TEST_PUBLISHABLE_KEY are required",
+		"SUPABASE_TEST_URL and SUPABASE_TEST_SERVICE_ROLE_KEY are required",
 	);
 }
 
@@ -49,13 +48,6 @@ async function verify() {
 			persistSession: false,
 		},
 	});
-	const uploader = createClient(url!, publishableKey!, {
-		auth: {
-			autoRefreshToken: false,
-			detectSessionInUrl: false,
-			persistSession: false,
-		},
-	});
 	const storage = createSupabaseFileStorage({
 		url: url!,
 		serviceRoleKey: serviceRoleKey!,
@@ -79,12 +71,8 @@ async function verify() {
 
 		const pdf = await createPdf();
 		const signed = await storage.createSignedUpload(pdfPath);
-		const { error: uploadError } = await uploader.storage
-			.from(privateBucket)
-			.uploadToSignedUrl(signed.path, signed.token, pdf, {
-				contentType: "application/pdf",
-			});
-		if (uploadError) throw uploadError;
+		const upload = await fetch(signed.signedUrl, { method: "PUT", body: pdf, headers: { "Content-Type": "application/pdf", "x-upsert": "true" } });
+		assert(upload.ok, `Signed upload returned HTTP ${upload.status}`);
 
 		const privatePdf = await storage.downloadPrivate(pdfPath);
 		assert(

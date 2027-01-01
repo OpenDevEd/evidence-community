@@ -210,16 +210,11 @@ async function createPdf() {
 }
 
 async function uploadSignedPdf(
-	storage: SupabaseClient,
-	upload: { path: string; token: string },
-	pdf: Uint8Array,
+	upload: { signedUrl: string },
+	pdf: Uint8Array<ArrayBuffer>,
 ) {
-	const { error } = await storage.storage
-		.from(privateBucket)
-		.uploadToSignedUrl(upload.path, upload.token, pdf, {
-			contentType: "application/pdf",
-		});
-	if (error) throw error;
+	const response = await fetch(upload.signedUrl, { method: "PUT", body: pdf, headers: { "Content-Type": "application/pdf", "x-upsert": "true" } });
+	assert(response.ok, `Signed upload returned HTTP ${response.status}`);
 }
 
 async function removeAndVerifyObjects(
@@ -350,7 +345,7 @@ async function verify() {
 				persistSession: false,
 			},
 		});
-		await uploadSignedPdf(storage, staged.upload, pdf);
+		await uploadSignedPdf(staged.upload, pdf);
 		if (injectedFailure === "after-upload") {
 			throw new Error("Injected failure after signed upload");
 		}
@@ -423,7 +418,7 @@ async function verify() {
 			201,
 		);
 		privateObjectPaths.add(disposableStage.upload.path);
-		await uploadSignedPdf(storage, disposableStage.upload, pdf);
+		await uploadSignedPdf(disposableStage.upload, pdf);
 		await jsonRequest(`/api/admin/items/${attachmentKey}/file/complete`, {
 			method: "POST",
 			body: JSON.stringify({
