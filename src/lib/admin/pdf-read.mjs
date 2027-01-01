@@ -60,6 +60,12 @@ function cleanExtractedText(text) {
  * @returns {Promise<{ cover: Uint8Array; coverHeight: number; coverWidth: number; pageCount: number; text: string }>}
  */
 export async function readPdf(loadingTask) {
+	const { firstPage, ...read } = await readText(loadingTask);
+	return { ...(await renderCover(firstPage)), ...read };
+}
+
+/** @param {import("pdfjs-dist/legacy/build/pdf.mjs").PDFDocumentLoadingTask} loadingTask */
+async function readText(loadingTask) {
 	const document = await loadingTask.promise;
 	if (document.numPages < 1) {
 		throw invalid("This PDF has no pages.");
@@ -94,6 +100,11 @@ export async function readPdf(loadingTask) {
 	if (!firstPage) {
 		throw invalid("This PDF has no readable pages.");
 	}
+	return { firstPage, pageCount: document.numPages, text: cleanExtractedText(pages.join("\n\n")) };
+}
+
+/** @param {import("pdfjs-dist/legacy/build/pdf.mjs").PDFPageProxy} firstPage */
+async function renderCover(firstPage) {
 	const naturalViewport = firstPage.getViewport({ scale: 1 });
 	const scale = COVER_WIDTH / naturalViewport.width;
 	const viewport = firstPage.getViewport({ scale });
@@ -104,15 +115,21 @@ export async function readPdf(loadingTask) {
 		viewport,
 	}).promise;
 	firstPage.cleanup();
-
-	return {
-		cover: coverJpeg(canvas),
-		coverHeight,
-		coverWidth: COVER_WIDTH,
-		pageCount: document.numPages,
-		text: cleanExtractedText(pages.join("\n\n")),
-	};
+	return { cover: coverJpeg(canvas), coverHeight, coverWidth: COVER_WIDTH };
 }
+
+/**
+ * What can be read of a PDF: all of it, or one part for less.
+ * @type {Record<"all" | "cover" | "text", (loadingTask: import("pdfjs-dist/legacy/build/pdf.mjs").PDFDocumentLoadingTask) => Promise<object>>}
+ */
+const PARTS = {
+	all: readPdf,
+	cover: async (loadingTask) => renderCover(await (await loadingTask.promise).getPage(1)),
+	text: async (loadingTask) => {
+		const { pageCount, text } = await readText(loadingTask);
+		return { pageCount, text };
+	},
+};
 
 /**
  * The cover as a JPEG at quality 92. Encoding a PNG took about 30 ms of a
@@ -127,12 +144,13 @@ function coverJpeg(canvas) {
 /**
  * Opens, reads and closes one document.
  * @param {Uint8Array} bytes
+ * @param {keyof typeof PARTS} part
  */
-export async function readPdfBytes(bytes) {
+export async function readPdfBytes(bytes, part) {
 	const { getDocument } = await import("pdfjs-dist/legacy/build/pdf.mjs");
 	const loadingTask = getDocument({ data: bytes, useSystemFonts: true, ...PDFJS_OPTIONS });
 	try {
-		return await readPdf(loadingTask);
+		return await PARTS[part](loadingTask);
 	} finally {
 		await loadingTask.destroy();
 	}

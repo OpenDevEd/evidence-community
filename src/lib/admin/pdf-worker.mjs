@@ -6,11 +6,11 @@ import { INVALID_PDF_CONTENT, readPdfBytes } from "./pdf-read.mjs";
 
 let turn = Promise.resolve();
 
-parentPort?.on("message", (/** @type {{ id: number; bytes: Uint8Array }} */ { id, bytes }) => {
+parentPort?.on("message", (/** @type {{ id: number; bytes: Uint8Array; part: "all" | "cover" | "text" }} */ { id, bytes, part }) => {
 	turn = turn.then(async () => {
 		try {
-			const result = await readPdfBytes(bytes);
-			parentPort?.postMessage({ id, result }, [result.cover.buffer]);
+			const result = await readPdfBytes(bytes, part);
+			parentPort?.postMessage({ id, result }, "cover" in result && result.cover instanceof Uint8Array ? [result.cover.buffer] : []);
 		} catch (error) {
 			parentPort?.postMessage({
 				id,
