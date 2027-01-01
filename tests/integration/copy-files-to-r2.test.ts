@@ -11,6 +11,7 @@ vi.mock("undici", async (importOriginal) => ({
 }));
 
 import { itemFilePublication, sourceConnection } from "@/db/schema/source";
+import { item } from "@/db/schema/tables/item";
 import { copyFilesToR2 } from "@/lib/admin/copy-files-to-r2";
 import { createFileStorage } from "@/lib/admin/library-file-storage";
 import type { SourceItemUpsert } from "@/lib/source-ingestion/batch-schema";
@@ -124,15 +125,30 @@ it("takes a PDF from Zotero, and a site's freshly stamped copy of the same paper
 		const stampedToday = await createPaper("Downloaded on 1 January 2027");
 		web.set("/stamped.pdf", stampedToday);
 		stores.supabaseDownloads = 0;
-		expect(await copyFilesToR2(database, inR2, { fromSupabase: "nothing", credentials: async () => "zotero-key", lanes: 2, onProgress: () => {} })).toMatchObject({ "from Zotero": { pdfs: 1 }, "from the web": { pdfs: 1 }, "made from its PDF": { covers: 2 } });
+		const copy = () => copyFilesToR2(database, inR2, { fromSupabase: "nothing", credentials: async () => "zotero-key", lanes: 2, onProgress: () => {} });
+		const before = await database.select().from(itemFilePublication);
+		expect(await copy()).toMatchObject({ "from Zotero": { pdfs: 1 }, "from the web": { pdfs: 1 }, "made from its PDF": { covers: 2 } });
 		expect(stores.supabaseDownloads).toBe(0);
 		expect(stores.r2.get(`files/el-public-1a/${coverObjectPath}`)?.contentType).toBe("image/jpeg");
 
-		const records = await database.select({ path: itemFilePublication.objectPath, sha256: itemFilePublication.sha256, size: itemFilePublication.sizeBytes }).from(itemFilePublication);
-		for (const { path, sha256, size } of records) {
-			const { bytes } = stores.r2.get(`files/el-public-1a/${path}`)!;
-			expect([sha256, size]).toEqual([createHash("sha256").update(bytes).digest("hex"), bytes.byteLength]);
+		const hash = (kind: string, bytes: Uint8Array) => createHash(kind).update(bytes).digest("hex");
+		async function expectDescribed() {
+			const records = await database.select({ path: itemFilePublication.objectPath, sha256: itemFilePublication.sha256, md5: itemFilePublication.md5, itemMd5: item.md5, size: itemFilePublication.sizeBytes }).from(itemFilePublication).innerJoin(item, eq(item.key, itemFilePublication.itemKey));
+			for (const { path, ...described } of records) {
+				const { bytes } = stores.r2.get(`files/el-public-1a/${path}`)!;
+				expect(described).toEqual({ sha256: hash("sha256", bytes), md5: hash("md5", bytes), itemMd5: hash("md5", bytes), size: bytes.byteLength });
+			}
+			return records;
 		}
+		const records = await expectDescribed();
 		expect(Buffer.from(stores.r2.get(`files/el-public-1a/${records.find(({ path }) => path.includes("/W100:pdf/"))!.path}`)!.bytes)).toEqual(Buffer.from(stampedToday));
+
+		// A run stopped between the copy and its record leaves the record describing the earlier file.
+		for (const { itemKey, sha256, md5, sizeBytes } of before) {
+			await database.update(itemFilePublication).set({ sha256, md5, sizeBytes }).where(eq(itemFilePublication.itemKey, itemKey));
+			await database.update(item).set({ md5 }).where(eq(item.key, itemKey));
+		}
+		expect(await copy()).toMatchObject({ "already there": { pdfs: 2, covers: 2 } });
+		await expectDescribed();
 	});
 }, 120_000);

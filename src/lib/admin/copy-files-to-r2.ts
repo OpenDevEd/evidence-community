@@ -129,6 +129,7 @@ function publicationsAfter(database: Database, key: string) {
 			cover: itemFilePublication.coverObjectPath,
 			sha256: itemFilePublication.sha256,
 			md5: itemFilePublication.md5,
+			itemMd5: item.md5,
 			sizeBytes: itemFilePublication.sizeBytes,
 			coverWidth: item.PDFCoverPageWidth,
 			coverHeight: item.PDFCoverPageHeight,
@@ -236,14 +237,29 @@ export async function copyFilesToR2(database: Database, configuration: StorageCo
 		return null;
 	}
 
-	/** Makes the record describe the file R2 now holds, which what sends it on checks it against. */
+	/** Makes the record describe the file R2 now holds: imports reuse what it says, and Zenodo is checked against it. */
 	async function describe(row: Publication, bytes: Uint8Array) {
 		const sha256 = createHash("sha256").update(bytes).digest("hex");
-		if (sha256 === row.sha256) return;
 		const md5 = createHash("md5").update(bytes).digest("hex");
+		if (sha256 === row.sha256 && md5 === row.md5 && md5 === row.itemMd5) return;
 		// What the record said before, for going back.
-		console.log(JSON.stringify({ event: "file-described", key: row.key, path: row.pdf, was: { sha256: row.sha256, md5: row.md5, sizeBytes: row.sizeBytes } }));
-		await database.update(itemFilePublication).set({ sha256, md5, sizeBytes: bytes.byteLength }).where(and(eq(itemFilePublication.itemKey, row.key), eq(itemFilePublication.objectPath, row.pdf)));
+		console.log(JSON.stringify({ event: "file-described", key: row.key, path: row.pdf, was: { sha256: row.sha256, md5: row.md5, itemMd5: row.itemMd5, sizeBytes: row.sizeBytes } }));
+		await database.transaction(async (transaction) => {
+			const described = await transaction
+				.update(itemFilePublication)
+				.set({ sha256, md5, sizeBytes: bytes.byteLength })
+				.where(and(eq(itemFilePublication.itemKey, row.key), eq(itemFilePublication.objectPath, row.pdf)))
+				.returning({ key: itemFilePublication.itemKey });
+			// An import may have given the record another file meanwhile.
+			if (described.length) await transaction.update(item).set({ md5 }).where(eq(item.key, row.key));
+		});
+	}
+
+	/** The imported PDF R2 already holds, when the record describes another: a run that was stopped can leave one. */
+	async function undescribed(row: Publication, held: ReadonlyMap<string, string>) {
+		const md5 = held.get(row.pdf);
+		if (!md5 || !row.pdf.startsWith("sources/") || (md5 === row.md5 && md5 === row.itemMd5)) return null;
+		return r2.published.get("copied PDF", row.pdf);
 	}
 
 	/**
@@ -272,7 +288,7 @@ export async function copyFilesToR2(database: Database, configuration: StorageCo
 	}
 
 	/** Copies one file unless R2 holds it: with the bytes `find` comes up with, or else from Supabase when that is allowed. */
-	async function settle({ kind, path, size = 0 }: { kind: Kind; path: string; size?: number }, held: ReadonlySet<string>, find: () => Promise<Found | null>) {
+	async function settle({ kind, path, size = 0 }: { kind: Kind; path: string; size?: number }, held: ReadonlyMap<string, string>, find: () => Promise<Found | null>) {
 		const outcome = held.has(path)
 			? "already there"
 			: await transfer(kind === "drafts" ? "private" : "public", path, find).catch((error: unknown): Outcome => {
@@ -283,22 +299,19 @@ export async function copyFilesToR2(database: Database, configuration: StorageCo
 		return outcome;
 	}
 
-	async function copyPublication(row: Publication, held: ReadonlySet<string>) {
+	async function copyPublication(row: Publication, held: ReadonlyMap<string, string>) {
 		let pdf: Uint8Array | null = null;
 		const outcome = await settle({ kind: "pdfs", path: row.pdf, size: row.sizeBytes }, held, async () => {
 			const found = await samePaper(row);
 			pdf = found?.bytes ?? null;
 			return found;
 		});
-		if (pdf && (["from the web", "from Zotero", "from OpenAlex"].includes(outcome))) {
-			try {
-				await describe(row, pdf);
-			} catch (error) {
-				// A record never describes another file than the one R2 sends: the next run copies this one again.
-				await r2.published.remove("copy removal", [row.pdf]);
-				console.error(JSON.stringify({ event: "file-not-described", path: row.pdf, error: error instanceof Error ? error.message : String(error) }));
-				return;
-			}
+		try {
+			const copied = ["from the web", "from Zotero", "from OpenAlex"].includes(outcome) ? pdf : await undescribed(row, held);
+			if (copied) await describe(row, copied);
+		} catch (error) {
+			// The next run finds the two differ and describes the file then.
+			console.error(JSON.stringify({ event: "file-not-described", path: row.pdf, error: error instanceof Error ? error.message : String(error) }));
 		}
 		if (!row.cover) return;
 		await settle({ kind: "covers", path: row.cover }, held, async () => {
