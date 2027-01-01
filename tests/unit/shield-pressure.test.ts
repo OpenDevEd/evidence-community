@@ -32,8 +32,10 @@ describe("when visitors get checked", () => {
 	it("lasts while the gate still turns a flood away, and ends ten calm minutes after", () => {
 		const slowFirst = (second: number) => (second <= 30 ? 400 : 5);
 		expect(switches(1_200, (second) => ({ delayMs: slowFirst(second), checked: 50 }))).toEqual(["on@30"]);
-		expect(switches(1_200, (second) => ({ delayMs: slowFirst(second), checked: second < 200 ? 50 : 1 }))).toEqual(["on@30", "off@630"]);
+		expect(switches(1_200, (second) => ({ delayMs: slowFirst(second), checked: second < 200 ? 50 : 1 }))).toEqual(["on@30", "off@847"]);
 		expect(switches(1_200, (second) => ({ delayMs: second <= 30 ? 400 : 80 }))).toEqual(["on@30"]);
+		// Once more than ten minutes have gone by, one quiet minute is not the end.
+		expect(switches(2_000, (second) => ({ strangers: second <= 900 ? 50 : 0, checked: second <= 900 ? 50 : 0 }))).toEqual(["on@120", "off@1560"]);
 	});
 
 	it("follows a forced mode from the first request", () => {

@@ -1,6 +1,11 @@
 // The visitor's address. Traefik sets x-real-ip to the address that connected. On hostnames behind Cloudflare that is
 // a Cloudflare edge, and the visitor is in cf-connecting-ip. A domain that doesn't go through Cloudflare can be sent
 // that header by anyone, so it counts only when the connection came from Cloudflare.
+//
+// A library at an address whose DNS another host holds is reached through that host's Vercel project, which Cloudflare
+// then sees as the visitor. Vercel passes the real one on in x-vercel-forwarded-for. Traefik lets only requests with
+// the library's secret through there and gives them the library's public name, so the two host names differ on that
+// route alone: everywhere else it sets x-forwarded-host itself, to the host that was asked for.
 import { BlockList } from "node:net";
 
 /** Cloudflare's published ranges (https://www.cloudflare.com/ips/), the same ones Traefik's ode-shield-cf-origin allows. */
@@ -21,9 +26,28 @@ const fromCloudflare = (peer: string) => cloudflare.check(peer, peer.includes(":
 
 const value = (headers: Headers, name: string) => headers.get(name)?.trim().slice(0, 128) || null;
 
+/** Whether the request came through another host's Vercel project (see above). */
+function viaVercel(headers: Headers) {
+	const asked = value(headers, "host");
+	const named = value(headers, "x-forwarded-host");
+	return !!asked && !!named && asked.toLowerCase() !== named.toLowerCase();
+}
+
 /** The visitor's address from the request headers, or null when there is none. */
 export function clientIp(headers: Headers): string | null {
 	const peer = value(headers, "x-real-ip");
-	const viaCloudflare = !!peer && fromCloudflare(peer);
-	return (viaCloudflare && value(headers, "cf-connecting-ip")) || peer;
+	if (!peer || !fromCloudflare(peer)) return peer;
+	return (viaVercel(headers) && value(headers, "x-vercel-forwarded-for")) || value(headers, "cf-connecting-ip") || peer;
+}
+
+/** The header Better Auth reads the visitor's address from (lib/readers/auth.ts). Only `withVisitorAddress` sets it. */
+export const VISITOR_ADDRESS_HEADER = "x-visitor-address";
+
+/** The headers with the visitor's address for Better Auth, which limits sign-ins by it, in place of any the visitor sent. */
+export function withVisitorAddress(headers: Headers): Headers {
+	const result = new Headers(headers);
+	result.delete(VISITOR_ADDRESS_HEADER);
+	const ip = clientIp(headers);
+	if (ip) result.set(VISITOR_ADDRESS_HEADER, ip);
+	return result;
 }

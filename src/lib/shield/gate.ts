@@ -12,7 +12,7 @@ type GateRequest = {
 
 type GateDeps = {
 	flooded: boolean;
-	/** Whether the visitor has a pass or a session, used no faster than a person browses. */
+	/** Whether the visitor has a pass or a session, used no faster than a person browses, or is Openscholar's server. */
 	known: boolean;
 	/** Whether the visitor is a verified search crawler. */
 	crawler: () => Promise<boolean>;

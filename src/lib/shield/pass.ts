@@ -1,5 +1,5 @@
 // The pass a visitor earns by passing the Turnstile check: a signed cookie, so checking it costs no lookup.
-// Each pass has its own id, and a pass used far more often than a person browses (`PASS_BUDGET_PER_MINUTE`) is
+// Each pass has its own id, and a pass used far more often than a person browses (`BUDGET_PER_MINUTE`) is
 // refused, so one solved check can't be shared across a bot farm.
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 
@@ -67,15 +67,26 @@ export function signedSession(secret: string, cookie: string | undefined): strin
 	return sameSignature(createHmac("sha256", secret).update(token).digest("base64"), cookie.slice(end + 1)) ? token : null;
 }
 
-/** Requests one pass may make in a minute. A page with its data and pictures is a few dozen. */
-const PASS_BUDGET_PER_MINUTE = 600;
+/** What Openscholar's servers send as `OPENSCHOLAR_HEADER`: both sides make it from the widget's secret key. */
+export const OPENSCHOLAR_HEADER = "x-openscholar-server";
 
-/** Counts each pass's requests per minute. `use` says whether this one is still within the budget. */
-export function passBudget(limit = PASS_BUDGET_PER_MINUTE) {
+/** Whether Openscholar's own server sent the request. It reads the library's public pages and has no browser to check. */
+export function fromOpenScholar(turnstileSecret: string, given: string | null): boolean {
+	return !!given && given.length <= 128 && sameSignature(createHmac("sha256", turnstileSecret).update("evidence-library-shield-openscholar-v1").digest("base64url"), given);
+}
+
+/**
+ * Requests one pass may make in a minute: a page with its data and pictures is a few dozen. Someone signed in may make
+ * more, as an admin's work does, but not without end, or one account could carry a crawler.
+ */
+export const BUDGET_PER_MINUTE = { pass: 600, session: 3_000 };
+
+/** Counts each visitor's requests per minute. `use` says whether this one is still within their limit. */
+export function passBudget() {
 	let minute = -1;
 	let counts = new Map<string, number>();
 	return {
-		use(id: string, now: number) {
+		use(id: string, limit: number, now: number) {
 			const current = Math.floor(now / 60_000);
 			if (current !== minute) {
 				minute = current;

@@ -389,16 +389,17 @@ function getAdminRequestResponse(
 	);
 }
 
-/** The Turnstile check, for a visitor without a pass while the library is flooded, or the library's own address. */
+/**
+ * The library's own address, or the Turnstile check for a visitor without a pass while the library is flooded. The
+ * address comes first: the widget may accept only that one, so nobody could pass on another.
+ */
 async function answerBeforeRouting(request: NextRequest, libraryConfig: LibraryServerConfig) {
-	const check = await shieldGate(request, libraryConfig);
-	if (check) return check;
 	const canonicalRedirect = getCanonicalLibraryRedirect(
 		request.nextUrl,
 		request.headers,
 		libraryConfig.identity.baseUrl,
 	);
-	return canonicalRedirect && NextResponse.redirect(canonicalRedirect, 307);
+	return canonicalRedirect ? NextResponse.redirect(canonicalRedirect, 307) : shieldGate(request, libraryConfig);
 }
 
 export default async function proxy(request: NextRequest) {

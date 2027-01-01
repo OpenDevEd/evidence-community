@@ -41,30 +41,46 @@ export function challengePage(siteKey: string) {
 	<p id="note">This site is very busy right now, so we're checking each new visitor. It usually takes a second.</p>
 	<div class="widget" id="widget" data-sitekey="${attribute(siteKey)}"></div>
 	<div id="failed" hidden>
-		<p>We couldn't check that you're a person.</p>
+		<p id="reason" role="alert"></p>
 		<button type="button" id="retry">Try again</button>
 	</div>
 </main>
 <script>
 	(function () {
 		var failed = document.getElementById("failed");
+		var reason = document.getElementById("reason");
 		var widgetId = null;
-		function fail() { failed.hidden = false; }
+		function show(text) { reason.textContent = text; failed.hidden = false; }
+		function fail() { show("We couldn't check that you're a person."); }
+		// Reloads only once the browser sends the pass back. One that refuses cookies would come straight back here.
+		function enter() {
+			return fetch("/api/shield/verify", { credentials: "same-origin" }).then(function (response) {
+				if (response.ok) location.reload();
+				else show("Your browser didn't keep the cookie that remembers this check. Allow cookies for this site, then try again.");
+			});
+		}
 		function verified(token) {
 			fetch("/api/shield/verify", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ token: token }), credentials: "same-origin" })
-				.then(function (response) { if (response.ok) location.reload(); else fail(); })
+				.then(function (response) { return response.ok ? enter() : fail(); })
 				.catch(fail);
 		}
 		window.onShieldLoad = function () {
 			widgetId = turnstile.render("#widget", { sitekey: document.getElementById("widget").dataset.sitekey, callback: verified, "error-callback": fail, "expired-callback": fail });
 		};
+		function load() {
+			var script = document.createElement("script");
+			script.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?onload=onShieldLoad&render=explicit";
+			script.onerror = function () { script.remove(); fail(); };
+			document.head.appendChild(script);
+		}
 		document.getElementById("retry").addEventListener("click", function () {
 			failed.hidden = true;
-			if (widgetId !== null) turnstile.reset(widgetId);
+			if (widgetId === null) load();
+			else turnstile.reset(widgetId);
 		});
+		load();
 	})();
 </script>
-<script src="https://challenges.cloudflare.com/turnstile/v0/api.js?onload=onShieldLoad&render=explicit" async defer></script>
 <noscript><p>Turn on JavaScript and reload the page to continue.</p></noscript>
 </body>
 </html>`;

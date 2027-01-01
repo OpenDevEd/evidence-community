@@ -9,8 +9,8 @@
 // A flood the server absorbs still costs: in December 2026 one crawler made 97% of a community's requests for days,
 // about 3,000 a minute, and never slowed it enough to count. Hence the second reason.
 //
-// It switches on quickly (most of the last `onWindowS` seconds were slow) and off slowly (`offWindowS` seconds of
-// calm, with few visitors still being checked), so a flood the gate is holding back doesn't switch it off.
+// It switches on quickly and off slowly: `offWindowS` seconds after the last sign of a flood. Visitors still being
+// checked are such a sign, so a flood the gate is holding back doesn't switch it off.
 
 export type PressureMode = "auto" | "on" | "off";
 
@@ -29,14 +29,14 @@ export type PressureConfig = {
 	offWindowS: number;
 	/** The most of the last `offWindowS` seconds that may reach `lowMs` for it to switch off. */
 	offShare: number;
-	/** The most visitors checked in the last minute for it to switch off: more means the flood is still there. */
+	/** More visitors checked than this in the last minute means the flood is still there. */
 	offChecksPerMinute: number;
 };
 
 export type PressureState = {
 	on: boolean;
-	/** When it last switched, in milliseconds. */
-	since: number;
+	/** When a flood was last seen, in milliseconds. */
+	busyAt: number;
 	/** Each second's 99th percentile delay, newest last, at most `offWindowS` of them. */
 	delays: number[];
 	/** Each second's count of visitors checked, newest last, at most 60. */
@@ -56,7 +56,7 @@ export type Second = {
 export type PressureChange = "on" | "off" | null;
 
 /** A forced "on" holds from the first request, not from the first measured second. */
-export const initialPressure = (now: number, mode: PressureMode = "auto"): PressureState => ({ on: mode === "on", since: now, delays: [], checks: [], strangers: [] });
+export const initialPressure = (now: number, mode: PressureMode = "auto"): PressureState => ({ on: mode === "on", busyAt: now, delays: [], checks: [], strangers: [] });
 
 const keepLast = (values: number[], value: number, size: number) => [...values.slice(Math.max(0, values.length - size + 1)), value];
 
@@ -65,10 +65,11 @@ export function stepPressure(state: PressureState, second: Second, config: Press
 	const delays = keepLast(state.delays, second.delayMs, config.offWindowS);
 	const checks = keepLast(state.checks, second.checked, 60);
 	const strangers = keepLast(state.strangers, second.strangers, config.floodWindowS);
-	const next = { ...state, delays, checks, strangers };
+	const measured = { ...state, delays, checks, strangers };
+	const next = isBusy(measured, config) ? { ...measured, busyAt: now } : measured;
 	const wanted = wantsOn(next, config, now);
 	if (wanted === state.on) return { state: next, change: null };
-	return { state: { ...next, on: wanted, since: now }, change: wanted ? "on" : "off" };
+	return { state: { ...next, on: wanted }, change: wanted ? "on" : "off" };
 }
 
 /** Whether the gate should be on after this second. A forced mode wins over the measurements. */
@@ -89,11 +90,15 @@ function isFlooded(strangers: number[], config: PressureConfig) {
 	return sum(strangers) >= (config.floodPerMinute * config.floodWindowS) / 60;
 }
 
-/** Not yet `offWindowS` seconds on, or not calm through them, or still checking many visitors. */
+/** Whether this second still shows a flood: a slow server, many strangers, or many visitors being checked. */
+const isBusy = (state: PressureState, config: PressureConfig) =>
+	isSlow(state.delays, config) || isFlooded(state.strangers, config) || sum(state.checks) > config.offChecksPerMinute;
+
+/** Less than `offWindowS` seconds since a flood was last seen, or the server not calm through them. */
 function staysOn(state: PressureState, config: PressureConfig, now: number) {
-	if (now - state.since < config.offWindowS * 1000 || state.delays.length < config.offWindowS) return true;
+	if (now - state.busyAt < config.offWindowS * 1000 || state.delays.length < config.offWindowS) return true;
 	const busy = state.delays.filter((delay) => delay >= config.lowMs).length;
-	return busy > Math.floor(config.offShare * config.offWindowS) || sum(state.checks) > config.offChecksPerMinute;
+	return busy > Math.floor(config.offShare * config.offWindowS);
 }
 
 const sum = (values: number[]) => values.reduce((total, value) => total + value, 0);

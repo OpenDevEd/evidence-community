@@ -5,7 +5,7 @@ import { getLibraryConfig } from "@/config/library-config/server";
 import { clientIp } from "@/lib/client-ip";
 import { getExternalRequestOrigin } from "@/lib/runtime-routing";
 import { countPass } from "@/lib/shield";
-import { issuePass, PASS_COOKIE, PASS_TTL_S, passKey } from "@/lib/shield/pass";
+import { issuePass, PASS_COOKIE, PASS_TTL_S, passKey, readPass } from "@/lib/shield/pass";
 import { verifyTurnstile } from "@/lib/shield/turnstile";
 
 const NO_STORE = { "Cache-Control": "no-store" };
@@ -19,6 +19,13 @@ function grantPass(request: NextRequest, secret: string) {
 	const secure = getExternalRequestOrigin(request.nextUrl, request.headers)?.startsWith("https://") ?? false;
 	response.cookies.set({ name: PASS_COOKIE, value: issuePass(passKey(secret), Date.now()).value, httpOnly: true, sameSite: "lax", secure, path: "/", maxAge: PASS_TTL_S });
 	return response;
+}
+
+/** Whether the browser kept its pass, which the check page asks before it reloads. */
+export async function GET(request: NextRequest) {
+	const { authentication } = await getLibraryConfig();
+	const pass = readPass(passKey(authentication.secret), request.cookies.get(PASS_COOKIE)?.value, Date.now());
+	return pass ? new NextResponse(null, { status: 204, headers: NO_STORE }) : failure("NO_PASS", 403);
 }
 
 /** Turns a Turnstile answer from the check page into a pass. */

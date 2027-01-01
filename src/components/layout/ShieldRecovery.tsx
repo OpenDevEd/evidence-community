@@ -13,11 +13,15 @@ const isRouterRequest = (input: RequestInfo | URL, init?: RequestInit) =>
 const isGateCheck = (response: Response, input: RequestInfo | URL, init?: RequestInit) =>
 	response.status === 503 && response.headers.get("x-shield") === "check" && !isRouterRequest(input, init) && new URL(response.url, location.href).origin === location.origin;
 
-/** Reloads into the check, at most once a minute. */
-function reloadOnce() {
-	if (Date.now() - Number(sessionStorage.getItem(RELOADED_AT) ?? 0) <= 60_000) return;
-	sessionStorage.setItem(RELOADED_AT, String(Date.now()));
-	location.reload();
+/** Whether this tab may reload now, and marks that it did. Without storage, a page that has been open for a minute may. */
+function mayReload() {
+	try {
+		if (Date.now() - Number(sessionStorage.getItem(RELOADED_AT) ?? 0) <= 60_000) return false;
+		sessionStorage.setItem(RELOADED_AT, String(Date.now()));
+		return true;
+	} catch {
+		return performance.now() > 60_000;
+	}
 }
 
 /**
@@ -31,7 +35,7 @@ export default function ShieldRecovery() {
 		const original = window.fetch;
 		window.fetch = async (input, init) => {
 			const response = await original(input, init);
-			if (isGateCheck(response, input, init)) reloadOnce();
+			if (isGateCheck(response, input, init) && mayReload()) location.reload();
 			return response;
 		};
 		return () => {

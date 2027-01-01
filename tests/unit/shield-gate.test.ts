@@ -1,3 +1,6 @@
+import { createHmac } from "node:crypto";
+import { promises } from "node:dns";
+
 import { makeSignature } from "better-auth/crypto";
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -19,6 +22,7 @@ async function ask(path: string, { accept = "text/html", cookies = {}, headers =
 beforeEach(() => vi.stubEnv("SHIELD_MODE", "on"));
 afterEach(() => {
 	vi.unstubAllEnvs();
+	vi.restoreAllMocks();
 	vi.useRealTimers();
 	delete (globalThis as Record<symbol, unknown>)[SHIELD];
 });
@@ -58,9 +62,25 @@ describe("the gate while a library is flooded", () => {
 		expect(await ask("/api/redirects/old-note", { headers: { "x-redirect-lookup": "1" } })).toBeNull();
 		expect(await ask("/api/redirects/old-note")).not.toBeNull();
 	});
+
+	it("lets Openscholar's servers read public pages, by the header they make from the widget's secret key", async () => {
+		// Openscholar makes the same value in lib/evidence-libraries/library-shield.ts: change both together.
+		const header = (key: string) => ({ "x-openscholar-server": createHmac("sha256", key).update("evidence-library-shield-openscholar-v1").digest("base64url") });
+		expect(await ask("/lib", { headers: header("secret-key") })).toBeNull();
+		expect(await ask("/lib", { headers: header("another") })).not.toBeNull();
+	});
+
+	it("looks a crawler up once however many requests it sends at the same time", async () => {
+		const reverse = vi.spyOn(promises.Resolver.prototype, "reverse").mockResolvedValue(["crawl-1.googlebot.com"]);
+		vi.spyOn(promises.Resolver.prototype, "resolve4").mockResolvedValue(["66.249.66.1"]);
+		vi.spyOn(promises.Resolver.prototype, "resolve6").mockResolvedValue([]);
+		const visit = () => ask("/lib", { headers: { "user-agent": "Mozilla/5.0 (compatible; Googlebot/2.1)", "x-real-ip": "66.249.66.1" } });
+		expect(await Promise.all([visit(), visit(), visit()])).toEqual([null, null, null]);
+		expect(reverse).toHaveBeenCalledTimes(1);
+	});
 });
 
 it("one pass used far beyond a person's pace is refused for the rest of the minute", () => {
-	const budget = passBudget(2);
-	expect([0, 1, 2, 60_000].map((now) => budget.use("pass", now))).toEqual([true, true, false, true]);
+	const budget = passBudget();
+	expect([0, 1, 2, 60_000].map((now) => budget.use("pass", 2, now))).toEqual([true, true, false, true]);
 });

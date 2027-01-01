@@ -9,7 +9,7 @@ import { clientIp } from "../client-ip";
 import { CHALLENGE_CSP, CHALLENGE_RETRY_AFTER_S, challengePage } from "./challenge-page";
 import { claimedCrawler, verifyCrawler } from "./crawler";
 import { decide } from "./gate";
-import { PASS_COOKIE, passBudget, passKey, readPass, signedSession } from "./pass";
+import { BUDGET_PER_MINUTE, fromOpenScholar, OPENSCHOLAR_HEADER, PASS_COOKIE, passBudget, passKey, readPass, signedSession } from "./pass";
 import { initialPressure, pressureConfig, stepPressure, type PressureState } from "./pressure";
 
 type Shield = {
@@ -18,8 +18,8 @@ type Shield = {
 	/** What happened since the last summary line, for the logs. */
 	minute: { checked: number; strangers: number; passes: number; maxDelayMs: number };
 	budget: ReturnType<typeof passBudget>;
-	/** Crawler verdicts by address. Lookups are slow, so each address is looked up once a day. */
-	crawlers: Map<string, { ok: boolean; until: number }>;
+	/** Crawler verdicts by address, oldest first, at most `CRAWLERS_REMEMBERED`. Lookups are slow. */
+	crawlers: Map<string, { ok: Promise<boolean>; until: number }>;
 };
 
 const SHIELD = Symbol.for("evidence-library.shield");
@@ -29,11 +29,10 @@ const log = (event: string, fields: Record<string, unknown>) => console.log(JSON
 
 const emptyMinute = () => ({ checked: 0, strangers: 0, passes: 0, maxDelayMs: 0 });
 
-/** Logs the minute while the gate is on, and starts the crawler verdicts over once they grow large. */
+/** Logs the minute while the gate is on. */
 function endMinute(shield: Shield) {
 	if (shield.state.on) log("shield-minute", shield.minute);
 	shield.minute = emptyMinute();
-	if (shield.crawlers.size > 5_000) shield.crawlers.clear();
 }
 
 function start(): Shield {
@@ -68,28 +67,43 @@ export function countPass() {
 	shield().minute.passes++;
 }
 
-/** A crawler stays verified for a day. A "no" is kept for an hour, so a DNS failure doesn't shut Googlebot out for long. */
-const CRAWLER_MEMORY_MS = { yes: 24 * 60 * 60_000, no: 60 * 60_000 };
+const HOUR_MS = 60 * 60_000;
+const CRAWLERS_REMEMBERED = 5_000;
 
-/** Whether the visitor is a search crawler verified by DNS, remembered per address. */
+async function lookUpCrawler(ip: string, domains: string[], userAgent: string | null) {
+	const ok = await verifyCrawler(ip, domains);
+	log(ok ? "shield-crawler-verified" : "shield-crawler-unverified", { ip, userAgent });
+	return ok;
+}
+
+/**
+ * Whether the visitor is a search crawler verified by DNS, remembered per address while its first lookup still runs. A
+ * crawler stays verified for a day. A "no" is kept for an hour, so a DNS failure doesn't shut Googlebot out for long.
+ */
 async function verifiedCrawler(request: NextRequest): Promise<boolean> {
 	const userAgent = request.headers.get("user-agent");
 	const domains = claimedCrawler(userAgent);
 	const ip = clientIp(request.headers);
 	if (!domains || !ip) return false;
 	const { crawlers } = shield();
-	const verdict = crawlers.get(ip);
-	if (verdict && verdict.until > Date.now()) return verdict.ok;
-	const ok = await verifyCrawler(ip, domains);
-	crawlers.set(ip, { ok, until: Date.now() + CRAWLER_MEMORY_MS[ok ? "yes" : "no"] });
-	log(ok ? "shield-crawler-verified" : "shield-crawler-unverified", { ip, userAgent });
+	const known = crawlers.get(ip);
+	if (known && known.until > Date.now()) return known.ok;
+	const verdict = { ok: lookUpCrawler(ip, domains, userAgent), until: Date.now() + HOUR_MS };
+	const [oldest] = crawlers.keys();
+	if (crawlers.size >= CRAWLERS_REMEMBERED) crawlers.delete(oldest);
+	crawlers.set(ip, verdict);
+	const ok = await verdict.ok;
+	if (ok) verdict.until = Date.now() + 24 * HOUR_MS;
 	return ok;
 }
 
-/** What the visitor's pass or session is counted under, or null when they have neither. */
-function visitorId(request: NextRequest, secret: string) {
+/** Whether the visitor is signed in or holds a pass, and uses it no faster than a person does. */
+function isKnown(request: NextRequest, secret: string) {
+	const { budget } = shield();
+	const session = signedSession(secret, getSessionCookie(request, { cookiePrefix: "evidence-library" }) ?? undefined);
+	if (session) return budget.use(session, BUDGET_PER_MINUTE.session, Date.now());
 	const pass = readPass(passKey(secret), request.cookies.get(PASS_COOKIE)?.value, Date.now());
-	return pass?.id ?? signedSession(secret, getSessionCookie(request, { cookiePrefix: "evidence-library" }) ?? undefined);
+	return !!pass && budget.use(pass.id, BUDGET_PER_MINUTE.pass, Date.now());
 }
 
 /** The gate's response for this request, or null to let it through. */
@@ -97,12 +111,11 @@ export async function shieldGate(request: NextRequest, config: LibraryServerConf
 	const { turnstile } = config.services;
 	if (!turnstile) return null;
 	const current = shield();
-	const id = visitorId(request, config.authentication.secret);
 	const result = await decide(
 		{ method: request.method, pathname: request.nextUrl.pathname, header: (name) => request.headers.get(name) },
 		{
 			flooded: current.state.on,
-			known: id !== null && current.budget.use(id, Date.now()),
+			known: fromOpenScholar(turnstile.secretKey, request.headers.get(OPENSCHOLAR_HEADER)) || isKnown(request, config.authentication.secret),
 			crawler: () => verifiedCrawler(request),
 			stranger: () => {
 				current.second.strangers++;
