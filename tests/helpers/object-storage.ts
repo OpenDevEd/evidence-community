@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 /** What an address asks of storage: a file of `store`, by its bucket and path. */
 type Target = { store: Map<string, StoredFile>; file: string };
 type StoredFile = { bytes: Uint8Array<ArrayBuffer>; contentType: string };
@@ -42,7 +44,7 @@ export class ObjectStorageFake {
 	}
 
 	private listR2(prefix: string, bucket: string) {
-		const keys = [...this.r2.keys()].filter((file) => file.startsWith(prefix)).map((file) => `<Key>${encodeURIComponent(file.slice(bucket.length))}</Key>`);
+		const keys = [...this.r2.keys()].filter((file) => file.startsWith(prefix)).map((file) => `<Contents><Key>${encodeURIComponent(file.slice(bucket.length))}</Key><ETag>&quot;${createHash("md5").update(this.r2.get(file)!.bytes).digest("hex")}&quot;</ETag></Contents>`);
 		return new Response(`<ListBucketResult>${keys.join("")}</ListBucketResult>`);
 	}
 

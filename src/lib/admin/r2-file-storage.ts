@@ -51,9 +51,9 @@ function r2Folder(client: AwsClient, endpoint: string, bucket: string, folder: s
 		},
 		put: (operation: string, path: string, data: Uint8Array, contentType: string, cacheSeconds: number) =>
 			write(operation, path, { method: "PUT", body: new Uint8Array(data), headers: { "Content-Type": contentType, "Cache-Control": `max-age=${cacheSeconds}` } }),
-		/** The paths of every file in the folder. */
+		/** Every file in the folder by its path, each with the MD5 R2 keeps of it. */
 		async list(operation: string) {
-			const paths = new Set<string>();
+			const files = new Map<string, string>();
 			for (let after: string | undefined, more = true; more; ) {
 				const query = new URLSearchParams({ "list-type": "2", "encoding-type": "url", prefix: `${folder}/`, ...(after ? { "continuation-token": after } : {}) });
 				const response = await client.fetch(`${endpoint.replace(/\/$/u, "")}/${bucket}?${query}`);
@@ -62,11 +62,14 @@ function r2Folder(client: AwsClient, endpoint: string, bucket: string, folder: s
 					throw new EvidenceFileStorageError(operation, `HTTP ${status}: ${message}`);
 				}
 				const answer = await response.text();
-				for (const [, key] of answer.matchAll(/<Key>([^<]+)<\/Key>/gu)) paths.add(decodeURIComponent(key!.replaceAll("+", " ")).slice(folder.length + 1));
+				for (const file of answer.split("<Contents>").slice(1)) {
+					const [, key] = /<Key>([^<]+)<\/Key>/u.exec(file)!;
+					files.set(decodeURIComponent(key!.replaceAll("+", " ")).slice(folder.length + 1), /<ETag>(?:&quot;|")([0-9a-f]{32})/u.exec(file)?.[1] ?? "");
+				}
 				after = /<NextContinuationToken>([^<]+)</u.exec(answer)?.[1];
 				more = after !== undefined;
 			}
-			return paths;
+			return files;
 		},
 		async remove(operation: string, paths: readonly string[]) {
 			await Promise.all(paths.map((path) => write(operation, path, { method: "DELETE" })));

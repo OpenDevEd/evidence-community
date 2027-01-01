@@ -139,9 +139,23 @@ take `r2` out and delete the library's two folders from R2.
 Then copy each library's older files, in its `source-sync` container:
 
 ```sh
-npm run files:copy-to-r2                    # free: the web's copy when it is the same file, covers made from their PDFs
-npm run files:copy-to-r2 -- --from-supabase # the rest, which Supabase charges about $0.09/GB to send
+npm run files:copy-to-r2                     # free: Zotero, or the paper's own site; covers made from their PDFs
+npm run files:copy-to-r2 -- --from-openalex  # and OpenAlex's copies, out of the key's daily allowance
+npm run files:copy-to-r2 -- --full-search    # and the slower places an import looks, such as the Internet Archive
+npm run files:copy-to-r2 -- --uploads-from-supabase  # and uploads, drafts and withdrawn files, which only Supabase has
+npm run files:copy-to-r2 -- --from-supabase  # all the rest, which Supabase charges about $0.09/GB to send
 ```
+
+An OpenAlex copy takes $0.01 off the allowance, and the last $20 of each day is
+left for searches and imports, which use the same key. A PDF that isn't the same
+file is used when at least 98% of its words are the same: a site often stamps
+each download. The record then describes the new file, and the log keeps what it
+said before (`file-described`). A paper of which only other versions were found
+stays in Supabase and is logged as `another-version`.
+
+Communities' background work shares a small CPU and memory limit. For a large
+library, run the copy in a container of its own, from the same image and
+configuration.
 
 It can run beside readers and editors, and again after an interruption. Each
 line it prints says how many files came from where and how many are left in
