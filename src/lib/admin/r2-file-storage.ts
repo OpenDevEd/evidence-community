@@ -110,7 +110,7 @@ async function removeFromBoth(fromSupabase: Promise<void>, fromR2: () => Promise
 /**
  * A library's files while they move from Supabase to R2. They are read from R2, and from Supabase when R2 doesn't hold
  * one yet; `npm run files:copy-to-r2` copies those. Everything is written to both, so an address saved before the move
- * goes on working and the library can go back to Supabase alone. A removal leaves both, or the file would be read from
+ * goes on working. A removal leaves both, or the file would be read from
  * the one that kept it.
  */
 export function createR2FileStorage(r2: R2Configuration, configuration: Pick<StorageConfiguration, "privateBucket" | "publicBucket">, supabase: EvidenceFileStorage): EvidenceFileStorage {

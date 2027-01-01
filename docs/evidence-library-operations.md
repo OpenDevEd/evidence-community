@@ -127,9 +127,14 @@ files are in a folder named after its own Supabase bucket.
 
 With R2 on, a file is read from R2, and from Supabase when R2 doesn't hold it
 yet. Everything is written to both and removed from both, so addresses saved
-before the move keep working and a library can go back to Supabase by taking
-`r2` out of its configuration. Only PDFs an editor has uploaded and not yet
+before the move keep working. Only PDFs an editor has uploaded and not yet
 published are in R2 alone.
+
+Don't take `r2` out of a library's configuration afterwards. Its records by then
+have saved addresses at `files.openscholar.ai`, and without `r2` a withdrawn
+file is removed from Supabase alone and stays public in R2. To go back, first
+point those saved addresses at Supabase, which holds every published file, then
+take `r2` out and delete the library's two folders from R2.
 
 Then copy each library's older files, in its `source-sync` container:
 
