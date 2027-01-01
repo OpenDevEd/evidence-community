@@ -2250,6 +2250,56 @@
 							"type": "integer",
 							"minimum": 1024,
 							"maximum": 524288000
+						},
+						"r2": {
+							"type": "object",
+							"properties": {
+								"endpoint": {
+									"type": "string",
+									"minLength": 1,
+									"maxLength": 2048,
+									"format": "uri"
+								},
+								"accessKeyId": {
+									"type": "string",
+									"minLength": 1,
+									"maxLength": 512,
+									"writeOnly": true
+								},
+								"secretAccessKey": {
+									"type": "string",
+									"minLength": 1,
+									"maxLength": 512,
+									"writeOnly": true
+								},
+								"publicBucket": {
+									"type": "string",
+									"minLength": 3,
+									"maxLength": 63,
+									"pattern": "^[a-z0-9][a-z0-9._-]*[a-z0-9]$"
+								},
+								"privateBucket": {
+									"type": "string",
+									"minLength": 3,
+									"maxLength": 63,
+									"pattern": "^[a-z0-9][a-z0-9._-]*[a-z0-9]$"
+								},
+								"publicUrl": {
+									"type": "string",
+									"minLength": 1,
+									"maxLength": 2048,
+									"format": "uri"
+								}
+							},
+							"required": [
+								"endpoint",
+								"accessKeyId",
+								"secretAccessKey",
+								"publicBucket",
+								"privateBucket",
+								"publicUrl"
+							],
+							"additionalProperties": false
 						}
 					},
 					"required": [

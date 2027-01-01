@@ -12,7 +12,6 @@ export class MemoryFileStorage implements EvidenceFileStorage {
 		return {
 			path,
 			signedUrl: `http://storage.local/upload/${path}`,
-			token: `token-${path}`,
 		};
 	}
 
@@ -52,6 +51,11 @@ export class MemoryFileStorage implements EvidenceFileStorage {
 
 	publicUrl(path: string) {
 		return `http://storage.local/public/${path}`;
+	}
+
+	publicPath(url: string) {
+		const folder = "http://storage.local/public/";
+		return url.startsWith(folder) ? url.slice(folder.length) : null;
 	}
 
 	async removePrivate(paths: string[]) {

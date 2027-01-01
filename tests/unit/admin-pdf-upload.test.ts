@@ -15,9 +15,9 @@ it.each([
 		const file = new File(["PDF fixture bytes"], "report.pdf", {
 			type,
 		});
-		const requests: Array<{ url: string; body: unknown }> = [];
+		const requests: Array<{ url: string; body: unknown; init: RequestInit }> = [];
 		vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
-			requests.push({ url, body: init.body });
+			requests.push({ url, body: init.body, init });
 			if (url.endsWith("/file"))
 				return Response.json({
 					fileDraft: { uploadRevision: 7 },
@@ -38,11 +38,10 @@ it.each([
 				.update("PDF fixture bytes")
 				.digest("hex"),
 		});
-		if (!(requests[1].body instanceof FormData))
-			throw new Error("Expected file upload");
-		const uploaded = requests[1].body.get("");
-		if (!(uploaded instanceof File)) throw new Error("Expected PDF bytes");
-		expect(await uploaded.text()).toBe("PDF fixture bytes");
+		// Storage keeps the request's body as the file, whatever type the browser gave it.
+		const upload = new Request("https://storage.test/upload", requests[1].init);
+		expect(upload.headers.get("content-type")).toBe("application/pdf");
+		expect(await upload.text()).toBe("PDF fixture bytes");
 		expect(JSON.parse(String(requests[2].body))).toEqual({
 			expectedUploadRevision: 7,
 		});

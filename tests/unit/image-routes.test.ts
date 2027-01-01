@@ -7,12 +7,16 @@ vi.mock("@/config/library-config/server", () => ({
 	getLibraryConfig: async () => ({
 		revision: "r5",
 		identity: { assets: { logoLight: "https://assets.example.org/brand/logo.png", logoDark: "https://assets.example.org/brand/logo-dark.svg" } },
-		services: { storage: { url: "https://store.example.org", publicBucket: "library-public" } },
+		updatedAt: "2026-07-29T15:00:00.000Z",
+		services: { storage: { url: "https://store.example.org", serviceRoleKey: "key", privateBucket: "library-private", publicBucket: "library-public", maxPdfBytes: 1_024 } },
 	}),
 }));
 
+vi.mock("@/db", () => ({ getDatabaseForConfig: vi.fn() }));
+
 import { GET as getLogo } from "@/app/brand/[revision]/[logo]/route";
 import { GET as getCover } from "@/app/covers/[...path]/route";
+import { ObjectStorageFake } from "../helpers/object-storage";
 
 const image = (type: string) => new Response(new Uint8Array([1, 2, 3]), { headers: { "content-type": type } });
 const logo = (revision: string, file: string, search = "") => getLogo(new Request(`https://library.example.org/brand/${revision}/${file}${search}`), { params: Promise.resolve({ revision, logo: file }) });
@@ -60,18 +64,24 @@ describe("logo route", () => {
 
 describe("cover route", () => {
 	it("serves a raster cover from the library's own public bucket", async () => {
-		fetchMock.mockResolvedValue(image("image/png"));
+		const storage = new ObjectStorageFake({ r2: "r2.example.org", supabase: "store.example.org" });
+		vi.stubGlobal("fetch", storage.fetch);
+		storage.put("supabase", "library-public/sources/ABCD1234/cover.png", "the cover");
 		const response = await cover("store.example.org", "library-public", "sources", "ABCD1234", "cover.png");
 		expect(response.status).toBe(200);
-		expect(fetchMock).toHaveBeenCalledWith("https://store.example.org/storage/v1/object/public/library-public/sources/ABCD1234/cover.png", expect.anything());
+		expect(response.headers.get("content-type")).toBe("image/png");
+		expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+		expect(await response.text()).toBe("the cover");
 	});
 
 	it("answers nothing for other storage, other buckets, escaping paths or non-raster files", async () => {
-		fetchMock.mockResolvedValue(image("image/png"));
+		const storage = new ObjectStorageFake({ r2: "r2.example.org", supabase: "store.example.org" });
+		vi.stubGlobal("fetch", storage.fetch);
+		for (const file of ["library-public/cover.png", "library-private/cover.png", "library-public/cover.svg"]) storage.put("supabase", file, "a file");
+		expect((await cover("store.example.org", "library-public", "cover.png")).status).toBe(200);
 		expect((await cover("other.example.org", "library-public", "cover.png")).status).toBe(404);
 		expect((await cover("store.example.org", "library-private", "cover.png")).status).toBe(404);
 		expect((await cover("store.example.org", "library-public", "..", "library-private", "cover.png")).status).toBe(404);
-		fetchMock.mockResolvedValue(image("image/svg+xml"));
 		expect((await cover("store.example.org", "library-public", "cover.svg")).status).toBe(404);
 	});
 });

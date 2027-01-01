@@ -7,7 +7,7 @@ import { utcDay } from "@/lib/licences";
 import type { Database } from "@/db";
 import { item } from "@/db/schema/tables/item";
 import { itemFilePublication } from "@/db/schema/source";
-import { EvidenceFileStorageError, type EvidenceFileStorage } from "./file-storage";
+import { EvidenceFileStorageError, fileContentType, type EvidenceFileStorage } from "./file-storage";
 import { hiddenPath } from "./withdrawn-path";
 
 /**
@@ -16,9 +16,6 @@ import { hiddenPath } from "./withdrawn-path";
  * DOI deposit that lists them still matches (OpenDevEd/new-el#893). The rows stay as they are.
  */
 
-
-const contentType = (path: string) =>
-	/\.pdf$/iu.test(path) ? "application/pdf" : /\.png$/iu.test(path) ? "image/png" : /\.webp$/iu.test(path) ? "image/webp" : "image/jpeg";
 
 async function publicPathsOf(db: Database | Transaction, where: ReturnType<typeof and>) {
 	const rows = await db
@@ -111,11 +108,11 @@ async function moveFile(storage: EvidenceFileStorage, path: string, hide: boolea
 	});
 	if (!bytes) return;
 	if (hide) {
-		await storage.uploadPrivate(hiddenPath(path), bytes, contentType(path));
+		await storage.uploadPrivate(hiddenPath(path), bytes, fileContentType(path));
 		await storage.removePublic([path]);
 		return;
 	}
-	await storage.uploadPublic(path, bytes, contentType(path));
+	await storage.uploadPublic(path, bytes, fileContentType(path));
 	await storage.removePrivate([hiddenPath(path)]);
 }
 

@@ -4,26 +4,39 @@ import { getItemRaw } from "../../route";
 import { readPublicDownload } from "@/lib/public-item-files";
 import { PDFDocument } from "pdf-lib";
 import { fetchPublicFile, publicRequest } from "@/lib/public-fetch";
+import type { LibraryServerConfig } from "@/config/library-config/schema";
 import { getLibraryConfig } from "@/config/library-config/server";
+import { getFileStorage } from "@/lib/admin/file-runtime";
 import { buildSiteUrl } from "@/lib/site-url";
 import { responseBytes } from "@/lib/response-bytes";
 
-async function modifyPDFMetadata(
-	pdfUrl: string,
-	title: string | null,
-	maxBytes: number,
-): Promise<Uint8Array | null> {
+/** The PDF with its record's title, or null when it can't be rewritten (an encrypted one, say). */
+async function titledPdf(data: Uint8Array, title: string | null) {
 	try {
-		const { data } = await fetchPublicFile(new URL(pdfUrl), {
-			accept: "application/pdf",
-			timeoutMs: 30_000,
-			maxBytes,
-		});
 		const pdfDoc = await PDFDocument.load(data);
 		pdfDoc.setTitle(title || "");
 		return await pdfDoc.save();
 	} catch (error) {
 		console.error("Error modifying PDF metadata:", error);
+		return null;
+	}
+}
+
+/**
+ * A PDF to send, or null when it can't be had. One this library stores (`stored`, its path) comes from its storage,
+ * which knows where it is now and whether it was taken down, and goes out as it is when it can't take a title. Any
+ * other comes from its address, which answers for itself when what it sends is no PDF.
+ */
+async function pdfToSend({ url, title }: { url: string; title: string | null }, stored: string | null, config: LibraryServerConfig) {
+	try {
+		if (stored !== null) {
+			const data = await (await getFileStorage(config)).downloadPublic(stored);
+			return (await titledPdf(data, title)) ?? data;
+		}
+		const { data } = await fetchPublicFile(new URL(url), { accept: "application/pdf", timeoutMs: 30_000, maxBytes: config.services.storage.maxPdfBytes });
+		return await titledPdf(data, title);
+	} catch (error) {
+		console.error("Error reading PDF:", error);
 		return null;
 	}
 }
@@ -95,24 +108,19 @@ export async function GET(
 		(a) => a.key === attachmentKey
 	);
 
-	if (!attachment || !attachment.url) {
-		// The community's own address: behind the proxy, `request.url` names the container (https://localhost:3000).
-		const itemPageUrl = new URL(buildSiteUrl(`/lib/${itemKey}`, config.identity.baseUrl));
-		itemPageUrl.searchParams.set("error", "PDFNotFound");
-		return NextResponse.redirect(itemPageUrl);
-	}
+	// The community's own address: behind the proxy, `request.url` names the container (https://localhost:3000).
+	const itemPageUrl = new URL(buildSiteUrl(`/lib/${itemKey}`, config.identity.baseUrl));
+	itemPageUrl.searchParams.set("error", "PDFNotFound");
+	if (!attachment || !attachment.url) return NextResponse.redirect(itemPageUrl);
 
 	const isPDF = attachment.contentType?.toLowerCase().includes("pdf");
 
 	if (isPDF) {
-		const modifiedPdf = await modifyPDFMetadata(
-			attachment.url,
-			attachment.title,
-			config.services.storage.maxPdfBytes,
-		);
+		const stored = (await getFileStorage(config)).publicPath(attachment.url);
+		const pdf = await pdfToSend({ url: attachment.url, title: attachment.title }, stored, config);
 
-		if (modifiedPdf) {
-			return new NextResponse(responseBytes(modifiedPdf), {
+		if (pdf) {
+			return new NextResponse(responseBytes(pdf), {
 				status: 200,
 				headers: {
 					"Content-Type": "application/pdf",
@@ -125,8 +133,8 @@ export async function GET(
 			});
 		}
 
-		// PDF modification failed, fall back to original URL
-		console.warn("PDF modification failed, falling back to original URL");
+		// The library's own file is gone or can't be read. Its saved address could still send one that was taken down.
+		if (stored !== null) return NextResponse.redirect(itemPageUrl);
 	}
 
 	// Any other file, or a PDF that could not be read: saved when asked, otherwise from its source.

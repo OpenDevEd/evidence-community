@@ -20,7 +20,7 @@ import { PDF_RECORD } from "../openscholar/record-keys";
 import { PdfNotFound, downloadPaperPdf, pdfSearchMemory, pdfSearchQueue } from "./pdf-download";
 
 /** The address a record's PDF came from: an OpenAlex location's, or an Openscholar Report's own (report-record.ts). */
-function originalPdfUrl(raw: Record<string, unknown>) {
+export function originalPdfUrl(raw: Record<string, unknown>) {
 	const location = raw.location;
 	if (typeof raw.openscholarReport === "string" && typeof raw.url === "string") return raw.url.trim();
 	return location &&

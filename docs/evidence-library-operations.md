@@ -113,6 +113,46 @@ exact commit. The workflow accepts only a commit in `main` with a successful
 `main` push run of `CI`. A commit that already has a release keeps it; only the
 image is checked again.
 
+## Move a library's files from Supabase to R2
+
+PDFs and covers are moving from Supabase Storage to Cloudflare R2, which doesn't
+charge for downloads. `services.storage.r2` in a library's configuration turns
+it on. Openscholar writes it for every library once its `EL_FILES_*` settings
+are set, so move every library to a release that knows the field first: an
+older one refuses its configuration.
+
+Every library shares two R2 buckets, `evidence-community-files`, read at
+`https://files.openscholar.ai`, and `evidence-community-private`. Each library's
+files are in a folder named after its own Supabase bucket.
+
+With R2 on, a file is read from R2, and from Supabase when R2 doesn't hold it
+yet. Everything is written to both and removed from both, so addresses saved
+before the move keep working. Only PDFs an editor has uploaded and not yet
+published are in R2 alone.
+
+Don't take `r2` out of a library's configuration afterwards. Its records by then
+have saved addresses at `files.openscholar.ai`, and without `r2` a withdrawn
+file is removed from Supabase alone and stays public in R2. To go back, first
+point those saved addresses at Supabase, which holds every published file, then
+take `r2` out and delete the library's two folders from R2.
+
+Then copy each library's older files, in its `source-sync` container:
+
+```sh
+npm run files:copy-to-r2                    # free: the web's copy when it is the same file, covers made from their PDFs
+npm run files:copy-to-r2 -- --from-supabase # the rest, which Supabase charges about $0.09/GB to send
+```
+
+It can run beside readers and editors, and again after an interruption. Each
+line it prints says how many files came from where and how many are left in
+Supabase. Never delete a file from R2 by hand without deleting it from Supabase
+first: it would be read from there again.
+
+Supabase may be emptied once R2 holds every file and the saved addresses in
+`item` and `itemFilePublication` name R2. The Supabase half of
+`src/lib/admin/r2-file-storage.ts` goes then, and `services.storage` keeps only
+the R2 settings.
+
 ## Run the library runtime verifier
 
 Deploy one runtime verifier for the development server from

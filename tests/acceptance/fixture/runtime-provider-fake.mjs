@@ -437,10 +437,8 @@ async function handle(request, response) {
 		}
 		if (method === "POST") return json(response, 200, { url: `/object/upload/sign/${signed[1]}?token=fixture` });
 		if (method === "PUT") {
-			const form = await new Request(url, { body: await readBody(request), headers: { "content-type": request.headers["content-type"] ?? "" }, method }).formData().catch(() => null);
-			const file = form && [...form.values()].find((value) => typeof value !== "string");
-			if (!file) return json(response, 400, { error: "Send the file as multipart form data" });
-			storedObjects.set(signed[1], Buffer.from(await file.arrayBuffer()));
+			if (request.headers["content-type"] !== "application/pdf") return json(response, 400, { error: "Send the PDF as the request's body" });
+			storedObjects.set(signed[1], await readBody(request));
 			response.writeHead(200, { ...cors, "Content-Type": "application/json" });
 			return response.end(JSON.stringify({ Key: signed[1] }));
 		}

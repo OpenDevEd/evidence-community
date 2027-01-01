@@ -10,7 +10,7 @@ import { setTimeout as delay } from "node:timers/promises";
 
 import { openLibraryConfigProcess } from "../src/config/library-config/process";
 import { createPostgresDatabaseResource } from "../src/db/postgres";
-import { createSupabaseFileStorage } from "../src/lib/admin/file-storage";
+import { createFileStorage } from "../src/lib/admin/library-file-storage";
 import {
 	readPublicationWorkerInstance,
 	resolvePublicationWorkerInstancePath,
@@ -81,7 +81,7 @@ async function main() {
 	const resource = createPostgresDatabaseResource(
 		config.services.database.url,
 	);
-	const storage = createSupabaseFileStorage(config.services.storage);
+	const storage = createFileStorage(config.services.storage);
 	let ownershipLost = false;
 	let claimedJobs = 0;
 	let succeededJobs = 0;
