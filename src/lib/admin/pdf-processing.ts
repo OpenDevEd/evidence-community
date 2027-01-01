@@ -9,10 +9,12 @@ export type PdfCover = {
 	coverWidth: number;
 };
 
-export type ProcessedPdf = PdfCover & {
+export type PdfText = {
 	pageCount: number;
 	text: string;
 };
+
+export type ProcessedPdf = PdfCover & PdfText;
 
 /** Covers are JPEGs; drafts staged before that still hold PNGs. */
 export function coverContentType(path: string) {

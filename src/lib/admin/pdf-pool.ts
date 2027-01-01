@@ -1,7 +1,7 @@
 import { availableParallelism } from "node:os";
 import { Worker } from "node:worker_threads";
 
-import { assertPdfHeader, InvalidPdfError, pdfReadError, type PdfCover, type ProcessedPdf } from "./pdf-processing";
+import { assertPdfHeader, InvalidPdfError, pdfReadError, type PdfCover, type PdfText, type ProcessedPdf } from "./pdf-processing";
 
 // Imports read PDFs in worker threads, so several are read at once on other
 // cores. Each worker reads one PDF at a time; one that runs out of time,
@@ -10,10 +10,13 @@ import { assertPdfHeader, InvalidPdfError, pdfReadError, type PdfCover, type Pro
 // On the production server, four workers kept PDFs waiting 2–3 s each to be read.
 const MAX_WORKERS = 8;
 const PROCESSING_TIMEOUT_MS = 60_000;
+// A cover takes about 50 ms. One page with a transparency mask used 32 GB in the 80 s it took on the production server,
+// so a caller that can do without the cover gives up while that is still a few gigabytes.
+const COVER_TIMEOUT_MS = 10_000;
 
 type WorkerFailure = { invalid: boolean; name: string; message: string; stack?: string };
 type Reply = { result: ProcessedPdf; error?: never } | { result?: never; error: WorkerFailure };
-type Job = { bytes: Uint8Array; coverOnly: boolean; resolve: (result: ProcessedPdf) => void; reject: (error: Error) => void };
+type Job = { bytes: Uint8Array; part: "all" | "cover" | "text"; resolve: (result: ProcessedPdf) => void; reject: (error: Error) => void };
 type Slot = { worker: Worker; job: Job | null; timer?: NodeJS.Timeout };
 
 const slots: Slot[] = [];
@@ -68,11 +71,11 @@ function assign(slot: Slot, job: Job) {
 	slot.worker.ref();
 	slot.timer = setTimeout(
 		() => retire(slot, new InvalidPdfError("This PDF took too long to process. Try exporting it again or choose another file.")),
-		PROCESSING_TIMEOUT_MS,
+		job.part === "cover" ? COVER_TIMEOUT_MS : PROCESSING_TIMEOUT_MS,
 	);
 	// Transfer a private copy. The caller still needs the original for storage.
 	const bytes = new Uint8Array(job.bytes);
-	slot.worker.postMessage({ id: 0, bytes, coverOnly: job.coverOnly }, [bytes.buffer]);
+	slot.worker.postMessage({ id: 0, bytes, part: job.part }, [bytes.buffer]);
 }
 
 /** A free worker, or a new one while the pool has room. */
@@ -97,19 +100,24 @@ function drain() {
 	}
 }
 
-function inWorkers(bytes: Uint8Array, coverOnly: boolean) {
+function inWorkers(bytes: Uint8Array, part: Job["part"]) {
 	assertPdfHeader(bytes);
 	return new Promise<ProcessedPdf>((resolve, reject) => {
-		waiting.push({ bytes, coverOnly, resolve, reject });
+		waiting.push({ bytes, part, resolve, reject });
 		drain();
 	});
 }
 
 export async function processPdfInWorkers(bytes: Uint8Array): Promise<ProcessedPdf> {
-	return inWorkers(bytes, false);
+	return inWorkers(bytes, "all");
 }
 
 /** The cover `processPdfInWorkers` makes, without reading the other pages. */
 export async function pdfCoverInWorkers(bytes: Uint8Array): Promise<PdfCover> {
-	return inWorkers(bytes, true);
+	return inWorkers(bytes, "cover");
+}
+
+/** The text `processPdfInWorkers` reads, without making the cover. */
+export async function pdfTextInWorkers(bytes: Uint8Array): Promise<PdfText> {
+	return inWorkers(bytes, "text");
 }

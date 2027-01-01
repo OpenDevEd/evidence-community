@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { pdfCoverInWorkers, pdfWorkerCount, processPdfInWorkers } from "@/lib/admin/pdf-pool";
+import { pdfCoverInWorkers, pdfTextInWorkers, pdfWorkerCount, processPdfInWorkers } from "@/lib/admin/pdf-pool";
 import { InvalidPdfError } from "@/lib/admin/pdf-processing";
 import { createPdf } from "../helpers/file-storage";
 
@@ -20,9 +20,10 @@ describe("processPdfInWorkers", () => {
 		expect(pdfs).toEqual(originals);
 	});
 
-	it("makes the same cover without reading the other pages", async () => {
+	it("gives the same cover and the same text when asked for one of them", async () => {
 		const pdf = await createPdf("One document");
-		const { cover, coverHeight, coverWidth } = await processPdfInWorkers(pdf);
+		const { cover, coverHeight, coverWidth, ...text } = await processPdfInWorkers(pdf);
+		expect(await pdfTextInWorkers(pdf)).toEqual(text);
 		expect(await pdfCoverInWorkers(pdf)).toEqual({ cover, coverHeight, coverWidth });
 	});
 

@@ -15,7 +15,7 @@ import { createZoteroConnectionClient, loadZoteroSourceConnection } from "@/lib/
 import { withoutPdfPageMarks } from "@/lib/pdf-text";
 import { fetchPublicFile } from "@/lib/public-fetch";
 import { createSupabaseFileStorage, fileContentType } from "./file-storage";
-import { pdfCoverInWorkers, processPdfInWorkers } from "./pdf-pool";
+import { pdfCoverInWorkers, pdfTextInWorkers } from "./pdf-pool";
 import { r2Folders } from "./r2-file-storage";
 
 type StorageConfiguration = LibraryServerConfig["services"]["storage"];
@@ -220,7 +220,7 @@ export async function copyFilesToR2(database: Database, configuration: StorageCo
 	/** Whether this is the file that was imported, or one that reads the same. */
 	async function isSamePaper(row: Publication, bytes: Uint8Array) {
 		if (createHash("sha256").update(bytes).digest("hex") === row.sha256) return true;
-		const read = await processPdfInWorkers(bytes).catch(() => null);
+		const read = await pdfTextInWorkers(bytes).catch(() => null);
 		if (!read) return false;
 		const [saved] = await database.select({ text: item.fullTextPDF }).from(item).where(eq(item.key, row.key));
 		return sameReading(saved?.text ?? null, read.text);
