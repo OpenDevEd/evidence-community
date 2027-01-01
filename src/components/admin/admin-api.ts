@@ -742,7 +742,6 @@ type StageFileResponse = {
 	upload: {
 		path: string;
 		signedUrl: string;
-		token: string;
 	};
 };
 

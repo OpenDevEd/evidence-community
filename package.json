@@ -50,6 +50,7 @@
 		"test:zotero-writeback-live": "tsx ./tools/verifyLiveZoteroWriteback.ts",
 		"test:source-orchestrator": "tsx ./tools/verifySourceOrchestrator.ts",
 		"source:sync": "tsx --conditions=react-server ./tools/runSourceSync.ts",
+		"files:copy-to-r2": "tsx --conditions=react-server ./tools/copyFilesToR2.ts",
 		"pdf:reread-text": "tsx --conditions=react-server ./tools/rereadPdfText.ts",
 		"source:writeback": "tsx --conditions=react-server ./tools/runSourceWriteback.ts",
 		"search:index": "tsx --conditions=react-server ./tools/runSearchIndexer.ts",

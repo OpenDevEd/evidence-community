@@ -125,15 +125,23 @@ Every library shares two R2 buckets, `evidence-community-files`, read at
 `https://files.openscholar.ai`, and `evidence-community-private`. Each library's
 files are in a folder named after its own Supabase bucket.
 
-With R2 on:
+With R2 on, a file is read from R2, and from Supabase when R2 doesn't hold it
+yet. Everything is written to both and removed from both, so addresses saved
+before the move keep working and a library can go back to Supabase by taking
+`r2` out of its configuration. Only PDFs an editor has uploaded and not yet
+published are in R2 alone.
 
-- New files go to R2 only.
-- A file R2 doesn't hold is read from Supabase. A public one is then kept in R2.
-- A removal deletes the file from both. Never restore a file in Supabase that a
-  library removed: it would be read from there again.
+Then copy each library's older files, in its `source-sync` container:
 
-Turning `r2` off again hides every file added since, which Supabase never had.
-Copy those back before going back to an older release or configuration.
+```sh
+npm run files:copy-to-r2                    # free: the web's copy when it is the same file, covers made from their PDFs
+npm run files:copy-to-r2 -- --from-supabase # the rest, which Supabase charges about $0.09/GB to send
+```
+
+It can run beside readers and editors, and again after an interruption. Each
+line it prints says how many files came from where and how many are left in
+Supabase. Never delete a file from R2 by hand without deleting it from Supabase
+first: it would be read from there again.
 
 Supabase may be emptied once R2 holds every file and the saved addresses in
 `item` and `itemFilePublication` name R2. The Supabase half of

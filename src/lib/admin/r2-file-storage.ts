@@ -1,7 +1,7 @@
 import { AwsClient } from "aws4fetch";
 
-import type { LibraryServerConfig } from "@/config/library-config/schema";
-import { EvidenceFileStorageError, fileContentType, storageWrite, type EvidenceFileStorage, type SupabaseFileStorage } from "./file-storage";
+import { LARGEST_PDF_BYTES, type LibraryServerConfig } from "@/config/library-config/schema";
+import { EvidenceFileStorageError, storageWrite, type EvidenceFileStorage } from "./file-storage";
 
 type StorageConfiguration = LibraryServerConfig["services"]["storage"];
 type R2Configuration = NonNullable<StorageConfiguration["r2"]>;
@@ -16,22 +16,18 @@ async function failure(response: Response) {
 }
 
 /** One library's files in a bucket every library shares: each keeps its own under `folder`. */
-function r2Folder(client: AwsClient, endpoint: string, bucket: string, folder: string, maxBytes: number) {
+function r2Folder(client: AwsClient, endpoint: string, bucket: string, folder: string) {
 	const address = (path: string) => `${endpoint.replace(/\/$/u, "")}/${bucket}/${objectKey(folder, path)}`;
-	/** A write, tried again when R2 fails for a moment. Answers the status it ended with. */
-	async function write(operation: string, path: string, init: RequestInit, accepted: number[] = []) {
-		let status = 0;
-		await storageWrite(operation, async () => {
+	/** A write, tried again when R2 fails for a moment. */
+	const write = (operation: string, path: string, init: RequestInit) =>
+		storageWrite(operation, async () => {
 			try {
 				const response = await client.fetch(address(path), init);
-				status = response.status;
-				return { error: response.ok || accepted.includes(status) ? null : await failure(response) };
+				return { error: response.ok ? null : await failure(response) };
 			} catch (error) {
 				return { error: { message: error instanceof Error ? error.message : String(error), originalError: error } };
 			}
 		});
-		return status;
-	}
 	return {
 		/** The file's bytes, or null when R2 doesn't hold it. */
 		async get(operation: string, path: string) {
@@ -44,20 +40,31 @@ function r2Folder(client: AwsClient, endpoint: string, bucket: string, folder: s
 				const { message, status } = await failure(response);
 				throw new EvidenceFileStorageError(operation, `HTTP ${status}: ${message}`);
 			}
-			// An upload goes straight from an editor's browser to R2, which has no size limit of its own.
-			if (Number(response.headers.get("content-length")) > maxBytes) {
+			// An editor's browser uploads straight to R2, which has no size limit of its own.
+			if (Number(response.headers.get("content-length")) > LARGEST_PDF_BYTES) {
 				await response.body?.cancel();
-				throw new EvidenceFileStorageError(operation, "the file is larger than the library takes");
+				throw new EvidenceFileStorageError(operation, "the file is larger than any library takes");
 			}
 			return new Uint8Array(await response.arrayBuffer());
 		},
-		async put(operation: string, path: string, data: Uint8Array, contentType: string, cacheSeconds: number) {
-			await write(operation, path, { method: "PUT", body: new Uint8Array(data), headers: { "Content-Type": contentType, "Cache-Control": `max-age=${cacheSeconds}` } });
-		},
-		/** Stores a file R2 doesn't hold yet. False when it already did, and that file stays as it is. */
-		async putNew(operation: string, path: string, data: Uint8Array, contentType: string, cacheSeconds: number) {
-			const status = await write(operation, path, { method: "PUT", body: new Uint8Array(data), headers: { "Content-Type": contentType, "Cache-Control": `max-age=${cacheSeconds}`, "If-None-Match": "*" } }, [412]);
-			return status !== 412;
+		put: (operation: string, path: string, data: Uint8Array, contentType: string, cacheSeconds: number) =>
+			write(operation, path, { method: "PUT", body: new Uint8Array(data), headers: { "Content-Type": contentType, "Cache-Control": `max-age=${cacheSeconds}` } }),
+		/** The paths of every file in the folder. */
+		async list(operation: string) {
+			const paths = new Set<string>();
+			for (let after: string | undefined, more = true; more; ) {
+				const query = new URLSearchParams({ "list-type": "2", "encoding-type": "url", prefix: `${folder}/`, ...(after ? { "continuation-token": after } : {}) });
+				const response = await client.fetch(`${endpoint.replace(/\/$/u, "")}/${bucket}?${query}`);
+				if (!response.ok) {
+					const { message, status } = await failure(response);
+					throw new EvidenceFileStorageError(operation, `HTTP ${status}: ${message}`);
+				}
+				const answer = await response.text();
+				for (const [, key] of answer.matchAll(/<Key>([^<]+)<\/Key>/gu)) paths.add(decodeURIComponent(key!.replaceAll("+", " ")).slice(folder.length + 1));
+				after = /<NextContinuationToken>([^<]+)</u.exec(answer)?.[1];
+				more = after !== undefined;
+			}
+			return paths;
 		},
 		async remove(operation: string, paths: readonly string[]) {
 			await Promise.all(paths.map((path) => write(operation, path, { method: "DELETE" })));
@@ -75,66 +82,55 @@ function objectKey(folder: string, path: string) {
 	return [folder, ...segments].map(encodeURIComponent).join("/");
 }
 
-/**
- * A library's files in R2, while Supabase still holds the ones stored before the move. New files go to R2. One R2
- * doesn't hold is read from Supabase, and a public one is then kept in R2, so Supabase sends each file once. A removal
- * takes the file out of both: one left in Supabase would be read from there and put back in public view.
- */
-export function createR2FileStorage(r2: R2Configuration, configuration: Pick<StorageConfiguration, "privateBucket" | "publicBucket" | "maxPdfBytes">, supabase: SupabaseFileStorage): EvidenceFileStorage {
+/** A library's two folders in R2. */
+export function r2Folders(r2: R2Configuration, configuration: Pick<StorageConfiguration, "privateBucket" | "publicBucket">) {
 	// Retries are `storageWrite`'s.
 	const client = new AwsClient({ accessKeyId: r2.accessKeyId, secretAccessKey: r2.secretAccessKey, service: "s3", region: "auto", retries: 0 });
-	const published = r2Folder(client, r2.endpoint, r2.publicBucket, configuration.publicBucket, configuration.maxPdfBytes);
-	const unpublished = r2Folder(client, r2.endpoint, r2.privateBucket, configuration.privateBucket, configuration.maxPdfBytes);
-	const publicBase = `${r2.publicUrl.replace(/\/$/u, "")}/`;
+	return {
+		published: r2Folder(client, r2.endpoint, r2.publicBucket, configuration.publicBucket),
+		unpublished: r2Folder(client, r2.endpoint, r2.privateBucket, configuration.privateBucket),
+	};
+}
 
-	/**
-	 * Keeps what Supabase sent, and refuses it when the file has been removed: Supabase goes on sending a removed file
-	 * for a while, and a record may be withdrawn while its file is being read. A removal leaves Supabase first, so a
-	 * file it still holds once the copy is made has its copy removed by that removal, and any other copy goes here.
-	 */
-	async function keep(path: string, bytes: Uint8Array) {
-		const made = await published.putNew("public copy", path, bytes, fileContentType(path), 60).catch((error: unknown) => {
-			// The reader has the file either way; the next read tries the copy again.
-			console.error(JSON.stringify({ event: "file-not-kept-in-r2", path, error: error instanceof Error ? error.message : String(error) }));
-			return false;
-		});
-		let removed = true;
-		try {
-			removed = !(await supabase.holdsPublic(path));
-		} finally {
-			if (removed && made) await published.remove("public copy removal", [path]);
-		}
-		if (removed) throw new EvidenceFileStorageError("public download", "the file was removed", true);
-	}
+/** Does a write in both stores, and fails when either does, once both have been tried. */
+async function inBoth(...writes: Promise<void>[]) {
+	for (const result of await Promise.allSettled(writes)) if (result.status === "rejected") throw result.reason;
+}
+
+/**
+ * Takes files out of Supabase, and only then out of R2, even when Supabase fails. In that order a file the copy tool
+ * puts in R2 meanwhile never outlives the removal: the tool keeps a copy only while Supabase still holds the file.
+ */
+async function removeFromBoth(fromSupabase: Promise<void>, fromR2: () => Promise<void>) {
+	const [removed] = await Promise.allSettled([fromSupabase]);
+	await fromR2();
+	if (removed.status === "rejected") throw removed.reason;
+}
+
+/**
+ * A library's files while they move from Supabase to R2. They are read from R2, and from Supabase when R2 doesn't hold
+ * one yet; `npm run files:copy-to-r2` copies those. Everything is written to both, so an address saved before the move
+ * goes on working and the library can go back to Supabase alone. A removal leaves both, or the file would be read from
+ * the one that kept it.
+ */
+export function createR2FileStorage(r2: R2Configuration, configuration: Pick<StorageConfiguration, "privateBucket" | "publicBucket">, supabase: EvidenceFileStorage): EvidenceFileStorage {
+	const { published, unpublished } = r2Folders(r2, configuration);
+	const publicBase = `${r2.publicUrl.replace(/\/$/u, "")}/`;
 
 	return {
 		async createSignedUpload(path) {
 			return { path, signedUrl: await unpublished.signedUpload(path) };
 		},
-		async downloadPrivate(path) {
-			return (await unpublished.get("private download", path)) ?? supabase.downloadPrivate(path);
-		},
-		async downloadPublic(path) {
-			const held = await published.get("public download", path);
-			if (held) return held;
-			const bytes = await supabase.downloadPublic(path);
-			await keep(path, bytes);
-			return bytes;
-		},
-		uploadPrivate: (path, data, contentType) => unpublished.put("private upload", path, data, contentType, 3600),
-		uploadPublic: (path, data, contentType) => published.put("public upload", path, data, contentType, 60),
+		downloadPrivate: async (path) => (await unpublished.get("private download", path)) ?? supabase.downloadPrivate(path),
+		downloadPublic: async (path) => (await published.get("public download", path)) ?? supabase.downloadPublic(path),
+		uploadPrivate: (path, data, contentType) => inBoth(unpublished.put("private upload", path, data, contentType, 3600), supabase.uploadPrivate(path, data, contentType)),
+		uploadPublic: (path, data, contentType) => inBoth(published.put("public upload", path, data, contentType, 60), supabase.uploadPublic(path, data, contentType)),
 		publicUrl: (path) => `${publicBase}${objectKey(configuration.publicBucket, path)}`,
 		publicPath(url) {
 			const folder = `${publicBase}${encodeURIComponent(configuration.publicBucket)}/`;
 			return url.startsWith(folder) ? decodeURIComponent(url.slice(folder.length)) : supabase.publicPath(url);
 		},
-		async removePrivate(paths) {
-			await supabase.removePrivate(paths);
-			await unpublished.remove("private removal", paths);
-		},
-		async removePublic(paths) {
-			await supabase.removePublic(paths);
-			await published.remove("public removal", paths);
-		},
+		removePrivate: (paths) => removeFromBoth(supabase.removePrivate(paths), () => unpublished.remove("private removal", paths)),
+		removePublic: (paths) => removeFromBoth(supabase.removePublic(paths), () => published.remove("public removal", paths)),
 	};
 }

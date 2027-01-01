@@ -189,14 +189,29 @@ it("serves a PDF the library stores from wherever its storage keeps it, whicheve
 		vi.stubGlobal("fetch", storage.fetch);
 		vi.mocked(getLibraryConfig).mockResolvedValue({ ...moved, revision: "files-in-r2", updatedAt: new Date(Date.parse(config.updatedAt) + 1_000).toISOString() });
 		vi.mocked(getDatabaseForConfig).mockResolvedValue(database);
-		storage.supabase.set(`${publicBucket}/W1:pdf/document.pdf`, { bytes: new Uint8Array(await createPdf("Stored article")), contentType: "application/pdf" });
-		for (const address of [`${supabase}/storage/v1/object/public/${publicBucket}/W1:pdf/document.pdf`, `https://files.example.org/${publicBucket}/W1%3Apdf/document.pdf`]) {
-			await client.query(`UPDATE item SET url = $1, "contentType" = 'application/pdf' WHERE key = 'CHILDDDD'`, [address]);
-			const response = await download("CHILDDDD");
-			expect(response.status).toBe(200);
-			expect((await PDFDocument.load(await response.arrayBuffer())).getTitle()).toBe("Published PDF");
+		const file = `${publicBucket}/W1:pdf/document.pdf`;
+		const stored = { bytes: new Uint8Array(await createPdf("Stored article")), contentType: "application/pdf" };
+		const addresses = [`${supabase}/storage/v1/object/public/${file}`, `https://files.example.org/${publicBucket}/W1%3Apdf/document.pdf`];
+		const save = (address: string) => client.query(`UPDATE item SET url = $1, "contentType" = 'application/pdf' WHERE key = 'CHILDDDD'`, [address]);
+		for (const place of [storage.supabase, storage.r2]) {
+			storage.supabase.clear();
+			place.set(place === storage.r2 ? `files/${file}` : file, stored);
+			for (const address of addresses) {
+				await save(address);
+				const response = await download("CHILDDDD");
+				expect(response.status).toBe(200);
+				expect((await PDFDocument.load(await response.arrayBuffer())).getTitle()).toBe("Published PDF");
+			}
 		}
-		expect(storage.supabaseDownloads).toBe(1);
+		// Taken down: the reader goes back to the record, never to the saved address, which may still send the file.
+		storage.r2.clear();
+		for (const address of addresses) {
+			await save(address);
+			expect((await download("CHILDDDD")).headers.get("location")).toBe(`${new URL("/lib/PUBAAAAA?error=PDFNotFound", config.identity.baseUrl)}`);
+		}
+		// One that can't take a title goes out as it is.
+		storage.r2.set(`files/${file}`, { bytes: new TextEncoder().encode("%PDF- unreadable"), contentType: "application/pdf" });
+		expect(await (await download("CHILDDDD")).text()).toBe("%PDF- unreadable");
 	});
 });
 

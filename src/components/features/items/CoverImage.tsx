@@ -7,7 +7,7 @@ import { useState, type ComponentProps } from "react";
  * A file's storage host, library bucket and place in it, from its public address: in R2, where the library's bucket
  * is a folder Openscholar names `el-public-` and its hash, or in Supabase.
  */
-const PUBLIC_STORAGE = /^https?:\/\/([^/?#]+)\/(?:storage\/v1\/object\/public\/([^/?#]+)|(el-public-[0-9a-f]+))\/([^?#]+)/u;
+const PUBLIC_STORAGE = /^https?:\/\/([^/?#]+)\/(?:storage\/v1\/object\/public\/([^/?#]+)|(el-public-\w+))\/([^?#]+)/u;
 
 /**
  * A publication's cover, sized for where it is shown. Covers are stored as full first pages (1600 px wide), so one

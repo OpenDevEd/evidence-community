@@ -30,8 +30,12 @@ export interface EvidenceFileStorage {
 	removePublic(paths: string[]): Promise<void>;
 }
 
-/** Supabase's storage, which also says whether it still holds a file, without sending it. */
-export type SupabaseFileStorage = EvidenceFileStorage & { holdsPublic(path: string): Promise<boolean> };
+/** Supabase's storage, which the copy to R2 also asks what it holds. */
+type SupabaseFileStorage = EvidenceFileStorage & {
+	/** Whether Supabase still holds a file, asked without having it sent. */
+	holds(bucket: "private" | "public", path: string): Promise<boolean>;
+	listPrivate(): Promise<string[]>;
+};
 
 export class EvidenceFileStorageError extends Error {
 	constructor(
@@ -170,8 +174,21 @@ export function createSupabaseFileStorage(
 			return url.startsWith(folder) ? decodeURIComponent(url.slice(folder.length)) : null;
 		},
 
-		async holdsPublic(path) {
-			return (await client.storage.from(configuration.publicBucket).exists(path)).data;
+		async holds(bucket, path) {
+			return (await client.storage.from(bucket === "public" ? configuration.publicBucket : configuration.privateBucket).exists(path)).data;
+		},
+
+		async listPrivate() {
+			const paths: string[] = [];
+			for (let cursor: string | undefined, more = true; more; ) {
+				const { data, error } = await client.storage.from(configuration.privateBucket).listV2({ limit: 1_000, with_delimiter: false, ...(cursor ? { cursor } : {}) });
+				if (error) throw new EvidenceFileStorageError("private listing", error.message);
+				// Without folders, an entry's name is its whole path.
+				paths.push(...data.objects.map(({ name }) => name));
+				cursor = data.nextCursor;
+				more = data.hasNext && cursor !== undefined;
+			}
+			return paths;
 		},
 
 		async removePrivate(paths) {

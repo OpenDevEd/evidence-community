@@ -1440,6 +1440,9 @@ const meilisearchOnlySchema = meilisearchConnectionSchema.transform(
 
 const searchServiceSchema = z.union([chosenEngineSchema, meilisearchOnlySchema]);
 
+/** The most a library can be set to take for one PDF. */
+export const LARGEST_PDF_BYTES = 524_288_000;
+
 const bucketNameSchema = z.string().trim().min(3).max(63).regex(/^[a-z0-9][a-z0-9._-]*[a-z0-9]$/u);
 
 const servicesSchema = z
@@ -1462,7 +1465,7 @@ const servicesSchema = z
 				serviceRoleKey: secretSchema(1, 2048),
 				privateBucket: bucketNameSchema,
 				publicBucket: bucketNameSchema,
-				maxPdfBytes: z.number().int().min(1_024).max(524_288_000),
+				maxPdfBytes: z.number().int().min(1_024).max(LARGEST_PDF_BYTES),
 				// Where files are kept once the library moves off Supabase. Every library shares the two buckets and
 				// keeps its files in folders named after its own `publicBucket` and `privateBucket`.
 				r2: z
@@ -1476,6 +1479,7 @@ const servicesSchema = z
 						publicUrl: serviceUrlSchema,
 					})
 					.strict()
+					.refine((r2) => r2.privateBucket !== r2.publicBucket, { message: "Private and public R2 buckets must be different", path: ["privateBucket"] })
 					.optional(),
 			})
 			.strict()
