@@ -2339,6 +2339,27 @@
 					],
 					"additionalProperties": false
 				},
+				"turnstile": {
+					"type": "object",
+					"properties": {
+						"siteKey": {
+							"type": "string",
+							"minLength": 1,
+							"maxLength": 128
+						},
+						"secretKey": {
+							"type": "string",
+							"minLength": 1,
+							"maxLength": 512,
+							"writeOnly": true
+						}
+					},
+					"required": [
+						"siteKey",
+						"secretKey"
+					],
+					"additionalProperties": false
+				},
 				"publication": {
 					"default": {},
 					"type": "object",

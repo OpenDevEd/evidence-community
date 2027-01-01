@@ -11,10 +11,12 @@ import {
 	getPlatformPathLocale,
 	RUNTIME_LOCALE_COOKIE,
 } from "./i18n/runtime";
+import { clientIp } from "./lib/client-ip";
 import { PRIVATE_NO_STORE_CACHE_CONTROL } from "./lib/http-cache";
 import { readItemRedirect } from "./lib/item-redirects";
 import { isEarlierSiteRecordKey, isRecordKey } from "./lib/record-keys";
 import { normalizePathname } from "./lib/path";
+import { shieldGate } from "./lib/shield";
 import { getSessionCookie } from "better-auth/cookies";
 import {
 	ADMIN_PAGE_METHODS,
@@ -48,11 +50,6 @@ function isRateLimitedAIRequest(request: NextRequest) {
 	);
 }
 
-function trustedClientIp(request: NextRequest) {
-	const address = request.headers.get("x-real-ip")?.trim();
-	return address && address.length <= 128 ? address : "unresolved-client";
-}
-
 function setAIRateLimitCookie(
 	request: NextRequest,
 	response: NextResponse,
@@ -80,7 +77,7 @@ async function getAIRateLimitResponse(
 	request: NextRequest,
 	libraryConfig: LibraryServerConfig,
 ) {
-	const clientIp = trustedClientIp(request);
+	const visitorIp = clientIp(request.headers) ?? "unresolved-client";
 	const identity = resolveAIRateLimitClientIdentity(
 		request.cookies.get(AI_RATE_LIMIT_COOKIE_NAME)?.value,
 	);
@@ -89,7 +86,7 @@ async function getAIRateLimitResponse(
 		const result = await consumeAIRateLimit(
 			{
 				clientId: identity.clientId,
-				clientIp,
+				clientIp: visitorIp,
 				persistentClient: !identity.shouldSetCookie,
 			},
 			libraryConfig,
@@ -392,16 +389,22 @@ function getAdminRequestResponse(
 	);
 }
 
-export default async function proxy(request: NextRequest) {
-	const libraryConfig = await loadLibraryConfig();
+/** The Turnstile check, for a visitor without a pass while the library is flooded, or the library's own address. */
+async function answerBeforeRouting(request: NextRequest, libraryConfig: LibraryServerConfig) {
+	const check = await shieldGate(request, libraryConfig);
+	if (check) return check;
 	const canonicalRedirect = getCanonicalLibraryRedirect(
 		request.nextUrl,
 		request.headers,
 		libraryConfig.identity.baseUrl,
 	);
-	if (canonicalRedirect) {
-		return NextResponse.redirect(canonicalRedirect, 307);
-	}
+	return canonicalRedirect && NextResponse.redirect(canonicalRedirect, 307);
+}
+
+export default async function proxy(request: NextRequest) {
+	const libraryConfig = await loadLibraryConfig();
+	const firstAnswer = await answerBeforeRouting(request, libraryConfig);
+	if (firstAnswer) return firstAnswer;
 
 	const start = libraryStartPath(libraryConfig.features);
 	if (request.nextUrl.pathname === "/" && start !== "/") {

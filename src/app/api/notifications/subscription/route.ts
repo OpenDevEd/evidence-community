@@ -3,6 +3,7 @@ import type { Database } from "@/db/database-schema";
 import { getLibraryConfig } from "@/config/library-config/server";
 import { getDatabaseForConfig } from "@/db";
 import { consumeConfiguredRateLimit, aiRateLimitHeaders } from "@/lib/ai/rate-limit";
+import { clientIp } from "@/lib/client-ip";
 import { confirmSubscription, preferenceSchema, readSubscription, requestSubscription, signupSchema, subscriberTokenSchema, updateSubscription } from "@/lib/notifications/subscriptions";
 import { createHash } from "node:crypto";
 import { z } from "zod";
@@ -42,7 +43,7 @@ async function subscribe(request: Request, config: LibraryServerConfig, db: Data
 }
 
 function signupRateLimit(request: Request, config: LibraryServerConfig) {
-  const ip = request.headers.get("x-real-ip")?.slice(0, 128) || "unresolved-client";
+  const ip = clientIp(request.headers) ?? "unresolved-client";
   return consumeConfiguredRateLimit({clientId: createHash("sha256").update(ip).digest("hex"), clientIp: ip, persistentClient: false}, config, {
     clientWindows: [{name: "minute", limit: 5, windowMs: 60_000}, {name: "day", limit: 20, windowMs: 86_400_000}],
     networkWindow: {name: "minute", limit: 20, windowMs: 60_000}, keyPrefix: `evidence-library:subscriptions:${config.authentication.openScholar.libraryId}`,

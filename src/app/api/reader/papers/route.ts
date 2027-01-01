@@ -10,6 +10,7 @@ import { fromError } from "zod-validation-error";
 
 import { papersSchema } from "@/lib/admin/added-papers-manage";
 import { previewPapers } from "@/lib/admin/added-papers-reads";
+import { clientIp } from "@/lib/client-ip";
 import { addPapers, paperLookupFor, suggestionsLeft } from "@/lib/admin/added-papers-service";
 import { consumeConfiguredRateLimit } from "@/lib/ai/rate-limit";
 import { OpenScholarServiceError, papersByTitle } from "@/lib/openscholar-service";
@@ -52,7 +53,7 @@ function referenceOf(raw: string) {
 
 /** Lookups one visitor who isn't signed in makes of the papers their searches name: each reads OpenAlex with the community's own key. */
 async function visitorMayLookUp(request: Request, config: LibraryServerConfig) {
-	const ip = request.headers.get("x-real-ip")?.slice(0, 128) || "unresolved-client";
+	const ip = clientIp(request.headers) ?? "unresolved-client";
 	// The identity is the address itself, the same on every request, so every window counts against it, the day's too.
 	const limit = await consumeConfiguredRateLimit({ clientId: createHash("sha256").update(ip).digest("hex"), clientIp: ip, persistentClient: true }, config, {
 		clientWindows: [{ name: "minute", limit: 10, windowMs: 60_000 }, { name: "day", limit: 200, windowMs: 86_400_000 }],

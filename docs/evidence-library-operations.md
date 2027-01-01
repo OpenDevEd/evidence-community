@@ -167,6 +167,30 @@ Supabase may be emptied once R2 holds every file and the saved addresses in
 `src/lib/admin/r2-file-storage.ts` goes then, and `services.storage` keeps only
 the R2 settings.
 
+## Check visitors during a flood
+
+`services.turnstile` in a library's configuration, the keys of a Cloudflare
+Turnstile widget, turns on a gate inside the app (`src/lib/shield`). On a normal
+day nobody meets it. It starts checking visitors when either:
+
+- the server is slow: for 24 of the last 30 seconds, work waited 200 ms or more;
+- strangers make 2,000 requests a minute, averaged over three minutes.
+  A stranger has neither a pass nor a session. A page view is some 40 to 60
+  requests, and the busiest communities see 200 to 500 a minute.
+
+It then asks everyone else for Turnstile, as a page for a page load and a 503
+for data. Passing it gives a pass for 12 hours. People who are signed in, search
+crawlers verified by reverse DNS, and Openscholar are never asked. It stops
+after ten calm minutes with fewer than 600 checks a minute.
+
+The widget accepts only the addresses it lists, up to ten, each with its
+subdomains. Add a library's own domain to the widget before the library gets
+the keys: on an address the widget doesn't list nobody can pass.
+
+The web container logs `shield-on` and `shield-off` with what it measured, and
+`shield-minute` while it is on. `SHIELD_MODE=on` or `off` in its environment
+forces the gate, for a test.
+
 ## Run the library runtime verifier
 
 Deploy one runtime verifier for the development server from
