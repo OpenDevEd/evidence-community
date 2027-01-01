@@ -467,6 +467,7 @@
 			"services.storage.r2.accessKeyId",
 			"services.storage.r2.secretAccessKey",
 			"services.storage.serviceRoleKey",
+			"services.turnstile.secretKey",
 			"sources[].apiKey"
 		]
 	},

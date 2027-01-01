@@ -1504,6 +1504,15 @@ const servicesSchema = z
 			})
 			.strict()
 			.optional(),
+		// Cloudflare Turnstile, which checks visitors while the library is flooded (`src/lib/shield`). Without it nobody
+		// is checked. The widget accepts only the addresses it lists, so the library's own must be one of them.
+		turnstile: z
+			.object({
+				siteKey: z.string().trim().min(1).max(128),
+				secretKey: secretSchema(1, 512),
+			})
+			.strict()
+			.optional(),
 		publication: publicationServicesSchema,
 	})
 	.strict();

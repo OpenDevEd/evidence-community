@@ -9,6 +9,7 @@ import { getCachedStatus } from "@/app/api/cache";
 import { getFilterValues } from "@/lib/filter-values";
 import MainWrapper from "./MainWrapper";
 import SiteChrome from "./SiteChrome";
+import ShieldRecovery from "./ShieldRecovery";
 import { CrawlerProvider, PageBoundary } from "./PageBoundary";
 import { readsPagesWhole } from "@/lib/crawlers.mjs";
 import ConsentDefaultsScript from "@/app/_components/ConsentDefaultsScript";
@@ -127,6 +128,7 @@ export default async function Base({
 			<body>
 				<EarlyTypingScript />
 				<ConsentDefaultsScript />
+				{serverConfig.services.turnstile && <ShieldRecovery />}
 				<link
 					rel="unapi-server"
 					type="application/xml"

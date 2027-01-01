@@ -1,6 +1,7 @@
 import { connection, NextRequest, NextResponse } from "next/server";
 
 import { getLibraryConfig } from "@/config/library-config/server";
+import { VISITOR_ADDRESS_HEADER, withVisitorAddress } from "@/lib/client-ip";
 import { getReaderAuthForConfig } from "@/lib/readers/instance";
 import { OPENSCHOLAR_PROVIDER_ID } from "@/lib/readers/openscholar";
 import { ASK_AGAIN_COOKIE } from "@/lib/readers/session-follow";
@@ -17,17 +18,16 @@ export async function GET(request: NextRequest) {
 	const config = await getLibraryConfig();
 	const { auth } = await getReaderAuthForConfig(config);
 	const returnPath = getValidatedAdminReturnPath(request.nextUrl.searchParams.get("return"));
-	const forwardedFor = request.headers.get("x-forwarded-for");
-	const cookie = request.headers.get("cookie");
+	const headers = new Headers({ "Content-Type": "application/json", Origin: new URL(config.identity.baseUrl).origin });
+	const visitor = withVisitorAddress(request.headers);
+	for (const name of [VISITOR_ADDRESS_HEADER, "cookie"]) {
+		const value = visitor.get(name);
+		if (value) headers.set(name, value);
+	}
 	const response = await auth.handler(
 		new Request(new URL("/api/auth/sign-in/social", config.identity.baseUrl), {
 			method: "POST",
-			headers: {
-				"Content-Type": "application/json",
-				Origin: new URL(config.identity.baseUrl).origin,
-				...(forwardedFor ? { "X-Forwarded-For": forwardedFor } : {}),
-				...(cookie ? { Cookie: cookie } : {}),
-			},
+			headers,
 			body: JSON.stringify({ provider: OPENSCHOLAR_PROVIDER_ID, callbackURL: returnPath, disableRedirect: true }),
 		}),
 	);

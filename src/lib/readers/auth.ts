@@ -8,6 +8,7 @@ import { genericOAuth } from "better-auth/plugins/generic-oauth";
 
 import type { LibraryServerConfig } from "@/config/library-config/schema";
 import type { Database } from "@/db/database-schema";
+import { VISITOR_ADDRESS_HEADER } from "@/lib/client-ip";
 import { readerAccount, readerSession, readerUser, readerVerification } from "@/db/schema/tables/reader";
 
 import { openScholarDiscoveryUrl, openScholarReader, OPENSCHOLAR_PROVIDER_ID } from "./openscholar";
@@ -49,7 +50,7 @@ export function createReaderAuth(
 		rateLimit: { enabled: true },
 		// Every sign-in makes a session: OpenScholar hears of it then, a new reader's first included.
 		databaseHooks: { session: { create: { after: async (session) => onSignIn?.(session.userId) } } },
-		advanced: { cookiePrefix: "evidence-library" },
+		advanced: { cookiePrefix: "evidence-library", ipAddress: { ipAddressHeaders: [VISITOR_ADDRESS_HEADER] } },
 		plugins: [
 			genericOAuth({
 				config: [
