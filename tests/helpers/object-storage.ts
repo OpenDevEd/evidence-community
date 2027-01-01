@@ -20,8 +20,18 @@ export class ObjectStorageFake {
 		this[store].set(file, { bytes: new TextEncoder().encode(content), contentType });
 	}
 
+	/** As Next's fetch answers inside a request: it keeps a copy of every read, whose body nobody takes. */
 	readonly fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
 		const request = new Request(input, init);
+		const answer = await this.answer(request);
+		if (request.method !== "GET" || !answer.body) return answer;
+		const [body, kept] = answer.body.tee();
+		this.kept.push(kept);
+		return new Response(body, answer);
+	};
+	private readonly kept: ReadableStream[] = [];
+
+	private async answer(request: Request): Promise<Response> {
 		const url = new URL(request.url);
 		const path = decodeURIComponent(url.pathname);
 		const body = text(new Uint8Array(await request.clone().arrayBuffer()));
@@ -29,7 +39,7 @@ export class ObjectStorageFake {
 		if (url.host === this.hosts.r2) return this.answerR2(request, { store: this.r2, file: path.slice(1) }, body);
 		if (url.host !== this.hosts.supabase) throw new Error(`Unexpected request to ${url.host}`);
 		return this.answerSupabase(request, path.replace(/^\/storage\/v1\/object\//u, ""));
-	};
+	}
 
 	private listR2(prefix: string, bucket: string) {
 		const keys = [...this.r2.keys()].filter((file) => file.startsWith(prefix)).map((file) => `<Key>${encodeURIComponent(file.slice(bucket.length))}</Key>`);

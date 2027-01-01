@@ -33,7 +33,8 @@ function r2Folder(client: AwsClient, endpoint: string, bucket: string, folder: s
 		async get(operation: string, path: string) {
 			const response = await client.fetch(address(path));
 			if (response.status === 404) {
-				await response.body?.cancel();
+				// Read, not cancelled: Next keeps a copy of every response, and a cancelled one waits for its copy for ever.
+				await response.arrayBuffer();
 				return null;
 			}
 			if (!response.ok) {
@@ -42,7 +43,8 @@ function r2Folder(client: AwsClient, endpoint: string, bucket: string, folder: s
 			}
 			// An editor's browser uploads straight to R2, which has no size limit of its own.
 			if (Number(response.headers.get("content-length")) > LARGEST_PDF_BYTES) {
-				await response.body?.cancel();
+				// Not awaited, for the same reason.
+				void response.body?.cancel().catch(() => undefined);
 				throw new EvidenceFileStorageError(operation, "the file is larger than any library takes");
 			}
 			return new Uint8Array(await response.arrayBuffer());
