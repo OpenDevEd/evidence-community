@@ -3,10 +3,13 @@ import type { PDFDocumentLoadingTask } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { AdminValidationError } from "./errors";
 import { INVALID_PDF_CONTENT, PDFJS_OPTIONS, readPdf } from "./pdf-read.mjs";
 
-export type ProcessedPdf = {
+export type PdfCover = {
 	cover: Uint8Array;
 	coverHeight: number;
 	coverWidth: number;
+};
+
+export type ProcessedPdf = PdfCover & {
 	pageCount: number;
 	text: string;
 };

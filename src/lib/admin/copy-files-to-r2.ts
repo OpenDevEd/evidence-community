@@ -15,7 +15,7 @@ import { createZoteroConnectionClient, loadZoteroSourceConnection } from "@/lib/
 import { withoutPdfPageMarks } from "@/lib/pdf-text";
 import { fetchPublicFile } from "@/lib/public-fetch";
 import { createSupabaseFileStorage, fileContentType } from "./file-storage";
-import { processPdfInWorkers } from "./pdf-pool";
+import { pdfCoverInWorkers, processPdfInWorkers } from "./pdf-pool";
 import { r2Folders } from "./r2-file-storage";
 
 type StorageConfiguration = LibraryServerConfig["services"]["storage"];
@@ -268,7 +268,7 @@ export async function copyFilesToR2(database: Database, configuration: StorageCo
 	 */
 	async function sameCover({ cover, coverWidth, coverHeight }: Publication, pdf: Uint8Array | null) {
 		if (!pdf || !cover) return null;
-		const made = await processPdfInWorkers(pdf).catch(() => null);
+		const made = await pdfCoverInWorkers(pdf).catch(() => null);
 		if (!made) return null;
 		// Covers have been made at several sizes. Pages are laid out by the saved one's shape alone.
 		const sameShape = !coverWidth || !coverHeight || Math.abs((made.coverWidth * coverHeight) / (made.coverHeight * coverWidth) - 1) < 0.01;

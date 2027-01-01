@@ -6,10 +6,10 @@ import { INVALID_PDF_CONTENT, readPdfBytes } from "./pdf-read.mjs";
 
 let turn = Promise.resolve();
 
-parentPort?.on("message", (/** @type {{ id: number; bytes: Uint8Array }} */ { id, bytes }) => {
+parentPort?.on("message", (/** @type {{ id: number; bytes: Uint8Array; coverOnly: boolean }} */ { id, bytes, coverOnly }) => {
 	turn = turn.then(async () => {
 		try {
-			const result = await readPdfBytes(bytes);
+			const result = await readPdfBytes(bytes, coverOnly);
 			parentPort?.postMessage({ id, result }, [result.cover.buffer]);
 		} catch (error) {
 			parentPort?.postMessage({

@@ -94,6 +94,15 @@ export async function readPdf(loadingTask) {
 	if (!firstPage) {
 		throw invalid("This PDF has no readable pages.");
 	}
+	return {
+		...(await renderCover(firstPage)),
+		pageCount: document.numPages,
+		text: cleanExtractedText(pages.join("\n\n")),
+	};
+}
+
+/** @param {import("pdfjs-dist/legacy/build/pdf.mjs").PDFPageProxy} firstPage */
+async function renderCover(firstPage) {
 	const naturalViewport = firstPage.getViewport({ scale: 1 });
 	const scale = COVER_WIDTH / naturalViewport.width;
 	const viewport = firstPage.getViewport({ scale });
@@ -104,14 +113,15 @@ export async function readPdf(loadingTask) {
 		viewport,
 	}).promise;
 	firstPage.cleanup();
+	return { cover: coverJpeg(canvas), coverHeight, coverWidth: COVER_WIDTH };
+}
 
-	return {
-		cover: coverJpeg(canvas),
-		coverHeight,
-		coverWidth: COVER_WIDTH,
-		pageCount: document.numPages,
-		text: cleanExtractedText(pages.join("\n\n")),
-	};
+/**
+ * The cover alone, for about a third of what reading every page costs.
+ * @param {import("pdfjs-dist/legacy/build/pdf.mjs").PDFDocumentLoadingTask} loadingTask
+ */
+async function readCover(loadingTask) {
+	return renderCover(await (await loadingTask.promise).getPage(1));
 }
 
 /**
@@ -127,12 +137,13 @@ function coverJpeg(canvas) {
 /**
  * Opens, reads and closes one document.
  * @param {Uint8Array} bytes
+ * @param {boolean} [coverOnly]
  */
-export async function readPdfBytes(bytes) {
+export async function readPdfBytes(bytes, coverOnly = false) {
 	const { getDocument } = await import("pdfjs-dist/legacy/build/pdf.mjs");
 	const loadingTask = getDocument({ data: bytes, useSystemFonts: true, ...PDFJS_OPTIONS });
 	try {
-		return await readPdf(loadingTask);
+		return await (coverOnly ? readCover(loadingTask) : readPdf(loadingTask));
 	} finally {
 		await loadingTask.destroy();
 	}

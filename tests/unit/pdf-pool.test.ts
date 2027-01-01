@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { pdfWorkerCount, processPdfInWorkers } from "@/lib/admin/pdf-pool";
+import { pdfCoverInWorkers, pdfWorkerCount, processPdfInWorkers } from "@/lib/admin/pdf-pool";
 import { InvalidPdfError } from "@/lib/admin/pdf-processing";
 import { createPdf } from "../helpers/file-storage";
 
@@ -18,6 +18,12 @@ describe("processPdfInWorkers", () => {
 		expect(read.every((pdf) => pdf.pageCount === 1 && pdf.coverWidth === 1600 && pdf.cover.byteLength > 0)).toBe(true);
 		// The caller keeps its bytes.
 		expect(pdfs).toEqual(originals);
+	});
+
+	it("makes the same cover without reading the other pages", async () => {
+		const pdf = await createPdf("One document");
+		const { cover, coverHeight, coverWidth } = await processPdfInWorkers(pdf);
+		expect(await pdfCoverInWorkers(pdf)).toEqual({ cover, coverHeight, coverWidth });
 	});
 
 	it("gives the same errors as reading in this thread", async () => {

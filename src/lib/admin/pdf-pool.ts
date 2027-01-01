@@ -1,7 +1,7 @@
 import { availableParallelism } from "node:os";
 import { Worker } from "node:worker_threads";
 
-import { assertPdfHeader, InvalidPdfError, pdfReadError, type ProcessedPdf } from "./pdf-processing";
+import { assertPdfHeader, InvalidPdfError, pdfReadError, type PdfCover, type ProcessedPdf } from "./pdf-processing";
 
 // Imports read PDFs in worker threads, so several are read at once on other
 // cores. Each worker reads one PDF at a time; one that runs out of time,
@@ -13,7 +13,7 @@ const PROCESSING_TIMEOUT_MS = 60_000;
 
 type WorkerFailure = { invalid: boolean; name: string; message: string; stack?: string };
 type Reply = { result: ProcessedPdf; error?: never } | { result?: never; error: WorkerFailure };
-type Job = { bytes: Uint8Array; resolve: (result: ProcessedPdf) => void; reject: (error: Error) => void };
+type Job = { bytes: Uint8Array; coverOnly: boolean; resolve: (result: ProcessedPdf) => void; reject: (error: Error) => void };
 type Slot = { worker: Worker; job: Job | null; timer?: NodeJS.Timeout };
 
 const slots: Slot[] = [];
@@ -72,7 +72,7 @@ function assign(slot: Slot, job: Job) {
 	);
 	// Transfer a private copy. The caller still needs the original for storage.
 	const bytes = new Uint8Array(job.bytes);
-	slot.worker.postMessage({ id: 0, bytes }, [bytes.buffer]);
+	slot.worker.postMessage({ id: 0, bytes, coverOnly: job.coverOnly }, [bytes.buffer]);
 }
 
 /** A free worker, or a new one while the pool has room. */
@@ -97,10 +97,19 @@ function drain() {
 	}
 }
 
-export async function processPdfInWorkers(bytes: Uint8Array): Promise<ProcessedPdf> {
+function inWorkers(bytes: Uint8Array, coverOnly: boolean) {
 	assertPdfHeader(bytes);
 	return new Promise<ProcessedPdf>((resolve, reject) => {
-		waiting.push({ bytes, resolve, reject });
+		waiting.push({ bytes, coverOnly, resolve, reject });
 		drain();
 	});
+}
+
+export async function processPdfInWorkers(bytes: Uint8Array): Promise<ProcessedPdf> {
+	return inWorkers(bytes, false);
+}
+
+/** The cover `processPdfInWorkers` makes, without reading the other pages. */
+export async function pdfCoverInWorkers(bytes: Uint8Array): Promise<PdfCover> {
+	return inWorkers(bytes, true);
 }
