@@ -17,11 +17,19 @@ async function failure(response: Response) {
 /** One library's files in a bucket every library shares: each keeps its own under `folder`. */
 function r2Folder(client: AwsClient, endpoint: string, bucket: string, folder: string) {
 	const address = (path: string) => `${endpoint.replace(/\/$/u, "")}/${bucket}/${objectKey(folder, path)}`;
+	/**
+	 * Signs a request and sends it. The body goes to `fetch` beside the address, never in a `Request`: Next makes another
+	 * `Request` from one, which loses how long the body is, and R2 refuses a file of unknown length (411).
+	 */
+	const send = async (path: string, init?: RequestInit) => {
+		const { headers, url } = await client.sign(address(path), init);
+		return fetch(url, { ...init, headers });
+	};
 	/** A write, tried again when R2 fails for a moment. */
 	const write = (operation: string, path: string, init: RequestInit) =>
 		storageWrite(operation, async () => {
 			try {
-				const response = await client.fetch(address(path), init);
+				const response = await send(path, init);
 				return { error: response.ok ? null : await failure(response) };
 			} catch (error) {
 				return { error: { message: error instanceof Error ? error.message : String(error), originalError: error } };
@@ -30,7 +38,7 @@ function r2Folder(client: AwsClient, endpoint: string, bucket: string, folder: s
 	return {
 		/** The file's bytes, or null when R2 doesn't hold it. */
 		async get(operation: string, path: string) {
-			const response = await client.fetch(address(path));
+			const response = await send(path);
 			if (response.status === 404) {
 				// Read, not cancelled: Next keeps a copy of every response, and a cancelled one waits for its copy for ever.
 				await response.arrayBuffer();
@@ -76,8 +84,7 @@ async function held(operation: string, bytes: Promise<Uint8Array | null>) {
 /** A library's files, in its own folder of each R2 bucket the libraries share. */
 export function createFileStorage(configuration: StorageConfiguration): EvidenceFileStorage {
 	const { r2 } = configuration;
-	// Retries are `storageWrite`'s.
-	const client = new AwsClient({ accessKeyId: r2.accessKeyId, secretAccessKey: r2.secretAccessKey, service: "s3", region: "auto", retries: 0 });
+	const client = new AwsClient({ accessKeyId: r2.accessKeyId, secretAccessKey: r2.secretAccessKey, service: "s3", region: "auto" });
 	const published = r2Folder(client, r2.endpoint, r2.publicBucket, configuration.publicBucket);
 	const unpublished = r2Folder(client, r2.endpoint, r2.privateBucket, configuration.privateBucket);
 	const publicBase = `${r2.publicUrl.replace(/\/$/u, "")}/`;
