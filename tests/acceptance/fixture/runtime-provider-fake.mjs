@@ -10,16 +10,21 @@ const storageBytes = Buffer.from(
 	"Evidence Library publication acceptance PDF\n",
 );
 const depositions = new Map();
-// Files uploaded, by bucket and path, kept on the container's disk so a restart of this process keeps them;
-// anything else reads as the acceptance PDF.
+// Files uploaded, by bucket and path, kept on the container's disk so a restart of this process keeps them.
 const STORAGE_DIR = "/tmp/runtime-provider-fake-storage";
-mkdirSync(STORAGE_DIR, { recursive: true });
+const firstStart = mkdirSync(STORAGE_DIR, { recursive: true }) !== undefined;
 const storedFile = (objectPath) => join(STORAGE_DIR, encodeURIComponent(objectPath));
 const storedObjects = {
 	get: (objectPath) => (existsSync(storedFile(objectPath)) ? readFileSync(storedFile(objectPath)) : undefined),
 	set: (objectPath, bytes) => writeFileSync(storedFile(objectPath), bytes),
 	delete: (objectPath) => rmSync(storedFile(objectPath), { force: true }),
 };
+// What the records postgres/00-initialize.sh publishes point at. A cover there is the same bytes: nothing reads it as a picture.
+if (firstStart) {
+	for (const key of ["PUBPDF23", "PUBEXPA3", "PUBEXPB2", "PUBUIPDF"]) {
+		for (const extension of ["pdf", "png"]) storedObjects.set(`r2-public/el-public-amber/publication/${key}.${extension}`, storageBytes);
+	}
+}
 const adminUsers = { editor: "user_acceptance_admin", creator: "user_acceptance_creator", owner: "user_acceptance_owner" };
 function requiredEnvironment(name) {
 	const value = process.env[name];
@@ -438,7 +443,8 @@ async function handle(request, response) {
 			return response.end();
 		}
 		if (method === "GET") {
-			return text(response, 200, storedObjects.get(objectPath) ?? storageBytes, "application/pdf");
+			const held = storedObjects.get(objectPath);
+			return held ? text(response, 200, held, "application/pdf") : text(response, 404, "<Error><Code>NoSuchKey</Code></Error>", "application/xml");
 		}
 		if (method === "PUT" && stored[1]) {
 			if (url.searchParams.has("X-Amz-Signature") && request.headers["content-type"] !== "application/pdf") return json(response, 400, { error: "Send the PDF as the request's body" });

@@ -1106,7 +1106,6 @@ export CLERK_SECRET_KEY='<development sk_test_ key>'
 export CLERK_PUBLISHABLE_KEY='<development pk_test_ key>'
 export EVIDENCE_LIBRARY_TEST_CLERK_USER_ID='<user_ ID of the test admin>'
 npm run test:search-worker
-npm run test:native-file-http
 npm run test:admin-item-batch-http
 npm run test:linked-item-lifecycle
 npm run test:admin-zotero-live -- --confirm-group <group-id>

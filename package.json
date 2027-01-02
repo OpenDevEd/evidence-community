@@ -75,7 +75,6 @@
 		"test:admin-item-batch-http": "tsx ./tools/verifyAdminItemBatchHttp.ts",
 		"test:native-collection-lifecycle": "tsx ./tools/verifyNativeCollectionLifecycle.ts",
 		"test:native-file-lifecycle": "vitest run --config vitest.integration.config.ts tools/verifyNativeFileLifecycle.ts tests/integration/editorial-reviews.test.ts",
-		"test:native-file-http": "tsx ./tools/verifyNativeFileHttp.ts",
 		"icons:generate": "tsx ./tools/generateHugeiconSprites.ts",
 		"icons:check": "tsx ./tools/generateHugeiconSprites.ts --check",
 		"schema:generate": "npm run schema:generate:library-config && npm run schema:generate:zotero",

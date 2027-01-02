@@ -234,8 +234,8 @@
 			}
 		},
 		"storage": {
-			"privateBucket": "evidence-library-private",
-			"publicBucket": "evidence-library-public",
+			"privateBucket": "el-private-example",
+			"publicBucket": "el-public-example",
 			"maxPdfBytes": 104857600,
 			"r2": {
 				"endpoint": "https://storage.example.org",
