@@ -10,7 +10,7 @@ import { setTimeout as delay } from "node:timers/promises";
 
 import { openLibraryConfigProcess } from "../src/config/library-config/process";
 import { createPostgresDatabaseResource } from "../src/db/postgres";
-import { createFileStorage } from "../src/lib/admin/library-file-storage";
+import { createFileStorage } from "../src/lib/admin/r2-file-storage";
 import {
 	readPublicationWorkerInstance,
 	resolvePublicationWorkerInstancePath,

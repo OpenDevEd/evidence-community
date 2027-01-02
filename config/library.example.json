@@ -234,11 +234,17 @@
 			}
 		},
 		"storage": {
-			"url": "https://storage.example.org",
-			"serviceRoleKey": "example-storage-service-role-key",
 			"privateBucket": "evidence-library-private",
 			"publicBucket": "evidence-library-public",
-			"maxPdfBytes": 104857600
+			"maxPdfBytes": 104857600,
+			"r2": {
+				"endpoint": "https://storage.example.org",
+				"accessKeyId": "example-storage-key-id",
+				"secretAccessKey": "example-storage-secret-key",
+				"publicBucket": "shared-public",
+				"privateBucket": "shared-private",
+				"publicUrl": "https://files.example.org"
+			}
 		},
 		"zotero": {
 			"translationUrl": "https://bib.opendev.space"

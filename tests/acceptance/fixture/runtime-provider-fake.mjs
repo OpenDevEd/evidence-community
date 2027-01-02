@@ -1,7 +1,7 @@
 // fallow-ignore-file unused-file
 // Docker Compose starts this fixture directly; it is not imported by TypeScript.
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
 
@@ -18,6 +18,7 @@ const storedFile = (objectPath) => join(STORAGE_DIR, encodeURIComponent(objectPa
 const storedObjects = {
 	get: (objectPath) => (existsSync(storedFile(objectPath)) ? readFileSync(storedFile(objectPath)) : undefined),
 	set: (objectPath, bytes) => writeFileSync(storedFile(objectPath), bytes),
+	delete: (objectPath) => rmSync(storedFile(objectPath), { force: true }),
 };
 const adminUsers = { editor: "user_acceptance_admin", creator: "user_acceptance_creator", owner: "user_acceptance_owner" };
 function requiredEnvironment(name) {
@@ -426,34 +427,30 @@ async function handle(request, response) {
 		if (invitation) invitation.expiresAt = Date.now() - 1;
 		return json(response, invitation ? 200 : 404, {});
 	}
-	// Signed uploads as the admin's PDF upload makes them: the server signs a
-	// path, then the browser sends the file to it from another origin.
-	const signed = url.pathname.match(/^\/storage\/v1\/object\/upload\/sign\/(.+)$/u);
-	if (signed) {
+	// R2, and the public address of its shared bucket: an object's path is the same in both. The admin's browser sends
+	// a PDF here itself, from another origin, to an address the server signed.
+	const stored = url.pathname.match(/^\/(?:(r2-public|r2-private)\/)?(el-(?:public|private)-[a-z]+\/.+)$/u);
+	if (stored) {
 		const cors = { "Access-Control-Allow-Headers": "*", "Access-Control-Allow-Methods": "PUT", "Access-Control-Allow-Origin": "*" };
+		const objectPath = `${stored[1] ?? "r2-public"}/${stored[2]}`;
 		if (method === "OPTIONS") {
 			response.writeHead(204, cors);
 			return response.end();
 		}
-		if (method === "POST") return json(response, 200, { url: `/object/upload/sign/${signed[1]}?token=fixture` });
-		if (method === "PUT") {
-			if (request.headers["content-type"] !== "application/pdf") return json(response, 400, { error: "Send the PDF as the request's body" });
-			storedObjects.set(signed[1], await readBody(request));
-			response.writeHead(200, { ...cors, "Content-Type": "application/json" });
-			return response.end(JSON.stringify({ Key: signed[1] }));
-		}
-	}
-
-	if (url.pathname.startsWith("/storage/v1/object/")) {
-		const objectPath = url.pathname.slice("/storage/v1/object/".length).replace(/^(?:authenticated|public)\//u, "");
 		if (method === "GET") {
 			return text(response, 200, storedObjects.get(objectPath) ?? storageBytes, "application/pdf");
 		}
-		if (method === "POST" || method === "PUT") {
+		if (method === "PUT" && stored[1]) {
+			if (url.searchParams.has("X-Amz-Signature") && request.headers["content-type"] !== "application/pdf") return json(response, 400, { error: "Send the PDF as the request's body" });
 			storedObjects.set(objectPath, await readBody(request));
-			return json(response, 200, { Key: objectPath });
+			response.writeHead(200, cors);
+			return response.end();
 		}
-		if (method === "DELETE") return json(response, 200, []);
+		if (method === "DELETE" && stored[1]) {
+			storedObjects.delete(objectPath);
+			response.writeHead(204);
+			return response.end();
+		}
 	}
 
 	if (url.pathname === "/servlet/deposit" && method === "POST") {

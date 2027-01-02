@@ -521,7 +521,7 @@ async function uploadSignedPdf(signedUrl: string, pdf: Uint8Array) {
 	const response = await fetch(signedUrl, {
 		method: "PUT",
 		body: new Uint8Array(pdf),
-		headers: { "Content-Type": "application/pdf", "x-upsert": "true" },
+		headers: { "Content-Type": "application/pdf" },
 	});
 	assert(response.ok, `Signed PDF upload returned ${response.status}`);
 }

@@ -54,7 +54,6 @@ export default defineConfig({
             "tests/integration/source-issues.test.ts",
             "tests/integration/search-outbox-lock-order.test.ts",
             "tests/integration/reread-pdf-text.test.ts",
-            "tests/integration/copy-files-to-r2.test.ts",
             "tests/integration/files-in-r2-migration.test.ts",
 			"tests/integration/pdf-import.test.ts",
 			"tests/integration/pdf-import-read.test.ts",

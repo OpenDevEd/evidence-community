@@ -246,11 +246,17 @@
 			}
 		},
 		"storage": {
-			"url": "http://storage:5000",
-			"serviceRoleKey": "acceptance-storage-service-role-key",
-			"privateBucket": "amber-private",
-			"publicBucket": "amber-public",
-			"maxPdfBytes": 104857600
+			"privateBucket": "el-private-amber",
+			"publicBucket": "el-public-amber",
+			"maxPdfBytes": 104857600,
+			"r2": {
+				"endpoint": "http://storage:5000",
+				"accessKeyId": "acceptance-storage-key-id",
+				"secretAccessKey": "acceptance-storage-secret-key",
+				"publicBucket": "r2-public",
+				"privateBucket": "r2-private",
+				"publicUrl": "http://storage:5000"
+			}
 		},
 		"zotero": { "translationUrl": "http://runtime-provider-fake:4000" },
 		"publication": {

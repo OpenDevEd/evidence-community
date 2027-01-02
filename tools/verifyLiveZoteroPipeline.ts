@@ -165,7 +165,7 @@ async function verifyPipeline() {
 	parseLiveVerifierCommand(process.argv.slice(2));
 	const config = await loadLibraryConfig();
 	assertLoopbackServiceUrl("Database URL", config.services.database.url);
-	assertLoopbackServiceUrl("Storage URL", config.services.storage.url);
+	assertLoopbackServiceUrl("Storage URL", config.services.storage.r2.endpoint);
 	assertLoopbackServiceUrl("Search URL", searchConnection(config).host);
 
 	const databaseResource = createPostgresDatabaseResource(

@@ -6,16 +6,18 @@ import {
 	itemIdentity,
 	outbox,
 } from "@opendeved/evidence-library-core";
-import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { and, eq, inArray, or, sql } from "drizzle-orm";
 import { PDFDocument, StandardFonts } from "pdf-lib";
 
+import { loadLibraryConfig } from "../src/config/library-config/source";
 import { createPostgresDatabaseResource } from "../src/db/postgres";
 import { itemFilePublication } from "../src/db/schema/source";
 import { adminItemListProjection } from "../src/db/schema/tables/adminItemListProjection";
 import { item } from "../src/db/schema/tables/item";
 import { itemToCollection } from "../src/db/schema/tables/itemToCollection";
 import { itemToTag } from "../src/db/schema/tables/itemToTag";
+import { EvidenceFileStorageError } from "../src/lib/admin/file-storage";
+import { createFileStorage } from "../src/lib/admin/r2-file-storage";
 import {
 	createAdminTestSession,
 	type AdminTestSession,
@@ -24,25 +26,12 @@ import {
 
 const baseUrl = process.env.EVIDENCE_LIBRARY_TEST_URL;
 const databaseUrl = process.env.DATABASE_URL_POST;
-const storageUrl = process.env.SUPABASE_TEST_URL;
-const publishableKey = process.env.SUPABASE_TEST_PUBLISHABLE_KEY;
-const serviceRoleKey = process.env.SUPABASE_TEST_SERVICE_ROLE_KEY;
 const injectedFailure = process.env.NATIVE_FILE_HTTP_INJECT_FAILURE;
-const privateBucket =
-	process.env.SUPABASE_TEST_PRIVATE_BUCKET ?? "evidence-library-private";
-const publicBucket =
-	process.env.SUPABASE_TEST_PUBLIC_BUCKET ?? "evidence-library-public";
 let adminSession: AdminTestSession;
 
-if (
-	!baseUrl ||
-	!databaseUrl ||
-	!storageUrl ||
-	!publishableKey ||
-	!serviceRoleKey
-) {
+if (!baseUrl || !databaseUrl) {
 	throw new Error(
-		"DATABASE_URL_POST, EVIDENCE_LIBRARY_TEST_URL, SUPABASE_TEST_URL, SUPABASE_TEST_PUBLISHABLE_KEY, and SUPABASE_TEST_SERVICE_ROLE_KEY are required",
+		"DATABASE_URL_POST, EVIDENCE_LIBRARY_TEST_URL, and LIBRARY_CONFIG_PATH are required",
 	);
 }
 
@@ -56,16 +45,6 @@ assert(
 		injectedFailure === "after-publish",
 	"NATIVE_FILE_HTTP_INJECT_FAILURE must be after-upload or after-publish",
 );
-
-function publicObjectPath(publicUrl: string) {
-	const prefix = `/storage/v1/object/public/${publicBucket}/`;
-	const pathname = new URL(publicUrl).pathname;
-	assert(
-		pathname.startsWith(prefix),
-		`Published file URL did not use the expected bucket: ${publicUrl}`,
-	);
-	return decodeURIComponent(pathname.slice(prefix.length));
-}
 
 async function jsonRequest(
 	path: string,
@@ -213,61 +192,36 @@ async function uploadSignedPdf(
 	upload: { signedUrl: string },
 	pdf: Uint8Array<ArrayBuffer>,
 ) {
-	const response = await fetch(upload.signedUrl, { method: "PUT", body: pdf, headers: { "Content-Type": "application/pdf", "x-upsert": "true" } });
+	const response = await fetch(upload.signedUrl, { method: "PUT", body: pdf, headers: { "Content-Type": "application/pdf" } });
 	assert(response.ok, `Signed upload returned HTTP ${response.status}`);
 }
 
 async function removeAndVerifyObjects(
-	storage: SupabaseClient,
-	bucket: string,
+	remove: (paths: string[]) => Promise<void>,
+	download: (path: string) => Promise<Uint8Array>,
 	paths: Set<string>,
 ) {
-	if (paths.size === 0) return;
-	const objectPaths = [...paths];
-	let lastError: unknown = null;
-	for (let attempt = 0; attempt < 3; attempt += 1) {
-		try {
-			const { error: removalError } = await storage.storage
-				.from(bucket)
-				.remove(objectPaths);
-			if (removalError) throw removalError;
-			for (const path of objectPaths) {
-				const segments = path.split("/");
-				const filename = segments.pop()!;
-				const directory = segments.join("/");
-				const { data: remaining, error } = await storage.storage
-					.from(bucket)
-					.list(directory, { limit: 100, search: filename });
-				if (error) throw error;
-				assert(
-					!remaining.some(({ name }) => name === filename),
-					`Verification object survived cleanup: ${bucket}/${path}`,
-				);
-			}
-			return;
-		} catch (error) {
-			lastError = error;
-			if (attempt < 2) {
-				await new Promise((resolve) =>
-					setTimeout(resolve, 50 * 2 ** attempt),
-				);
-			}
-		}
+	await remove([...paths]);
+	for (const path of paths) {
+		const missing = await download(path).then(
+			() => false,
+			(error) => error instanceof EvidenceFileStorageError && error.missing,
+		);
+		assert(missing, `Verification object survived cleanup: ${path}`);
 	}
-	throw lastError;
 }
 
 async function verify() {
 	adminSession = await createAdminTestSession(baseUrl!);
 	const database = createPostgresDatabaseResource(databaseUrl!);
 	const db = database.database;
-	const storageAdmin = createClient(storageUrl!, serviceRoleKey!, {
-		auth: {
-			autoRefreshToken: false,
-			detectSessionInUrl: false,
-			persistSession: false,
-		},
-	});
+	// The configuration the library under test runs with.
+	const storage = createFileStorage((await loadLibraryConfig()).services.storage);
+	const publicObjectPath = (publicUrl: string) => {
+		const path = storage.publicPath(publicUrl);
+		assert(path, `Published file URL is not in the library's storage: ${publicUrl}`);
+		return path;
+	};
 	const itemKeys: string[] = [];
 	const privateObjectPaths = new Set<string>();
 	const publicObjectPaths = new Set<string>();
@@ -338,13 +292,6 @@ async function verify() {
 			201,
 		);
 		privateObjectPaths.add(staged.upload.path);
-		const storage = createClient(storageUrl!, publishableKey!, {
-			auth: {
-				autoRefreshToken: false,
-				detectSessionInUrl: false,
-				persistSession: false,
-			},
-		});
 		await uploadSignedPdf(staged.upload, pdf);
 		if (injectedFailure === "after-upload") {
 			throw new Error("Injected failure after signed upload");
@@ -572,13 +519,13 @@ async function verify() {
 
 				await Promise.all([
 					removeAndVerifyObjects(
-						storageAdmin,
-						privateBucket,
+						storage.removePrivate,
+						storage.downloadPrivate,
 						privateObjectPaths,
 					),
 					removeAndVerifyObjects(
-						storageAdmin,
-						publicBucket,
+						storage.removePublic,
+						storage.downloadPublic,
 						publicObjectPaths,
 					),
 				]);

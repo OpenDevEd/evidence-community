@@ -127,7 +127,7 @@ Library databases and deployments are not migrated or modified.
 ## Native PDF files
 
 - PDF state is independent from attachment metadata. `itemFileDraft` points to
-  a private Supabase object and may exist before either its attachment or
+  a private storage object and may exist before either its attachment or
   parent metadata is published.
 - `POST /api/admin/items/{attachmentKey}/file` creates or resumes a signed
   private upload. `POST .../file/complete` verifies the declared size and
@@ -143,7 +143,7 @@ Library databases and deployments are not migrated or modified.
   leaving attachment metadata published. Attachment metadata cannot be
   tombstoned while a file publication still exists; unpublish the file first.
 - The public PDF URL is system-managed while `itemFilePublication` exists.
-  Later metadata publications preserve it. Supabase service credentials and
+  Later metadata publications preserve it. Storage credentials and
   bucket names remain in the server-only runtime configuration; clients only
   receive a short-lived signed upload URL.
 

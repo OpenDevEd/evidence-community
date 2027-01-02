@@ -111,12 +111,12 @@ INSERT INTO "itemFilePublication" (
 ) VALUES (
 	'PUBPDF23', 'native', 'PUBACC23', 1, 1,
 	'private/PUBPDF23.pdf', 'private/PUBPDF23.png', 'publication/PUBPDF23.pdf',
-	'http://storage:5000/storage/v1/object/public/amber-public/publication/PUBPDF23.pdf',
+	'http://storage:5000/el-public-amber/publication/PUBPDF23.pdf',
 	'amber-doi-acceptance.pdf', 'application/pdf', 44,
 	'5acda82c9654a06119402abf4060adb668e51d1da2115087c18a17bb421cad8f',
 	'3d5de4870b943f573e6f4401a5d91938',
 	'publication/PUBPDF23.png',
-	'http://storage:5000/storage/v1/object/public/amber-public/publication/PUBPDF23.png',
+	'http://storage:5000/el-public-amber/publication/PUBPDF23.png',
 	100, 140, 1, '[]'::jsonb, now()
 );
 
@@ -157,23 +157,23 @@ INSERT INTO "itemFilePublication" (
 	(
 		'PUBEXPA3', 'native', 'PUBEXT23', 1, 1,
 		'private/PUBEXPA3.pdf', 'private/PUBEXPA3.png', 'publication/PUBEXPA3.pdf',
-		'http://storage:5000/storage/v1/object/public/amber-public/publication/PUBEXPA3.pdf',
+		'http://storage:5000/el-public-amber/publication/PUBEXPA3.pdf',
 		'amber-external-doi-a.pdf', 'application/pdf', 44,
 		'5acda82c9654a06119402abf4060adb668e51d1da2115087c18a17bb421cad8f',
 		'3d5de4870b943f573e6f4401a5d91938',
 		'publication/PUBEXPA3.png',
-		'http://storage:5000/storage/v1/object/public/amber-public/publication/PUBEXPA3.png',
+		'http://storage:5000/el-public-amber/publication/PUBEXPA3.png',
 		100, 140, 1, '[]'::jsonb, now()
 	),
 	(
 		'PUBEXPB2', 'native', 'PUBEXT23', 1, 1,
 		'private/PUBEXPB2.pdf', 'private/PUBEXPB2.png', 'publication/PUBEXPB2.pdf',
-		'http://storage:5000/storage/v1/object/public/amber-public/publication/PUBEXPB2.pdf',
+		'http://storage:5000/el-public-amber/publication/PUBEXPB2.pdf',
 		'amber-external-doi-b.pdf', 'application/pdf', 44,
 		'5acda82c9654a06119402abf4060adb668e51d1da2115087c18a17bb421cad8f',
 		'3d5de4870b943f573e6f4401a5d91938',
 		'publication/PUBEXPB2.png',
-		'http://storage:5000/storage/v1/object/public/amber-public/publication/PUBEXPB2.png',
+		'http://storage:5000/el-public-amber/publication/PUBEXPB2.png',
 		100, 140, 1, '[]'::jsonb, now()
 	);
 
@@ -212,12 +212,12 @@ INSERT INTO "itemFilePublication" (
 ) VALUES (
 	'PUBUIPDF', 'native', 'PUBUIA23', 1, 1,
 	'private/PUBUIPDF.pdf', 'private/PUBUIPDF.png', 'publication/PUBUIPDF.pdf',
-	'http://storage:5000/storage/v1/object/public/amber-public/publication/PUBUIPDF.pdf',
+	'http://storage:5000/el-public-amber/publication/PUBUIPDF.pdf',
 	'amber-doi-admin-interface.pdf', 'application/pdf', 44,
 	'5acda82c9654a06119402abf4060adb668e51d1da2115087c18a17bb421cad8f',
 	'3d5de4870b943f573e6f4401a5d91938',
 	'publication/PUBUIPDF.png',
-	'http://storage:5000/storage/v1/object/public/amber-public/publication/PUBUIPDF.png',
+	'http://storage:5000/el-public-amber/publication/PUBUIPDF.png',
 	100, 140, 1, '[]'::jsonb, now()
 );
 SQL

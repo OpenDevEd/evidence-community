@@ -1,7 +1,7 @@
 // Reads again a library's published PDFs whose saved text is nearly empty, so a reader fix reaches PDFs published
 // before it. Run once in the library's source-sync container: npm run pdf:reread-text
 import { openLibraryDatabaseProcess } from "../src/config/library-config/process";
-import { createFileStorage } from "../src/lib/admin/library-file-storage";
+import { createFileStorage } from "../src/lib/admin/r2-file-storage";
 import { rereadNearlyEmptyPdfText } from "../src/lib/admin/reread-pdf-text";
 
 async function main() {

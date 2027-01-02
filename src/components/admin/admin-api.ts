@@ -763,8 +763,7 @@ export async function uploadAdminPdf(signedUrl: string, file: File) {
 	const response = await fetch(signedUrl, {
 		method: "PUT",
 		body: file,
-		// Supabase replaces a file already at the address only when told to; R2 always does.
-		headers: { "Content-Type": "application/pdf", "x-upsert": "true" },
+		headers: { "Content-Type": "application/pdf" },
 	});
 	if (!response.ok) {
 		throw new AdminApiError(

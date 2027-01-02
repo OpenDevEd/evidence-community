@@ -1,15 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { createFileStorage } from "@/lib/admin/library-file-storage";
+import { createFileStorage } from "@/lib/admin/r2-file-storage";
 import { ObjectStorageFake } from "../helpers/object-storage";
 
 const PDF = "sources/openalex/W1:pdf/a b/document.pdf";
-const fake = { current: new ObjectStorageFake({ r2: "r2.example.org", supabase: "supabase.example.org" }) };
+const fake = { current: new ObjectStorageFake("r2.example.org") };
 
 const storage = () =>
 	createFileStorage({
-		url: "https://supabase.example.org",
-		serviceRoleKey: "service-role-key",
 		privateBucket: "el-private-1a",
 		publicBucket: "el-public-1a",
 		maxPdfBytes: 1_024,
@@ -19,44 +17,71 @@ const storage = () =>
 const read = async (bytes: Promise<Uint8Array>) => new TextDecoder().decode(await bytes);
 
 beforeEach(() => {
-	fake.current = new ObjectStorageFake({ r2: "r2.example.org", supabase: "supabase.example.org" });
+	fake.current = new ObjectStorageFake("r2.example.org");
 	vi.stubGlobal("fetch", fake.current.fetch);
 });
 afterEach(() => vi.unstubAllGlobals());
 
-describe("a library's files in R2, with their old copies still in Supabase", () => {
-	it("reads and writes R2 alone, in the library's own folder, and says when a file is missing there", async () => {
-		fake.current.put("supabase", `el-public-1a/${PDF}`, "the old copy");
+describe("a library's files in R2", () => {
+	it("reads and writes the library's own folders, and says when a file is missing there", async () => {
 		await expect(storage().downloadPublic(PDF)).rejects.toMatchObject({ missing: true });
 		await storage().uploadPublic(PDF, new TextEncoder().encode("published"), "application/pdf");
 		await storage().uploadPrivate("withdrawn/a.pdf", new TextEncoder().encode("withdrawn"), "application/pdf");
-		expect([...fake.current.r2.keys()]).toEqual([`files/el-public-1a/${PDF}`, "private/el-private-1a/withdrawn/a.pdf"]);
-		expect([...fake.current.supabase.keys()]).toEqual([`el-public-1a/${PDF}`]);
+		expect([...fake.current.files.keys()]).toEqual([`files/el-public-1a/${PDF}`, "private/el-private-1a/withdrawn/a.pdf"]);
 		expect(await read(storage().downloadPublic(PDF))).toBe("published");
 		expect(await read(storage().downloadPrivate("withdrawn/a.pdf"))).toBe("withdrawn");
-		expect(fake.current.supabaseDownloads).toBe(0);
 	});
 
-	it("takes a removed file out of both", async () => {
-		fake.current.put("supabase", `el-public-1a/${PDF}`, "withdrawn");
-		fake.current.put("r2", `files/el-public-1a/${PDF}`, "withdrawn");
+	it("removes only the files it is told to", async () => {
+		for (const file of [`files/el-public-1a/${PDF}`, "files/el-public-1a/kept.pdf", `files/el-public-2b/${PDF}`]) fake.current.put(file, "a file");
 		await storage().removePublic([PDF]);
-		expect(fake.current.r2.size + fake.current.supabase.size).toBe(0);
+		expect([...fake.current.files.keys()]).toEqual(["files/el-public-1a/kept.pdf", `files/el-public-2b/${PDF}`]);
 	});
 
-	it("still takes a file out of R2 when Supabase fails, and says the removal failed", async () => {
-		fake.current.put("r2", `files/el-public-1a/${PDF}`, "withdrawn");
-		const answer = fake.current.fetch;
-		vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => (new Request(input, init).url.includes("supabase") ? Promise.resolve(Response.json({ message: "refused" }, { status: 403 })) : answer(input, init)));
-		await expect(storage().removePublic([PDF])).rejects.toThrow(/403/u);
-		expect(fake.current.r2.size).toBe(0);
-	});
-
-	it("knows its own files by either address, and refuses a path out of the library's folder", async () => {
+	it("knows its own files by their address, and refuses a path out of the library's folder", async () => {
 		const files = storage();
 		expect(files.publicPath(files.publicUrl(PDF))).toBe(PDF);
-		expect(files.publicPath(`https://supabase.example.org/storage/v1/object/public/el-public-1a/${encodeURI(PDF)}`)).toBe(PDF);
 		expect(files.publicPath("https://files.example.org/el-public-2b/other.pdf")).toBeNull();
 		await expect(files.downloadPublic("../el-public-2b/other.pdf")).rejects.toThrow();
+	});
+});
+
+describe("a write R2 doesn't take", () => {
+	// The wait before another try, passed over.
+	beforeEach(() => vi.stubGlobal("setTimeout", (run: () => void) => setImmediate(run)));
+
+	const upload = () => storage().uploadPublic("a.pdf", new Uint8Array([1]), "application/pdf");
+
+	function answers(...statuses: number[]) {
+		const fetch = vi.fn(async () => {
+			const status = statuses.shift() ?? 200;
+			return status === 200 ? new Response(null) : new Response("<Error><Code>InternalError</Code></Error>", { status });
+		});
+		vi.stubGlobal("fetch", fetch);
+		return fetch;
+	}
+
+	it("is tried again when R2 fails for a moment", async () => {
+		const fetch = answers(502, 429);
+		await expect(upload()).resolves.toBeUndefined();
+		expect(fetch).toHaveBeenCalledTimes(3);
+	});
+
+	it("fails at once on a refusal, and says what R2 answered", async () => {
+		const fetch = answers(400);
+		await expect(upload()).rejects.toThrow(/HTTP 400: InternalError/u);
+		expect(fetch).toHaveBeenCalledTimes(1);
+	});
+
+	it("says why it got no response", async () => {
+		const reset = Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" });
+		vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("fetch failed", { cause: reset }); }));
+		await expect(upload()).rejects.toThrow(/no response: .*fetch failed <- read ECONNRESET \[ECONNRESET\]/u);
+	});
+
+	it("is given up after three tries", async () => {
+		const fetch = answers(503, 503, 503, 503);
+		await expect(upload()).rejects.toThrow(/HTTP 503/u);
+		expect(fetch).toHaveBeenCalledTimes(3);
 	});
 });

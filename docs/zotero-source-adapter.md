@@ -112,7 +112,7 @@ reintroduce memberships into an already-trashed collection subtree.
 
 ## Attachments
 
-The runtime injects the shared PDF and Supabase storage pipeline into the
+The runtime injects the shared PDF and storage pipeline into the
 adapter. A Zotero attachment is published only when it is a PDF, uses Zotero's
 `imported_file` or `imported_url` mode, has a parent item, and carries one of the
 configured publication tags. Untagged attachments retain their metadata but
@@ -127,7 +127,7 @@ Published PDFs are downloaded with total and inactivity timeouts and the
 configured byte limit, verified against Zotero's MD5, parsed for bounded full
 text, and rendered to a cover image. The PDF and cover use content-addressed
 paths under the source connection and are uploaded to the configured public
-Supabase bucket. `itemFilePublication` records the immutable object paths,
+storage. `itemFilePublication` records the immutable object paths,
 hash, dimensions, page count, and parent relationship.
 
 Uploads are staged in `sourceFileCleanup` before storage writes. The ingestion
@@ -142,7 +142,7 @@ download or upload.
 ## Dedicated live verification
 
 The live verifier is intentionally limited to the Openscholar Zotero
-playground and loopback PostgreSQL, Supabase, and Meilisearch services. It
+playground and loopback PostgreSQL, storage, and Meilisearch services. It
 reconciles the deterministic fixture, runs the real source adapter, drains the
 local outbox using its normal claim protocol, and verifies source identities,
 read-only draft separation, publication-tag behavior, stored PDF and cover,

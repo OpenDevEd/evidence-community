@@ -4,7 +4,6 @@ import { LARGEST_PDF_BYTES, type LibraryServerConfig } from "@/config/library-co
 import { EvidenceFileStorageError, storageWrite, type EvidenceFileStorage } from "./file-storage";
 
 type StorageConfiguration = LibraryServerConfig["services"]["storage"];
-type R2Configuration = NonNullable<StorageConfiguration["r2"]>;
 
 /** How long an editor's browser has to start sending a file. */
 const UPLOAD_SECONDS = 2 * 60 * 60;
@@ -51,26 +50,6 @@ function r2Folder(client: AwsClient, endpoint: string, bucket: string, folder: s
 		},
 		put: (operation: string, path: string, data: Uint8Array, contentType: string, cacheSeconds: number) =>
 			write(operation, path, { method: "PUT", body: new Uint8Array(data), headers: { "Content-Type": contentType, "Cache-Control": `max-age=${cacheSeconds}` } }),
-		/** Every file in the folder by its path, each with the MD5 R2 keeps of it. */
-		async list(operation: string) {
-			const files = new Map<string, string>();
-			for (let after: string | undefined, more = true; more; ) {
-				const query = new URLSearchParams({ "list-type": "2", "encoding-type": "url", prefix: `${folder}/`, ...(after ? { "continuation-token": after } : {}) });
-				const response = await client.fetch(`${endpoint.replace(/\/$/u, "")}/${bucket}?${query}`);
-				if (!response.ok) {
-					const { message, status } = await failure(response);
-					throw new EvidenceFileStorageError(operation, `HTTP ${status}: ${message}`);
-				}
-				const answer = await response.text();
-				for (const file of answer.split("<Contents>").slice(1)) {
-					const [, key] = /<Key>([^<]+)<\/Key>/u.exec(file)!;
-					files.set(decodeURIComponent(key!.replaceAll("+", " ")).slice(folder.length + 1), /<ETag>(?:&quot;|")([0-9a-f]{32})/u.exec(file)?.[1] ?? "");
-				}
-				after = /<NextContinuationToken>([^<]+)</u.exec(answer)?.[1];
-				more = after !== undefined;
-			}
-			return files;
-		},
 		async remove(operation: string, paths: readonly string[]) {
 			await Promise.all(paths.map((path) => write(operation, path, { method: "DELETE" })));
 		},
@@ -87,26 +66,6 @@ function objectKey(folder: string, path: string) {
 	return [folder, ...segments].map(encodeURIComponent).join("/");
 }
 
-/** A library's two folders in R2. */
-export function r2Folders(r2: R2Configuration, configuration: Pick<StorageConfiguration, "privateBucket" | "publicBucket">) {
-	// Retries are `storageWrite`'s.
-	const client = new AwsClient({ accessKeyId: r2.accessKeyId, secretAccessKey: r2.secretAccessKey, service: "s3", region: "auto", retries: 0 });
-	return {
-		published: r2Folder(client, r2.endpoint, r2.publicBucket, configuration.publicBucket),
-		unpublished: r2Folder(client, r2.endpoint, r2.privateBucket, configuration.privateBucket),
-	};
-}
-
-/**
- * Takes files out of Supabase, and only then out of R2, even when Supabase fails. In that order a file the copy tool
- * puts in R2 meanwhile never outlives the removal: the tool keeps a copy only while Supabase still holds the file.
- */
-async function removeFromBoth(fromSupabase: Promise<void>, fromR2: () => Promise<void>) {
-	const [removed] = await Promise.allSettled([fromSupabase]);
-	await fromR2();
-	if (removed.status === "rejected") throw removed.reason;
-}
-
 /** A file R2 must hold: without it, the library has no such file. */
 async function held(operation: string, bytes: Promise<Uint8Array | null>) {
 	const file = await bytes;
@@ -114,12 +73,13 @@ async function held(operation: string, bytes: Promise<Uint8Array | null>) {
 	return file;
 }
 
-/**
- * A library's files in R2, where they are read and written. Supabase still has the copies from before the move, until
- * they are deleted there, so a removal leaves both, and a file is known by its old address too.
- */
-export function createR2FileStorage(r2: R2Configuration, configuration: Pick<StorageConfiguration, "privateBucket" | "publicBucket">, supabase: EvidenceFileStorage): EvidenceFileStorage {
-	const { published, unpublished } = r2Folders(r2, configuration);
+/** A library's files, in its own folder of each R2 bucket the libraries share. */
+export function createFileStorage(configuration: StorageConfiguration): EvidenceFileStorage {
+	const { r2 } = configuration;
+	// Retries are `storageWrite`'s.
+	const client = new AwsClient({ accessKeyId: r2.accessKeyId, secretAccessKey: r2.secretAccessKey, service: "s3", region: "auto", retries: 0 });
+	const published = r2Folder(client, r2.endpoint, r2.publicBucket, configuration.publicBucket);
+	const unpublished = r2Folder(client, r2.endpoint, r2.privateBucket, configuration.privateBucket);
 	const publicBase = `${r2.publicUrl.replace(/\/$/u, "")}/`;
 
 	return {
@@ -133,9 +93,9 @@ export function createR2FileStorage(r2: R2Configuration, configuration: Pick<Sto
 		publicUrl: (path) => `${publicBase}${objectKey(configuration.publicBucket, path)}`,
 		publicPath(url) {
 			const folder = `${publicBase}${encodeURIComponent(configuration.publicBucket)}/`;
-			return url.startsWith(folder) ? decodeURIComponent(url.slice(folder.length)) : supabase.publicPath(url);
+			return url.startsWith(folder) ? decodeURIComponent(url.slice(folder.length)) : null;
 		},
-		removePrivate: (paths) => removeFromBoth(supabase.removePrivate(paths), () => unpublished.remove("private removal", paths)),
-		removePublic: (paths) => removeFromBoth(supabase.removePublic(paths), () => published.remove("public removal", paths)),
+		removePrivate: (paths) => unpublished.remove("private removal", paths),
+		removePublic: (paths) => published.remove("public removal", paths),
 	};
 }

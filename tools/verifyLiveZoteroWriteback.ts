@@ -21,7 +21,7 @@ import { itemFilePublication, sourceSnapshot } from "../src/db/schema/source";
 import { item } from "../src/db/schema/tables/item";
 import { itemToCollection } from "../src/db/schema/tables/itemToCollection";
 import { itemToTag } from "../src/db/schema/tables/itemToTag";
-import { createFileStorage } from "../src/lib/admin/library-file-storage";
+import { createFileStorage } from "../src/lib/admin/r2-file-storage";
 import {
 	completeNativePdfUpload,
 	publishNativePdf,
@@ -330,7 +330,7 @@ async function verifyLiveWriteback() {
 	parseLiveVerifierCommand(process.argv.slice(2));
 	const config = await loadLibraryConfig();
 	assertLoopbackServiceUrl("Database URL", config.services.database.url);
-	assertLoopbackServiceUrl("Storage URL", config.services.storage.url);
+	assertLoopbackServiceUrl("Storage URL", config.services.storage.r2.endpoint);
 	const search = config.services.search;
 	assertLoopbackServiceUrl("Search URL", search[search.engine]!.host);
 
@@ -494,7 +494,7 @@ async function verifyLiveWriteback() {
 				publishedResponse.headers
 					.get("content-type")
 					?.includes(PDF_CONTENT_TYPE),
-			"The published PDF is not retrievable from local Supabase storage",
+			"The published PDF is not retrievable from local storage",
 		);
 
 		const remoteOnlyTag = `remote-only-${marker}`;
