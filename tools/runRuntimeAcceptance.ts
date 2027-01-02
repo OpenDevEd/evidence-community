@@ -38,6 +38,7 @@ import {
 import { getOrderedRuntimeLocales } from "../src/i18n/runtime";
 import { localesNames } from "../src/i18n/routing";
 import { PgDialect } from "drizzle-orm/pg-core";
+import { PDFDocument } from "pdf-lib";
 
 const subscriptionToken = randomBytes(32).toString("hex");
 const digestEditionId = "018e4a68-274a-487a-a7ce-dbb7f930f271";
@@ -2913,6 +2914,46 @@ async function verifyPublicationLifecycle(profile: Profile) {
 	);
 }
 
+/** An editor's PDF, from upload to a reader's download and out of view again. */
+async function verifyPdfPublishing(profile: Profile) {
+	const session = await createAdminTestSession(
+		`http://127.0.0.1:${profile.port}`,
+		acceptanceAdminSessionTarget(profile),
+	);
+	const post = <T>(pathname: string, body?: unknown) =>
+		adminPublicationRequest<T>(profile, session, pathname, {
+			method: "POST",
+			...(body ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}),
+		});
+	const create = async (fields: Record<string, string>) =>
+		(await post<{ draft: { itemKey: string } }>("/api/admin/items/drafts", { collections: [], tags: [], ...fields })).draft.itemKey;
+	const record = await create({ itemType: "report", title: "A report published with its PDF" });
+	const attachment = await create({ itemType: "attachment", title: "report.pdf", parentItem: record });
+	const document = await PDFDocument.create();
+	document.addPage();
+	const pdf = Buffer.from(await document.save());
+
+	const staged = await post<{ fileDraft: { uploadRevision: number }; upload: { signedUrl: string } }>(
+		`/api/admin/items/${attachment}/file`,
+		{ expectedSha256: createHash("sha256").update(pdf).digest("hex"), expectedSizeBytes: pdf.byteLength, filename: "report.pdf" },
+	);
+	// The signed address names the storage service as the containers reach it.
+	const { pathname, search } = new URL(staged.upload.signedUrl);
+	const uploaded = await fetch(`http://127.0.0.1:${runtimeProviderFakePort}${pathname}${search}`, { method: "PUT", body: pdf, headers: { "Content-Type": "application/pdf" } });
+	assert.equal(uploaded.status, 200);
+	await post(`/api/admin/items/${attachment}/file/complete`, { expectedUploadRevision: staged.fileDraft.uploadRevision });
+	const { review } = await post<{ review: { id: string; revision: number } }>(`/api/admin/items/${record}/review`);
+	await post(`/api/admin/reviews/${review.id}`, { action: "approve", expectedRevision: review.revision });
+
+	const download = () => fetch(`http://127.0.0.1:${profile.port}/api/item/${record}/download/${attachment}`);
+	const published = await download();
+	assert.equal(published.status, 200);
+	assert.equal(Buffer.from(await published.arrayBuffer()).subarray(0, 5).toString(), "%PDF-");
+	await post(`/api/admin/items/${record}/unpublish`);
+	assert.equal((await download()).status, 404);
+	console.log("An uploaded PDF was published, downloaded and taken out of view again.");
+}
+
 async function verifyZenodoReuseExternalLifecycle(profile: Profile) {
 	const itemKey = "PUBEXT23";
 	const removedFileKey = "PUBEXPA3";
@@ -3352,6 +3393,7 @@ async function runAcceptanceBehavior(
 	await verifyLiveConfigLifecycle(amber);
 	await verifyPublicationLifecycle(amber);
 	await verifyZenodoReuseExternalLifecycle(amber);
+	await verifyPdfPublishing(amber);
 	if (!smoke) await verifyPublicationAdminInterface(amber);
 	await verifyOpenScholarReadApi(amber);
 	await verifyOwnerLegalText(amber);
