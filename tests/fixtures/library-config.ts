@@ -61,11 +61,17 @@ export const minimalLibraryConfig = {
 			},
 		},
 		storage: {
-			url: "http://storage:5000",
-			serviceRoleKey: "storage-service-role-key",
-			privateBucket: "minimal-private",
-			publicBucket: "minimal-public",
+			privateBucket: "el-private-minimal",
+			publicBucket: "el-public-minimal",
 			maxPdfBytes: 104_857_600,
+			r2: {
+				endpoint: "http://storage:5000",
+				accessKeyId: "storage-key-id",
+				secretAccessKey: "storage-secret-key",
+				publicBucket: "shared-public",
+				privateBucket: "shared-private",
+				publicUrl: "http://files:5000",
+			},
 		},
 	},
 } satisfies LibraryConfigInput;
@@ -333,11 +339,20 @@ export const maximalLibraryConfig = {
 			},
 		},
 		storage: {
-			url: "https://storage.example.org",
+			// As a configuration saved while files were in Supabase has them.
+			url: "https://old-storage.example.org",
 			serviceRoleKey: "maximal-storage-service-role-key",
-			privateBucket: "maximal-private",
-			publicBucket: "maximal-public",
+			privateBucket: "el-private-maximal",
+			publicBucket: "el-public-maximal",
 			maxPdfBytes: 104_857_600,
+			r2: {
+				endpoint: "https://storage.example.org",
+				accessKeyId: "maximal-storage-key-id",
+				secretAccessKey: "maximal-storage-secret-key",
+				publicBucket: "maximal-shared-public",
+				privateBucket: "maximal-shared-private",
+				publicUrl: "https://files.example.org",
+			},
 		},
 		zotero: {
 			translationUrl: "http://translation-server:1969",

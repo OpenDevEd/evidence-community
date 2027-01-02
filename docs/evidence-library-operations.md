@@ -121,27 +121,15 @@ for every library.
 
 Every library shares two R2 buckets, `evidence-community-files`, read at
 `https://files.openscholar.ai`, and `evidence-community-private`. Each library's
-files are in a folder named after its own Supabase bucket (`el-public-…` and
-`el-private-…`). Openscholar keeps uploaded logos and pictures beside them, in
-`openscholar/`.
+files are in folders of its own there, which `services.storage.publicBucket`
+(`el-public-…`) and `privateBucket` (`el-private-…`) name. Openscholar keeps
+uploaded logos and pictures beside them, in `openscholar/`.
 
-Files moved there from Supabase Storage in January 2027, and migration 0122
-pointed the addresses saved before at R2. Supabase still holds the copies from
-before the move, until they are deleted there. Nothing reads them. A file taken
-down is removed from both, because an old address goes on working while its copy
-is there.
-
-Don't take `r2` out of a library's configuration: files added since the move are
-in R2 alone.
-
-`npm run files:copy-to-r2 -- --from-supabase`, in a library's `source-sync`
-container, copies whatever R2 doesn't hold yet and says how many files were
-there already. It can run beside readers and editors, and again after an
-interruption. For a large library, run it in a container of its own, from the
-same image and configuration: communities' background work shares a small CPU
-and memory limit. Once Supabase's copies are deleted, this command, the Supabase
-half of `src/lib/admin/r2-file-storage.ts` and the Supabase settings in
-`services.storage` go too.
+Files were in Supabase Storage until January 2027. Migration 0122 points the
+addresses a library saved before then at R2, but copies no files: for a library
+still on an older release, copy them to its R2 folders before updating it.
+Configurations saved then also have `services.storage.url` and
+`serviceRoleKey`, which nothing reads.
 
 ## Check visitors during a flood
 
@@ -1118,7 +1106,6 @@ export CLERK_SECRET_KEY='<development sk_test_ key>'
 export CLERK_PUBLISHABLE_KEY='<development pk_test_ key>'
 export EVIDENCE_LIBRARY_TEST_CLERK_USER_ID='<user_ ID of the test admin>'
 npm run test:search-worker
-npm run test:native-file-http
 npm run test:admin-item-batch-http
 npm run test:linked-item-lifecycle
 npm run test:admin-zotero-live -- --confirm-group <group-id>

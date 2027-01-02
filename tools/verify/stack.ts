@@ -131,7 +131,7 @@ function writeConfig(paths: Paths, stack: Stack) {
 	Object.assign(config.services.database, { url: `postgresql://library:library@127.0.0.1:${ports.postgres}/amber` });
 	Object.assign(config.services.search.meilisearch!, { host: `http://127.0.0.1:${ports.meilisearch}` });
 	Object.assign(config.services.redis, { url: `redis://127.0.0.1:${ports.redis}` });
-	Object.assign(config.services.storage, { url: `http://127.0.0.1:${ports.fake}` });
+	Object.assign(config.services.storage.r2, { endpoint: `http://127.0.0.1:${ports.fake}`, publicUrl: `http://127.0.0.1:${ports.fake}` });
 	Object.assign(config.services.zotero, { translationUrl: `http://127.0.0.1:${ports.fake}` });
 	// Openscholar's index, read with the key a community gets: lets the creator picker and linked creators be checked.
 	if (process.env.VERIFY_OPENALEX_API_KEY) config.services.openAlex = { apiKey: process.env.VERIFY_OPENALEX_API_KEY };

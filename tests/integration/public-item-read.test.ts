@@ -180,34 +180,27 @@ it("saves a file a browser would show when Download asks, and leaves one its sou
 	});
 });
 
-it("serves a PDF the library stores from R2, whichever address was saved", async () => {
+it("serves a PDF the library stores from R2", async () => {
 	await withIsolatedPublicationDatabase(async (database, client) => {
 		await seedPublicRecord(client);
-		const { url: supabase, publicBucket } = config.services.storage;
+		const { publicBucket } = config.services.storage;
 		const moved = { ...config, services: { ...config.services, storage: { ...config.services.storage, r2: { endpoint: "https://r2.example.org", accessKeyId: "id", secretAccessKey: "secret", publicBucket: "files", privateBucket: "private", publicUrl: "https://files.example.org" } } } };
-		const storage = new ObjectStorageFake({ r2: "r2.example.org", supabase: new URL(supabase).host });
+		const storage = new ObjectStorageFake("r2.example.org");
 		vi.stubGlobal("fetch", storage.fetch);
 		vi.mocked(getLibraryConfig).mockResolvedValue({ ...moved, revision: "files-in-r2", updatedAt: new Date(Date.parse(config.updatedAt) + 1_000).toISOString() });
 		vi.mocked(getDatabaseForConfig).mockResolvedValue(database);
 		const file = `${publicBucket}/W1:pdf/document.pdf`;
 		const stored = { bytes: new Uint8Array(await createPdf("Stored article")), contentType: "application/pdf" };
-		const addresses = [`${supabase}/storage/v1/object/public/${file}`, `https://files.example.org/${publicBucket}/W1%3Apdf/document.pdf`];
-		const save = (address: string) => client.query(`UPDATE item SET url = $1, "contentType" = 'application/pdf' WHERE key = 'CHILDDDD'`, [address]);
-		storage.r2.set(`files/${file}`, stored);
-		for (const address of addresses) {
-			await save(address);
-			const response = await download("CHILDDDD");
-			expect(response.status).toBe(200);
-			expect((await PDFDocument.load(await response.arrayBuffer())).getTitle()).toBe("Published PDF");
-		}
+		await client.query(`UPDATE item SET url = $1, "contentType" = 'application/pdf' WHERE key = 'CHILDDDD'`, [`https://files.example.org/${publicBucket}/W1%3Apdf/document.pdf`]);
+		storage.files.set(`files/${file}`, stored);
+		const response = await download("CHILDDDD");
+		expect(response.status).toBe(200);
+		expect((await PDFDocument.load(await response.arrayBuffer())).getTitle()).toBe("Published PDF");
 		// Taken down: the reader goes back to the record, never to the saved address, which may still send the file.
-		storage.r2.clear();
-		for (const address of addresses) {
-			await save(address);
-			expect((await download("CHILDDDD")).headers.get("location")).toBe(`${new URL("/lib/PUBAAAAA?error=PDFNotFound", config.identity.baseUrl)}`);
-		}
+		storage.files.clear();
+		expect((await download("CHILDDDD")).headers.get("location")).toBe(`${new URL("/lib/PUBAAAAA?error=PDFNotFound", config.identity.baseUrl)}`);
 		// One that can't take a title goes out as it is.
-		storage.r2.set(`files/${file}`, { bytes: new TextEncoder().encode("%PDF- unreadable"), contentType: "application/pdf" });
+		storage.files.set(`files/${file}`, { bytes: new TextEncoder().encode("%PDF- unreadable"), contentType: "application/pdf" });
 		expect(await (await download("CHILDDDD")).text()).toBe("%PDF- unreadable");
 	});
 });

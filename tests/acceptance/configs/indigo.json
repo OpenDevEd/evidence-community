@@ -249,11 +249,17 @@
 			}
 		},
 		"storage": {
-			"url": "http://storage:5000",
-			"serviceRoleKey": "acceptance-storage-service-role-key",
-			"privateBucket": "indigo-private",
-			"publicBucket": "indigo-public",
-			"maxPdfBytes": 104857600
+			"privateBucket": "el-private-indigo",
+			"publicBucket": "el-public-indigo",
+			"maxPdfBytes": 104857600,
+			"r2": {
+				"endpoint": "http://storage:5000",
+				"accessKeyId": "acceptance-storage-key-id",
+				"secretAccessKey": "acceptance-storage-secret-key",
+				"publicBucket": "r2-public",
+				"privateBucket": "r2-private",
+				"publicUrl": "http://storage:5000"
+			}
 		},
 		"zotero": {}
   },

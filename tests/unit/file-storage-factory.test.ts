@@ -14,11 +14,10 @@ function request({
 }) {
 	return {
 		configuration: {
-			url: "http://storage:5000",
-			serviceRoleKey: "service-role-key",
 			privateBucket,
 			publicBucket: "library-public",
 			maxPdfBytes: 100_000_000,
+			r2: { endpoint: "http://storage:5000", accessKeyId: "id", secretAccessKey: "secret", publicBucket: "files", privateBucket: "private", publicUrl: "http://files:5000" },
 		},
 		revision,
 		updatedAt,

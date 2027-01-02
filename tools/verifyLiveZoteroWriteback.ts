@@ -14,14 +14,14 @@ import {
 } from "@opendeved/evidence-library-core";
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 
-import { loadLibraryConfig } from "../src/config/library-config/source";
+import type { LibraryServerConfig } from "../src/config/library-config/schema";
 import type { Database } from "../src/db/database-schema";
 import { createPostgresDatabaseResource } from "../src/db/postgres";
 import { itemFilePublication, sourceSnapshot } from "../src/db/schema/source";
 import { item } from "../src/db/schema/tables/item";
 import { itemToCollection } from "../src/db/schema/tables/itemToCollection";
 import { itemToTag } from "../src/db/schema/tables/itemToTag";
-import { createFileStorage } from "../src/lib/admin/library-file-storage";
+import { createFileStorage } from "../src/lib/admin/r2-file-storage";
 import {
 	completeNativePdfUpload,
 	publishNativePdf,
@@ -58,7 +58,7 @@ import {
 	assertLiveZoteroConnection,
 	assertLoopbackServiceUrl,
 	LIVE_ZOTERO_CONNECTION_KEY,
-	parseLiveVerifierCommand,
+	loadLocalLibraryConfig,
 } from "./verifyLiveZoteroPipeline";
 import { createFixturePdf, ZOTERO_PLAYGROUND } from "./seedZoteroPlayground";
 
@@ -113,7 +113,7 @@ async function actionableWritebackJobs(database: Database) {
 
 async function drainWriteback(
 	database: Database,
-	config: Awaited<ReturnType<typeof loadLibraryConfig>>,
+	config: LibraryServerConfig,
 	itemKeys: readonly string[],
 	label: string,
 ) {
@@ -327,10 +327,7 @@ async function cleanupLocalItems(database: Database, itemKeys: string[]) {
 }
 
 async function verifyLiveWriteback() {
-	parseLiveVerifierCommand(process.argv.slice(2));
-	const config = await loadLibraryConfig();
-	assertLoopbackServiceUrl("Database URL", config.services.database.url);
-	assertLoopbackServiceUrl("Storage URL", config.services.storage.url);
+	const config = await loadLocalLibraryConfig();
 	const search = config.services.search;
 	assertLoopbackServiceUrl("Search URL", search[search.engine]!.host);
 
@@ -494,7 +491,7 @@ async function verifyLiveWriteback() {
 				publishedResponse.headers
 					.get("content-type")
 					?.includes(PDF_CONTENT_TYPE),
-			"The published PDF is not retrievable from local Supabase storage",
+			"The published PDF is not retrievable from local storage",
 		);
 
 		const remoteOnlyTag = `remote-only-${marker}`;

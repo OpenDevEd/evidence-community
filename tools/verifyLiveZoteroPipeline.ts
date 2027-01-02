@@ -161,11 +161,18 @@ function searchConnection(config: Awaited<ReturnType<typeof loadLibraryConfig>>)
 	return connection;
 }
 
-async function verifyPipeline() {
+/** The library's configuration, once the command confirms the Zotero group and its database and storage are on this machine. */
+export async function loadLocalLibraryConfig() {
 	parseLiveVerifierCommand(process.argv.slice(2));
 	const config = await loadLibraryConfig();
 	assertLoopbackServiceUrl("Database URL", config.services.database.url);
-	assertLoopbackServiceUrl("Storage URL", config.services.storage.url);
+	assertLoopbackServiceUrl("Storage URL", config.services.storage.r2.endpoint);
+	assertLoopbackServiceUrl("Public storage URL", config.services.storage.r2.publicUrl);
+	return config;
+}
+
+async function verifyPipeline() {
+	const config = await loadLocalLibraryConfig();
 	assertLoopbackServiceUrl("Search URL", searchConnection(config).host);
 
 	const databaseResource = createPostgresDatabaseResource(

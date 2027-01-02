@@ -2303,11 +2303,10 @@
 						}
 					},
 					"required": [
-						"url",
-						"serviceRoleKey",
 						"privateBucket",
 						"publicBucket",
-						"maxPdfBytes"
+						"maxPdfBytes",
+						"r2"
 					],
 					"additionalProperties": false
 				},

@@ -1,7 +1,7 @@
 import { paperLookupFor } from "@/lib/admin/added-papers-service";
 import type { LibraryServerConfig } from "@/config/library-config/schema";
 import type { Database } from "@/db/database-schema";
-import { createFileStorage } from "@/lib/admin/library-file-storage";
+import { createFileStorage } from "@/lib/admin/r2-file-storage";
 import { storedPdfLink } from "@/lib/openscholar-service";
 
 import { createOpenAlexAttachmentProcessor } from "./openalex/attachment-processor";

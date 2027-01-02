@@ -1461,13 +1461,13 @@ const servicesSchema = z
 		search: searchServiceSchema,
 		storage: z
 			.object({
-				url: serviceUrlSchema,
-				serviceRoleKey: secretSchema(1, 2048),
+				// Nothing reads these two. Configurations saved while files were in Supabase still have them.
+				url: serviceUrlSchema.optional(),
+				serviceRoleKey: secretSchema(1, 2048).optional(),
+				/** The library's own folders in the two R2 buckets every library shares. */
 				privateBucket: bucketNameSchema,
 				publicBucket: bucketNameSchema,
 				maxPdfBytes: z.number().int().min(1_024).max(LARGEST_PDF_BYTES),
-				// Where files are kept once the library moves off Supabase. Every library shares the two buckets and
-				// keeps its files in folders named after its own `publicBucket` and `privateBucket`.
 				r2: z
 					.object({
 						endpoint: serviceUrlSchema,
@@ -1479,8 +1479,7 @@ const servicesSchema = z
 						publicUrl: serviceUrlSchema,
 					})
 					.strict()
-					.refine((r2) => r2.privateBucket !== r2.publicBucket, { message: "Private and public R2 buckets must be different", path: ["privateBucket"] })
-					.optional(),
+					.refine((r2) => r2.privateBucket !== r2.publicBucket, { message: "Private and public R2 buckets must be different", path: ["privateBucket"] }),
 			})
 			.strict()
 			.refine(
