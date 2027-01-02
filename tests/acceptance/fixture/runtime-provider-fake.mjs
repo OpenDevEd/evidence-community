@@ -448,6 +448,8 @@ async function handle(request, response) {
 		}
 		if (method === "PUT" && stored[1]) {
 			if (url.searchParams.has("X-Amz-Signature") && request.headers["content-type"] !== "application/pdf") return json(response, 400, { error: "Send the PDF as the request's body" });
+			// R2 takes no file whose length it isn't told.
+			if (!request.headers["content-length"]) return text(response, 411, "<Error><Code>MissingContentLength</Code></Error>", "application/xml");
 			storedObjects.set(objectPath, await readBody(request));
 			response.writeHead(200, cors);
 			return response.end();

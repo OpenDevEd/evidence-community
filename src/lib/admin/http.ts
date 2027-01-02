@@ -382,11 +382,13 @@ export function adminErrorDetails(error: unknown): AdminErrorDetails {
 		};
 	}
 	if (error instanceof EvidenceFileStorageError) {
+		console.error("File storage failed", error);
 		return {
 			code: "storage_unavailable",
 			message:
 				"File storage is temporarily unavailable. Try again shortly.",
-			status: 502,
+			// Cloudflare puts a page of its own in place of a 502, and the editor would never read this.
+			status: 503,
 		};
 	}
 
