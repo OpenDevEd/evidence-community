@@ -180,7 +180,7 @@ it("saves a file a browser would show when Download asks, and leaves one its sou
 	});
 });
 
-it("serves a PDF the library stores from wherever its storage keeps it, whichever address was saved", async () => {
+it("serves a PDF the library stores from R2, whichever address was saved", async () => {
 	await withIsolatedPublicationDatabase(async (database, client) => {
 		await seedPublicRecord(client);
 		const { url: supabase, publicBucket } = config.services.storage;
@@ -193,15 +193,12 @@ it("serves a PDF the library stores from wherever its storage keeps it, whicheve
 		const stored = { bytes: new Uint8Array(await createPdf("Stored article")), contentType: "application/pdf" };
 		const addresses = [`${supabase}/storage/v1/object/public/${file}`, `https://files.example.org/${publicBucket}/W1%3Apdf/document.pdf`];
 		const save = (address: string) => client.query(`UPDATE item SET url = $1, "contentType" = 'application/pdf' WHERE key = 'CHILDDDD'`, [address]);
-		for (const place of [storage.supabase, storage.r2]) {
-			storage.supabase.clear();
-			place.set(place === storage.r2 ? `files/${file}` : file, stored);
-			for (const address of addresses) {
-				await save(address);
-				const response = await download("CHILDDDD");
-				expect(response.status).toBe(200);
-				expect((await PDFDocument.load(await response.arrayBuffer())).getTitle()).toBe("Published PDF");
-			}
+		storage.r2.set(`files/${file}`, stored);
+		for (const address of addresses) {
+			await save(address);
+			const response = await download("CHILDDDD");
+			expect(response.status).toBe(200);
+			expect((await PDFDocument.load(await response.arrayBuffer())).getTitle()).toBe("Published PDF");
 		}
 		// Taken down: the reader goes back to the record, never to the saved address, which may still send the file.
 		storage.r2.clear();
