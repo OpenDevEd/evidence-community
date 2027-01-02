@@ -113,59 +113,35 @@ exact commit. The workflow accepts only a commit in `main` with a successful
 `main` push run of `CI`. A commit that already has a release keeps it; only the
 image is checked again.
 
-## Move a library's files from Supabase to R2
+## A library's files in R2
 
-PDFs and covers are moving from Supabase Storage to Cloudflare R2, which doesn't
-charge for downloads. `services.storage.r2` in a library's configuration turns
-it on. Openscholar writes it for every library once its `EL_FILES_*` settings
-are set, so move every library to a release that knows the field first: an
-older one refuses its configuration.
+PDFs and covers are in Cloudflare R2, which doesn't charge for downloads, where
+`services.storage.r2` in a library's configuration says. Openscholar writes it
+for every library.
 
 Every library shares two R2 buckets, `evidence-community-files`, read at
 `https://files.openscholar.ai`, and `evidence-community-private`. Each library's
-files are in a folder named after its own Supabase bucket.
+files are in a folder named after its own Supabase bucket (`el-public-…` and
+`el-private-…`). Openscholar keeps uploaded logos and pictures beside them, in
+`openscholar/`.
 
-With R2 on, a file is read from R2, and from Supabase when R2 doesn't hold it
-yet. Everything is written to both and removed from both, so addresses saved
-before the move keep working. Only PDFs an editor has uploaded and not yet
-published are in R2 alone.
+Files moved there from Supabase Storage in January 2027, and migration 0122
+pointed the addresses saved before at R2. Supabase still holds the copies from
+before the move, until they are deleted there. Nothing reads them. A file taken
+down is removed from both, because an old address goes on working while its copy
+is there.
 
-Don't take `r2` out of a library's configuration afterwards. Its records by then
-have saved addresses at `files.openscholar.ai`, and without `r2` a withdrawn
-file is removed from Supabase alone and stays public in R2. To go back, first
-point those saved addresses at Supabase, which holds every published file, then
-take `r2` out and delete the library's two folders from R2.
+Don't take `r2` out of a library's configuration: files added since the move are
+in R2 alone.
 
-Then copy each library's older files, in its `source-sync` container:
-
-```sh
-npm run files:copy-to-r2                     # free: Zotero, or the paper's own site; covers made from their PDFs
-npm run files:copy-to-r2 -- --from-openalex  # and OpenAlex's copies, out of the key's daily allowance
-npm run files:copy-to-r2 -- --full-search    # and the slower places an import looks, such as the Internet Archive
-npm run files:copy-to-r2 -- --uploads-from-supabase  # and uploads, drafts and withdrawn files, which only Supabase has
-npm run files:copy-to-r2 -- --from-supabase  # all the rest, which Supabase charges about $0.09/GB to send
-```
-
-An OpenAlex copy takes $0.01 off the allowance, and the last $20 of each day is
-left for searches and imports, which use the same key. A PDF that isn't the same
-file is used when at least 98% of its words are the same: a site often stamps
-each download. The record then describes the new file, and the log keeps what it
-said before (`file-described`). A paper of which only other versions were found
-stays in Supabase and is logged as `another-version`.
-
-Communities' background work shares a small CPU and memory limit. For a large
-library, run the copy in a container of its own, from the same image and
-configuration.
-
-It can run beside readers and editors, and again after an interruption. Each
-line it prints says how many files came from where and how many are left in
-Supabase. Never delete a file from R2 by hand without deleting it from Supabase
-first: it would be read from there again.
-
-Supabase may be emptied once R2 holds every file and the saved addresses in
-`item` and `itemFilePublication` name R2. The Supabase half of
-`src/lib/admin/r2-file-storage.ts` goes then, and `services.storage` keeps only
-the R2 settings.
+`npm run files:copy-to-r2 -- --from-supabase`, in a library's `source-sync`
+container, copies whatever R2 doesn't hold yet and says how many files were
+there already. It can run beside readers and editors, and again after an
+interruption. For a large library, run it in a container of its own, from the
+same image and configuration: communities' background work shares a small CPU
+and memory limit. Once Supabase's copies are deleted, this command, the Supabase
+half of `src/lib/admin/r2-file-storage.ts` and the Supabase settings in
+`services.storage` go too.
 
 ## Check visitors during a flood
 

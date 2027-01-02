@@ -24,20 +24,17 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-describe("a library's files while they move from Supabase to R2", () => {
-	it("reads a file from R2 once it is there, and from Supabase until then", async () => {
-		fake.current.put("supabase", `el-public-1a/${PDF}`, "the file");
-		expect(await read(storage().downloadPublic(PDF))).toBe("the file");
-		fake.current.put("r2", `files/el-public-1a/${PDF}`, "the file");
-		expect(await read(storage().downloadPublic(PDF))).toBe("the file");
-		expect(fake.current.supabaseDownloads).toBe(1);
-	});
-
-	it("writes a file to both, in the library's own folder, so its old address and a return to Supabase keep working", async () => {
+describe("a library's files in R2, with their old copies still in Supabase", () => {
+	it("reads and writes R2 alone, in the library's own folder, and says when a file is missing there", async () => {
+		fake.current.put("supabase", `el-public-1a/${PDF}`, "the old copy");
+		await expect(storage().downloadPublic(PDF)).rejects.toMatchObject({ missing: true });
 		await storage().uploadPublic(PDF, new TextEncoder().encode("published"), "application/pdf");
 		await storage().uploadPrivate("withdrawn/a.pdf", new TextEncoder().encode("withdrawn"), "application/pdf");
 		expect([...fake.current.r2.keys()]).toEqual([`files/el-public-1a/${PDF}`, "private/el-private-1a/withdrawn/a.pdf"]);
-		expect([...fake.current.supabase.keys()]).toEqual([`el-public-1a/${PDF}`, "el-private-1a/withdrawn/a.pdf"]);
+		expect([...fake.current.supabase.keys()]).toEqual([`el-public-1a/${PDF}`]);
+		expect(await read(storage().downloadPublic(PDF))).toBe("published");
+		expect(await read(storage().downloadPrivate("withdrawn/a.pdf"))).toBe("withdrawn");
+		expect(fake.current.supabaseDownloads).toBe(0);
 	});
 
 	it("takes a removed file out of both", async () => {

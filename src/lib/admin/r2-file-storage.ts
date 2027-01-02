@@ -97,11 +97,6 @@ export function r2Folders(r2: R2Configuration, configuration: Pick<StorageConfig
 	};
 }
 
-/** Does a write in both stores, and fails when either does, once both have been tried. */
-async function inBoth(...writes: Promise<void>[]) {
-	for (const result of await Promise.allSettled(writes)) if (result.status === "rejected") throw result.reason;
-}
-
 /**
  * Takes files out of Supabase, and only then out of R2, even when Supabase fails. In that order a file the copy tool
  * puts in R2 meanwhile never outlives the removal: the tool keeps a copy only while Supabase still holds the file.
@@ -112,11 +107,16 @@ async function removeFromBoth(fromSupabase: Promise<void>, fromR2: () => Promise
 	if (removed.status === "rejected") throw removed.reason;
 }
 
+/** A file R2 must hold: without it, the library has no such file. */
+async function held(operation: string, bytes: Promise<Uint8Array | null>) {
+	const file = await bytes;
+	if (!file) throw new EvidenceFileStorageError(operation, "Object not found", true);
+	return file;
+}
+
 /**
- * A library's files while they move from Supabase to R2. They are read from R2, and from Supabase when R2 doesn't hold
- * one yet; `npm run files:copy-to-r2` copies those. Everything is written to both, so an address saved before the move
- * goes on working. A removal leaves both, or the file would be read from
- * the one that kept it.
+ * A library's files in R2, where they are read and written. Supabase still has the copies from before the move, until
+ * they are deleted there, so a removal leaves both, and a file is known by its old address too.
  */
 export function createR2FileStorage(r2: R2Configuration, configuration: Pick<StorageConfiguration, "privateBucket" | "publicBucket">, supabase: EvidenceFileStorage): EvidenceFileStorage {
 	const { published, unpublished } = r2Folders(r2, configuration);
@@ -126,10 +126,10 @@ export function createR2FileStorage(r2: R2Configuration, configuration: Pick<Sto
 		async createSignedUpload(path) {
 			return { path, signedUrl: await unpublished.signedUpload(path) };
 		},
-		downloadPrivate: async (path) => (await unpublished.get("private download", path)) ?? supabase.downloadPrivate(path),
-		downloadPublic: async (path) => (await published.get("public download", path)) ?? supabase.downloadPublic(path),
-		uploadPrivate: (path, data, contentType) => inBoth(unpublished.put("private upload", path, data, contentType, 3600), supabase.uploadPrivate(path, data, contentType)),
-		uploadPublic: (path, data, contentType) => inBoth(published.put("public upload", path, data, contentType, 60), supabase.uploadPublic(path, data, contentType)),
+		downloadPrivate: (path) => held("private download", unpublished.get("private download", path)),
+		downloadPublic: (path) => held("public download", published.get("public download", path)),
+		uploadPrivate: (path, data, contentType) => unpublished.put("private upload", path, data, contentType, 3600),
+		uploadPublic: (path, data, contentType) => published.put("public upload", path, data, contentType, 60),
 		publicUrl: (path) => `${publicBase}${objectKey(configuration.publicBucket, path)}`,
 		publicPath(url) {
 			const folder = `${publicBase}${encodeURIComponent(configuration.publicBucket)}/`;
