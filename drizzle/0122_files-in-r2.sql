@@ -3,7 +3,7 @@
 -- a colon, which R2's addresses are written with as %3A (`publicUrl` in src/lib/admin/r2-file-storage.ts).
 -- `itemSourceValue` keeps what a source sent, with the address of that day: nothing opens a file from there, and the
 -- record's next import replaces it.
-CREATE TEMP TABLE "movedFile" ON COMMIT DROP AS
+CREATE TEMP TABLE "movedFile" AS
 SELECT key, "parentItem", revision FROM "item"
 WHERE url LIKE 'https://ocivvlhqiwtxvnycqnia.supabase.co/storage/v1/object/public/el-public-%'
   OR "PDFCoverPageImage" LIKE 'https://ocivvlhqiwtxvnycqnia.supabase.co/storage/v1/object/public/el-public-%';
@@ -44,3 +44,5 @@ ON CONFLICT ("entityType", "entityKey", revision) DO UPDATE SET
 UPDATE "topicAssociationDelivery" SET "generation" = "generation" + 1, "payload" = NULL, "attempts" = 0,
   "nextAttemptAt" = now(), "leaseToken" = NULL, "leaseExpiresAt" = NULL, "lastError" = NULL
 WHERE "itemKey" IN (SELECT "parentItem" FROM "movedFile");
+--> statement-breakpoint
+DROP TABLE "movedFile";
